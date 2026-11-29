@@ -8,6 +8,7 @@ const TILE_SIZE = 256;
 const MAX_ATTEMPTS = 3;
 const MAX_SVG_LENGTH = 60_000;
 const MAX_ELEMENTS = 250;
+const MAX_GEOMETRY_OVERFLOW = TILE_SIZE; // Allow edge-crossing shapes for seamless tiling.
 
 const PatternState = Annotation.Root({
   brief: Annotation<string>(),
@@ -214,6 +215,16 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
   private validateAndNormalizeSvg(svgInput: string, patternColor: string) {
     const issues: string[] = [];
     let svg = this.extractSvg(svgInput);
+    const color = this.normalizeHex(patternColor) || '#ffffff';
+
+    // Supply an editable default paint when the model omits fill/stroke.
+    // Lines are strokes; closed geometry and paths are fills by default.
+    svg = svg.replace(/<(path|rect|circle|ellipse|polygon|polyline|line)\\b([^>]*)>/gi, (tag, element, rawAttrs) => {
+      const paintAttribute = ['line', 'polyline'].includes(String(element).toLowerCase()) ? 'stroke' : 'fill';
+      const hasPaint = /\\b(fill|stroke)\\s*=/.test(rawAttrs);
+      if (hasPaint) return tag;
+      return `<${element}${rawAttrs} ${paintAttribute}=\"var(--pattern-color, ${color})\">`;
+    });
 
     if (!svg || !/^<svg(?:\s|>)/i.test(svg) || !/<\/svg>\s*$/i.test(svg)) {
       return { valid: false, svg, issues: ['SVG root element is missing or incomplete.'] };
@@ -364,8 +375,8 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
           if (bounds.some((value) => !Number.isFinite(value))) {
             issues.push(`<${tag}> contains invalid geometry coordinates.`);
           } else if (
-            bounds[0] < -32 || bounds[1] < -32 ||
-            bounds[2] > TILE_SIZE + 32 || bounds[3] > TILE_SIZE + 32
+            bounds[0] < -MAX_GEOMETRY_OVERFLOW || bounds[1] < -MAX_GEOMETRY_OVERFLOW ||
+            bounds[2] > TILE_SIZE + MAX_GEOMETRY_OVERFLOW || bounds[3] > TILE_SIZE + MAX_GEOMETRY_OVERFLOW
           ) {
             issues.push(`<${tag}> geometry extends more than 32 units beyond the tile.`);
           }
@@ -394,8 +405,8 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
         } else {
           const [minX, minY, maxX, maxY] = bounds;
           if (
-            minX < -32 || minY < -32 ||
-            maxX > TILE_SIZE + 32 || maxY > TILE_SIZE + 32
+            minX < -MAX_GEOMETRY_OVERFLOW || minY < -MAX_GEOMETRY_OVERFLOW ||
+            maxX > TILE_SIZE + MAX_GEOMETRY_OVERFLOW || maxY > TILE_SIZE + MAX_GEOMETRY_OVERFLOW
           ) {
             issues.push('Path geometry extends more than 32 units beyond the tile.');
           }
@@ -407,7 +418,6 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
 
     // Normalize all visible colors to a single CSS custom-property token. The
     // frontend can recolor the same vector tile without regenerating geometry.
-    const color = this.normalizeHex(patternColor) || '#ffffff';
     svg = svg.replace(
       /\b(fill|stroke)\s*=\s*(["'])(?!none["'])[^"']*\2/gi,
       (_match, attribute) => `${attribute}="var(--pattern-color, ${color})"`,
