@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { svgPathBbox } from 'svg-path-bbox';
@@ -42,6 +42,7 @@ export interface SvgPatternGenerationResult {
 
 @Injectable()
 export class SvgPatternPipelineService {
+  private readonly logger = new Logger(SvgPatternPipelineService.name);
   private graph: any;
 
   constructor(private readonly modelProvider: ZhipuChatModelProvider) {}
@@ -62,9 +63,10 @@ export class SvgPatternPipelineService {
       valid: false,
     };
 
-    const result = await this.getGraph().invoke(initialState, {
-      recursionLimit: 12,
-    });
+    const startedAt = Date.now();
+    this.logger.log(`Pipeline started: productType=${initialState.productType}, briefLength=${initialState.brief.length}`);
+    const result = await this.getGraph().invoke(initialState, { recursionLimit: 12 });
+    this.logger.log(`Pipeline finished in ${Date.now() - startedAt}ms: valid=${result.valid}, attempts=${result.attempts}, issues=${(result.issues || []).length}`);
 
     if (!result.valid) {
       throw new Error(
@@ -101,7 +103,10 @@ export class SvgPatternPipelineService {
     });
 
     const validate = async (state: PatternStateValue) => {
+      const validationStartedAt = Date.now();
       const result = this.validateAndNormalizeSvg(state.svg, state.patternColor);
+      this.logger.log(`Validation finished in ${Date.now() - validationStartedAt}ms: valid=${result.valid}, svgLength=${result.svg.length}, issues=${result.issues.length}`);
+      if (result.issues.length) this.logger.warn(`Validation issues: ${result.issues.join(' | ')}`);
       return {
         svg: result.svg,
         valid: result.valid,
@@ -116,8 +121,16 @@ export class SvgPatternPipelineService {
     });
 
     const routeAfterValidation = (state: PatternStateValue) => {
-      if (state.valid) return 'done';
-      return state.attempts < MAX_ATTEMPTS ? 'repair' : 'failed';
+      if (state.valid) {
+        this.logger.log(`Validation passed after ${state.attempts} model attempt(s).`);
+        return 'done';
+      }
+      if (state.attempts < MAX_ATTEMPTS) {
+        this.logger.warn(`Validation failed; starting repair attempt ${state.attempts + 1}/${MAX_ATTEMPTS}.`);
+        return 'repair';
+      }
+      this.logger.error(`Validation failed after maximum ${MAX_ATTEMPTS} attempts.`);
+      return 'failed';
     };
 
     this.graph = new StateGraph(PatternState)
@@ -138,12 +151,17 @@ export class SvgPatternPipelineService {
   }
 
   private async requestSvg(state: PatternStateValue, validationIssues: string) {
+    const attempt = state.attempts + 1;
+    const modelStartedAt = Date.now();
     const model = this.modelProvider.createChatModel();
+    this.logger.log(`Model request started: attempt=${attempt}/${MAX_ATTEMPTS}, repair=${Boolean(validationIssues)}, briefLength=${state.brief.length}`);
     const repairContext = validationIssues
       ? `\nThe previous SVG failed deterministic validation. Fix every issue below without changing the design intent:\n${validationIssues}\n`
       : '';
 
-    const response = await model.invoke([
+    let response;
+    try {
+      response = await model.invoke([
       new SystemMessage(`You are a professional sportswear seamless-tile SVG pattern engineer.
 Return ONLY one complete raw SVG XML document. Do not use Markdown fences or explanations.
 The tile must be visually repeatable on all four edges and suitable for high-resolution fabric printing.
@@ -158,7 +176,11 @@ Avoid overly thin details: use stroke-width of at least 1.2 when strokes are nee
 The pattern must have deliberate edge continuity: forms touching one tile edge should continue at the opposite edge with matching positions and shapes.
 `),
       new HumanMessage(`Garment type: ${state.productType}\nPattern brief: ${state.brief}\nEditable pattern color token: ${state.patternColor}\n${repairContext}Generate the complete SVG tile now.`),
-    ]);
+      ]);
+    } catch (error) {
+      this.logger.error(`Model request failed: attempt=${attempt}/${MAX_ATTEMPTS}, elapsed=${Date.now() - modelStartedAt}ms, error=${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
 
     const raw =
       typeof response.content === 'string'
@@ -171,6 +193,9 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
           : '';
 
     const svg = this.extractSvg(raw);
+    const usage = response.usage_metadata;
+    const finishReason = response.response_metadata?.finish_reason;
+    this.logger.log(`Model request completed: attempt=${attempt}/${MAX_ATTEMPTS}, elapsed=${Date.now() - modelStartedAt}ms, finishReason=${String(finishReason || 'unknown')}, svgLength=${svg.length}, usage=${usage ? JSON.stringify(usage) : 'unavailable'}`);
     if (!svg) {
       throw new Error('Zhipu did not return a complete SVG document.');
     }
