@@ -8,6 +8,8 @@ import { Agent, fetch as undiciFetch } from 'undici';
 
 const REQUEST_TIMEOUT_MS =
   Number(process.env.ZHIPU_TIMEOUT_MS) || 180_000;
+const MAX_OUTPUT_TOKENS =
+  Number(process.env.ZHIPU_MAX_OUTPUT_TOKENS) || 4096;
 
 /**
  * Zhipu's OpenAI-compatible Chat Completions endpoint.
@@ -68,7 +70,10 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
       apiKey,
       temperature: 0.25,
       timeout: REQUEST_TIMEOUT_MS,
-      maxRetries: 1,
+      // Do not retry a long SVG generation request automatically. A retry
+      // doubles the time spent waiting before the pipeline can report failure.
+      maxRetries: 0,
+      maxTokens: MAX_OUTPUT_TOKENS,
       configuration: {
         baseURL:
           process.env.ZHIPU_BASE_URL?.trim() ||
