@@ -219,9 +219,9 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
 
     // Supply an editable default paint when the model omits fill/stroke.
     // Lines are strokes; closed geometry and paths are fills by default.
-    svg = svg.replace(/<(path|rect|circle|ellipse|polygon|polyline|line)\\b([^>]*)>/gi, (tag, element, rawAttrs) => {
+    svg = svg.replace(/<(path|rect|circle|ellipse|polygon|polyline|line)\b([^>]*)>/gi, (tag, element, rawAttrs) => {
       const paintAttribute = ['line', 'polyline'].includes(String(element).toLowerCase()) ? 'stroke' : 'fill';
-      const hasPaint = /\\b(fill|stroke)\\s*=/.test(rawAttrs);
+      const hasPaint = /\b(fill|stroke)\s*=/.test(rawAttrs);
       if (hasPaint) return tag;
       return `<${element}${rawAttrs} ${paintAttribute}=\"var(--pattern-color, ${color})\">`;
     });
@@ -238,7 +238,7 @@ The pattern must have deliberate edge continuity: forms touching one tile edge s
       'iframe', 'audio', 'video', 'animate', 'animateTransform', 'set',
     ];
     for (const tag of forbiddenTags) {
-      if (new RegExp(`<\\s*${tag}(?:\\s|>)`, 'i').test(svg)) {
+      if (new RegExp(`<\s*${tag}(?:\s|>)`, 'i').test(svg)) {
         issues.push(`Forbidden SVG element: <${tag}>.`);
       }
     }
