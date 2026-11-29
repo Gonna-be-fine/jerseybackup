@@ -38,7 +38,10 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
   private readonly fetchWithDispatcher: typeof fetch = (input, init) =>
     undiciFetch(
       input as unknown as Parameters<typeof undiciFetch>[0],
-      init as unknown as Parameters<typeof undiciFetch>[1],
+      {
+        ...(init ?? {}),
+        dispatcher: this.dispatcher,
+      } as Parameters<typeof undiciFetch>[1],
     ) as unknown as ReturnType<typeof fetch>;
 
   async onModuleDestroy() {
