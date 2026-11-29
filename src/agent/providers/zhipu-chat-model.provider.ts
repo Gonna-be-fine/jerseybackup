@@ -10,6 +10,8 @@ const REQUEST_TIMEOUT_MS =
   Number(process.env.ZHIPU_TIMEOUT_MS) || 180_000;
 const MAX_OUTPUT_TOKENS =
   Number(process.env.ZHIPU_MAX_OUTPUT_TOKENS) || 4096;
+const REASONING_EFFORT =
+  process.env.ZHIPU_REASONING_EFFORT?.trim() || 'low';
 
 /**
  * Zhipu's OpenAI-compatible Chat Completions endpoint.
@@ -65,15 +67,22 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
       );
     }
 
+    // GLM-5.3 family cannot disable thinking; use its supported low reasoning
+    // effort to leave more of the output budget for the actual SVG.
+    const isGlm53Family = /glm[-.]?5[.-]3/i.test(model);
+    const modelKwargs = isGlm53Family
+      ? { reasoning_effort: REASONING_EFFORT }
+      : undefined;
+
     return new ChatOpenAI({
       model,
       apiKey,
       temperature: 0.25,
       timeout: REQUEST_TIMEOUT_MS,
-      // Do not retry a long SVG generation request automatically. A retry
-      // doubles the time spent waiting before the pipeline can report failure.
+      // Do not retry a long SVG generation request automatically.
       maxRetries: 0,
       maxTokens: MAX_OUTPUT_TOKENS,
+      ...(modelKwargs ? { modelKwargs } : {}),
       configuration: {
         baseURL:
           process.env.ZHIPU_BASE_URL?.trim() ||
