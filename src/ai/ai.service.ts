@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -101,6 +102,10 @@ export class AiService {
   ) {}
 
   async generateDesign(userId: number, dto: AiDesignDto) {
+    if (dto.workflow === 'concept') {
+      return this.generateConceptWorkflow(userId, dto);
+    }
+
     const task = await this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design);
     let charged = false;
 
@@ -124,6 +129,185 @@ export class AiService {
       await this.failTask(task, error);
       throw error;
     }
+  }
+
+
+  /**
+   * Staged concept workflow. One initial request is charged; selecting a
+   * previously generated concept is free and reuses the persisted session.
+   */
+  private async generateConceptWorkflow(userId: number, dto: AiDesignDto) {
+    if (dto.selectedConceptId) {
+      return this.selectDesignConcept(userId, dto);
+    }
+
+    const conversationId = dto.conversationId || randomUUID();
+    const task = await this.createTask(
+      userId,
+      'ai_design_concepts',
+      dto.prompt,
+      AI_COSTS.design,
+    );
+    task.conversationId = conversationId;
+    await this.aiTaskRepository.save(task);
+
+    let charged = false;
+    try {
+      await this.chargeForTask(userId, AI_COSTS.design, 'ai_design');
+      charged = true;
+
+      const plan = await this.jerseyDesignAgent.generateConceptPlan(
+        dto.prompt,
+        dto.productType || 'basketball',
+        dto.primaryText,
+      );
+
+      if (dto.primaryText && !plan.brief.requiredTexts.includes(dto.primaryText)) {
+        plan.brief.requiredTexts.push(dto.primaryText);
+      }
+
+      const concepts = [];
+      for (const concept of plan.concepts) {
+        const conceptId = randomUUID();
+        const imagePrompt = [
+          concept.imagePrompt,
+          'Product-only sportswear catalog presentation. Show exactly two views: front view on the left and back view on the right.',
+          'Both views must depict the same garment design, matching panel geometry, colors, trim and stripe placement.',
+          'Use a clean light neutral background, soft studio lighting, realistic sports fabric, crisp garment silhouette.',
+          'No people, no mannequin, no shorts, no extra garments, no readable text, no numbers, no logos, no watermark.',
+        ].join(' ');
+
+        const imageDataUrl = await this.imageGenerationService.generateImage(
+          imagePrompt,
+          '3:2',
+        );
+        const imageUrl = await this.persistConceptImage(imageDataUrl);
+
+        concepts.push({
+          id: conceptId,
+          ...concept,
+          imageUrl,
+        });
+      }
+
+      const result = {
+        status: 'concepts_ready' as const,
+        conversationId,
+        message: '已完成设计主题分析，并生成 3 个不同方向的球衣概念，请选择喜欢的方案。',
+        brief: plan.brief,
+        concepts,
+        selectedConceptId: null,
+      };
+
+      await this.completeTask(task, result);
+      const balance = await this.pointsService.getBalance(userId);
+      return {
+        costPoints: AI_COSTS.design,
+        pointsBalance: balance.pointsBalance,
+        result,
+      };
+    } catch (error) {
+      if (charged) {
+        await this.refundForFailedTask(userId, AI_COSTS.design, 'ai_design');
+      }
+      await this.failTask(task, error);
+      throw error;
+    }
+  }
+
+  private async selectDesignConcept(userId: number, dto: AiDesignDto) {
+    if (!dto.conversationId) {
+      throw new BadRequestException(
+        '选择概念方案时必须提供 conversationId。',
+      );
+    }
+
+    const sessionTask = await this.aiTaskRepository.findOne({
+      where: {
+        userId,
+        taskType: 'ai_design_concepts',
+        conversationId: dto.conversationId,
+      },
+      order: { createdAt: 'DESC' },
+    });
+
+    if (!sessionTask || !sessionTask.result || typeof sessionTask.result !== 'object') {
+      throw new BadRequestException('没有找到该设计会话，请重新生成概念方案。');
+    }
+
+    const savedResult = sessionTask.result as {
+      status?: string;
+      conversationId?: string;
+      brief?: Record<string, unknown>;
+      concepts?: Array<Record<string, any>>;
+      selectedConceptId?: string | null;
+    };
+
+    const selectedConcept = savedResult.concepts?.find(
+      (concept) => concept.id === dto.selectedConceptId,
+    );
+    if (!selectedConcept) {
+      throw new BadRequestException('所选概念不存在或不属于当前设计会话。');
+    }
+
+    const updatedResult = {
+      ...savedResult,
+      status: 'concept_selected',
+      selectedConceptId: selectedConcept.id,
+      selectedAt: new Date().toISOString(),
+      message: '已记录你选择的设计方向，下一阶段将把该概念转换为可编辑的球衣版片设计。',
+    };
+
+    sessionTask.result = updatedResult;
+    await this.aiTaskRepository.save(sessionTask);
+
+    const balance = await this.pointsService.getBalance(userId);
+    return {
+      costPoints: 0,
+      pointsBalance: balance.pointsBalance,
+      result: {
+        status: 'concept_selected',
+        conversationId: dto.conversationId,
+        message: updatedResult.message,
+        brief: savedResult.brief,
+        selectedConcept,
+        selectedConceptId: selectedConcept.id,
+      },
+    };
+  }
+
+  private async persistConceptImage(dataUrl: string): Promise<string> {
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataUrl,
+    );
+    if (!match) {
+      throw new Error('Image provider returned an unsupported concept image format.');
+    }
+
+    const mimeType = match[1];
+    const base64Data = match[2];
+    const extension =
+      mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+
+    const resourceBaseDir =
+      process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py';
+    const rootDir = path.resolve(resourceBaseDir);
+    const outputDir = path.resolve(rootDir, 'ai-generated', 'concepts');
+    if (!outputDir.startsWith(rootDir + path.sep)) {
+      throw new Error('Invalid concept image output directory.');
+    }
+
+    await fs.mkdir(outputDir, { recursive: true });
+    const fileName = randomUUID() + '.' + extension;
+    await fs.writeFile(
+      path.join(outputDir, fileName),
+      Buffer.from(base64Data, 'base64'),
+    );
+
+    const publicBaseUrl = (
+      process.env.RESOURCE_BASE_URL || 'http://localhost:3000'
+    ).replace(/\/$/, '');
+    return publicBaseUrl + '/resources/ai-generated/concepts/' + fileName;
   }
 
   async generatePattern(userId: number, dto: AiPatternGenerateDto) {
