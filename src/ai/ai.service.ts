@@ -142,6 +142,29 @@ export class AiService {
     }
 
     const conversationId = dto.conversationId || randomUUID();
+
+    // A retry with the same conversationId must not charge or regenerate the
+    // same three concept images a second time.
+    if (dto.conversationId) {
+      const existingTask = await this.aiTaskRepository.findOne({
+        where: {
+          userId,
+          taskType: 'ai_design_concepts',
+          conversationId,
+          status: 'success',
+        },
+        order: { createdAt: 'DESC' },
+      });
+      if (existingTask?.result && typeof existingTask.result === 'object') {
+        const balance = await this.pointsService.getBalance(userId);
+        return {
+          costPoints: 0,
+          pointsBalance: balance.pointsBalance,
+          result: existingTask.result,
+        };
+      }
+    }
+
     const task = await this.createTask(
       userId,
       'ai_design_concepts',
