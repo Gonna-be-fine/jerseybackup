@@ -189,7 +189,7 @@ export class AiService {
         plan.brief.requiredTexts.push(dto.primaryText);
       }
 
-      const concepts = [];
+      const concepts: Array<Record<string, unknown>> = [];
       for (const concept of plan.concepts) {
         const conceptId = randomUUID();
         const imagePrompt = [
