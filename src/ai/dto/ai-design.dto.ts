@@ -3,11 +3,23 @@ import {
   IsBoolean,
   IsObject,
   IsOptional,
+  IsIn,
   IsString,
   MaxLength,
 } from 'class-validator';
 
 export class AiDesignDto {
+  /** Opt-in staged design workflow. Omitted requests keep the legacy response contract. */
+  @IsOptional()
+  @IsIn(['concept', 'legacy'])
+  workflow?: 'concept' | 'legacy';
+
+  /** Select one of the concepts previously returned for this conversation. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  selectedConceptId?: string;
+
   @IsString()
   @MaxLength(1000)
   prompt: string;
