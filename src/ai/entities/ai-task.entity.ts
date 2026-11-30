@@ -19,6 +19,10 @@ export class AiTask {
   @Column()
   taskType: string;
 
+  /** Groups concept generation and selection requests into one design session. */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  conversationId?: string | null;
+
   @Column({ type: 'text' })
   prompt: string;
 
