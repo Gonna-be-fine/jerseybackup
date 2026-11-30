@@ -4,6 +4,8 @@ const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
 export const JerseyConceptSchema = z.object({
   name: z.string().min(2).max(40),
+  designDirection: z.string().min(2).max(40),
+  visualFocalPoint: z.string().min(5).max(120),
   tagline: z.string().min(2).max(80),
   designPhilosophy: z.string().min(10).max(500),
   palette: z.array(
@@ -28,6 +30,17 @@ export const JerseyConceptPlanSchema = z.object({
     requiredTexts: z.array(z.string().min(1).max(40)).max(8),
   }),
   concepts: z.array(JerseyConceptSchema).length(3),
+}).superRefine((plan, context) => {
+  const directions = plan.concepts.map((concept) =>
+    concept.designDirection.trim().toLowerCase(),
+  );
+  if (new Set(directions).size !== 3) {
+    context.addIssue({
+      code: 'custom',
+      path: ['concepts'],
+      message: 'The three concepts must use three distinct design directions.',
+    });
+  }
 });
 
 export type JerseyConcept = z.infer<typeof JerseyConceptSchema>;
