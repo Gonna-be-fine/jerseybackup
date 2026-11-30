@@ -184,4 +184,96 @@ export class JerseyDesignAgent {
 
     return { text, toolResults, generatedAssets };
   }
+  /**
+   * Creates three differentiated visual directions before any garment geometry is changed.
+   * Image generation is intentionally handled by AiService.
+   */
+  async generateConceptPlan(
+    userPrompt: string,
+    productType: string,
+    primaryText?: string,
+  ) {
+    const systemPrompt = [
+      'You are a senior sportswear creative director and jersey designer.',
+      'Analyze the customer brief and propose exactly THREE clearly differentiated jersey concepts.',
+      'Do not generate SVG, code, or final editable garment coordinates.',
+      'Each concept must differ in visual language, panel composition, and visual focal point, not merely in color.',
+      'Translate abstract emotions into concrete garment design decisions.',
+      'For each concept provide 2-4 colors with exact hex values, 2-6 visual-language keywords, 2-5 panel ideas, and 1-4 graphic ideas.',
+      'The imagePrompt must be in English and describe a complete photorealistic product mockup showing BOTH front and back of the same jersey, isolated on a clean neutral studio background.',
+      'The two views must show the same garment design and matching colors. Use a consistent camera, lighting, garment silhouette, and composition across all three concepts.',
+      'Do not render readable text, numbers, logos, watermarks, people, mannequins, shorts, or extra products. Leave clean areas where typography and emblems can be added later as editable elements.',
+      'Avoid vague concepts. Specify where the major color blocks, diagonal cuts, stripes, shoulder details, side panels, and hem accents appear.',
+      'Return JSON only with this exact structure: {"brief":{"theme":"...","audience":"...","keywords":["..."],"visualGoals":["..."],"requiredTexts":["..."]},"concepts":[{"name":"...","tagline":"...","designPhilosophy":"...","palette":[{"name":"...","hex":"#112233","usage":"..."}],"visualLanguage":["..."],"panelIdeas":["..."],"graphicIdeas":["..."],"imagePrompt":"..."}]}',
+      'The concepts must be suitable for an actual team sports jersey, visually coherent, commercially plausible, and easy to translate into editable SVG overlays.',
+    ].join('\n');
+
+    const humanPrompt = [
+      'Customer request:',
+      userPrompt,
+      'Product type: ' + productType + '.',
+      primaryText ? 'Required team text: ' + primaryText + '.' : '',
+      'Create three distinct design directions that customers can compare and choose.',
+    ].filter(Boolean).join('\n');
+
+    const response = await this.modelProvider.createChatModel().invoke([
+      new SystemMessage(systemPrompt),
+      new HumanMessage(humanPrompt),
+    ]);
+
+    const rawContent = response.content;
+    const responseText = typeof rawContent === 'string'
+      ? rawContent
+      : Array.isArray(rawContent)
+        ? rawContent
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+        : '';
+
+    const normalized = responseText
+      .trim()
+      .replace(/^\\uFEFF/, '')
+      .replace(/^\\s*```(?:json)?\\s*/i, '')
+      .replace(/\\s*```\\s*$/, '');
+
+    const jsonText = this.extractFirstJsonObject(normalized);
+    if (!jsonText) {
+      throw new Error('Concept planner did not return a JSON object.');
+    }
+
+    const { JerseyConceptPlanSchema } = await import('./schemas/jersey-concept.schema');
+    return JerseyConceptPlanSchema.parse(JSON.parse(jsonText));
+  }
+
+  private extractFirstJsonObject(text: string): string | null {
+    const start = text.indexOf('{');
+    if (start < 0) return null;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let index = start; index < text.length; index += 1) {
+      const char = text[index];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (char === '{') depth += 1;
+      if (char === '}') depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
+    return null;
+  }
+
 }
