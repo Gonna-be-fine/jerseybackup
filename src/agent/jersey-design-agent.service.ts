@@ -15,6 +15,7 @@ import {
 import { JerseyBoundaryTools } from '../ai/tools/jersey-boundary.tools';
 import { JerseyDesignTools, GeneratedDesignAsset } from './tools/jersey-design.tools';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
+import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -231,18 +232,11 @@ export class JerseyDesignAgent {
             .join('')
         : '';
 
-    const normalized = responseText
-      .trim()
-      .replace(/^\\uFEFF/, '')
-      .replace(/^\\s*```(?:json)?\\s*/i, '')
-      .replace(/\\s*```\\s*$/, '');
-
-    const jsonText = this.extractFirstJsonObject(normalized);
+    const jsonText = this.extractFirstJsonObject(responseText.trim());
     if (!jsonText) {
       throw new Error('Concept planner did not return a JSON object.');
     }
 
-    const { JerseyConceptPlanSchema } = await import('./schemas/jersey-concept.schema');
     return JerseyConceptPlanSchema.parse(JSON.parse(jsonText));
   }
 
@@ -260,7 +254,7 @@ export class JerseyDesignAgent {
         escaped = false;
         continue;
       }
-      if (char === '\\\\') {
+      if (char.charCodeAt(0) === 92) {
         escaped = true;
         continue;
       }
