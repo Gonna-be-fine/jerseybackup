@@ -1,7 +1,55 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { Agent, Dispatcher, ProxyAgent, fetch as undiciFetch } from 'undici';
+
+const REQUEST_TIMEOUT_MS = Number(process.env.GEMINI_IMAGE_TIMEOUT_MS) || 180_000;
+const CONNECT_TIMEOUT_MS = Number(process.env.GEMINI_CONNECT_TIMEOUT_MS) || 30_000;
+const MAX_NETWORK_RETRIES = Math.max(
+  0,
+  Number(process.env.GEMINI_IMAGE_RETRIES ?? 1),
+);
 
 @Injectable()
-export class GeminiImageProvider {
+export class GeminiImageProvider implements OnModuleDestroy {
+  private readonly logger = new Logger(GeminiImageProvider.name);
+  private readonly dispatcher: Dispatcher;
+
+  constructor() {
+    const proxyUrl =
+      process.env.GEMINI_PROXY_URL?.trim() ||
+      process.env.HTTPS_PROXY?.trim() ||
+      process.env.https_proxy?.trim() ||
+      process.env.HTTP_PROXY?.trim() ||
+      process.env.http_proxy?.trim();
+
+    this.dispatcher = proxyUrl
+      ? new ProxyAgent({
+          uri: proxyUrl,
+          connectTimeout: CONNECT_TIMEOUT_MS,
+          headersTimeout: REQUEST_TIMEOUT_MS,
+          bodyTimeout: REQUEST_TIMEOUT_MS,
+        })
+      : new Agent({
+          connectTimeout: CONNECT_TIMEOUT_MS,
+          headersTimeout: REQUEST_TIMEOUT_MS,
+          bodyTimeout: REQUEST_TIMEOUT_MS,
+        });
+
+    this.logger.log(
+      proxyUrl
+        ? 'Gemini image provider initialized with configured proxy.'
+        : 'Gemini image provider initialized without a proxy.',
+    );
+  }
+
+  async onModuleDestroy() {
+    await this.dispatcher.close();
+  }
+
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
@@ -14,22 +62,79 @@ export class GeminiImageProvider {
       'https://generativelanguage.googleapis.com/v1beta';
     const url = `${baseUrl}/models/${model}:generateContent?key=${apiKey}`;
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          imageConfig: { aspectRatio },
-        },
-      }),
+    const payload = JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        imageConfig: { aspectRatio },
+      },
     });
 
-    const body = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        body?.error?.message || `Gemini image request failed: ${response.status}`,
+    let response: Awaited<ReturnType<typeof undiciFetch>> | undefined;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= MAX_NETWORK_RETRIES; attempt += 1) {
+      const startedAt = Date.now();
+      try {
+        this.logger.log(
+          `Gemini image request started (model=${model}, attempt=${attempt + 1}/${MAX_NETWORK_RETRIES + 1}).`,
+        );
+
+        response = await undiciFetch(url, {
+          method: 'POST',
+          dispatcher: this.dispatcher,
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+
+        this.logger.log(
+          `Gemini image response received (status=${response.status}, elapsed=${Date.now() - startedAt}ms).`,
+        );
+        break;
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        const code = (error as { cause?: { code?: string }; code?: string })?.cause?.code
+          || (error as { code?: string })?.code
+          || 'UNKNOWN';
+
+        this.logger.warn(
+          `Gemini image network request failed (code=${code}, elapsed=${Date.now() - startedAt}ms): ${message}`,
+        );
+
+        if (attempt >= MAX_NETWORK_RETRIES || !this.isRetryableNetworkError(error)) {
+          throw new ServiceUnavailableException(
+            `Gemini image service is unreachable: ${message}. Check GEMINI_PROXY_URL / HTTPS_PROXY and outbound network access.`,
+          );
+        }
+
+        // A connection timeout occurs before an HTTP response is received.
+        // Retry once after a short backoff to tolerate transient network failures.
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
+    }
+
+    if (!response) {
+      const message = lastError instanceof Error ? lastError.message : String(lastError);
+      throw new ServiceUnavailableException(
+        `Gemini image request failed: ${message}`,
       );
+    }
+
+    const responseText = await response.text();
+    let body: any;
+    try {
+      body = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      throw new Error(
+        `Gemini image service returned invalid JSON (HTTP ${response.status}).`,
+      );
+    }
+
+    if (!response.ok) {
+      const message =
+        body?.error?.message || `Gemini image request failed: ${response.status}`;
+      throw new Error(message);
     }
 
     const imagePart = body?.candidates?.[0]?.content?.parts?.find(
@@ -41,5 +146,17 @@ export class GeminiImageProvider {
 
     const mimeType = imagePart.inlineData.mimeType || 'image/png';
     return `data:${mimeType};base64,${imagePart.inlineData.data}`;
+  }
+
+  private isRetryableNetworkError(error: unknown) {
+    const value = error as {
+      code?: string;
+      cause?: { code?: string };
+    };
+    const code = value?.cause?.code || value?.code || '';
+    return (
+      code.startsWith('UND_ERR_') ||
+      ['ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ETIMEDOUT'].includes(code)
+    );
   }
 }
