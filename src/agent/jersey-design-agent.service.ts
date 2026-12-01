@@ -198,7 +198,7 @@ export class JerseyDesignAgent {
       'You are a senior sportswear creative director and jersey designer.',
       'Analyze the customer brief and propose exactly THREE clearly differentiated jersey concepts.',
       'Do not generate SVG, code, or final editable garment coordinates.',
-      'Each concept must have a unique designDirection value and differ in visual language, panel composition, and visual focal point, not merely in color.',
+      'Each concept must have a unique, concise designDirection label of no more than 60 characters (prefer 2-6 words), and differ in visual language, panel composition, and visual focal point, not merely in color.',
       'Translate abstract emotions into concrete garment design decisions.',
       'For each concept provide 2-4 colors with exact hex values, 2-6 visual-language keywords, 2-5 panel ideas, and 1-4 graphic ideas.',
       'The imagePrompt must be in English and describe a complete photorealistic product mockup showing BOTH front and back of the same jersey, isolated on a clean neutral studio background.',
@@ -237,7 +237,32 @@ export class JerseyDesignAgent {
       throw new Error('Concept planner did not return a JSON object.');
     }
 
-    return JerseyConceptPlanSchema.parse(JSON.parse(jsonText));
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(jsonText);
+    } catch (error) {
+      this.logger.error(
+        'Concept planner returned invalid JSON.',
+        error instanceof Error ? error.stack : String(error),
+      );
+      throw new Error('概念方案模型返回了无效 JSON，请重试。');
+    }
+
+    const validation = JerseyConceptPlanSchema.safeParse(parsedJson);
+    if (!validation.success) {
+      this.logger.error(
+        'Concept planner output failed schema validation: ' +
+          JSON.stringify(validation.error.issues),
+      );
+      throw new Error(
+        '概念方案字段校验失败：' +
+          validation.error.issues
+            .map((issue) => `${issue.path.join('.')} - ${issue.message}`)
+            .join('; '),
+      );
+    }
+
+    return validation.data;
   }
 
   private extractFirstJsonObject(text: string): string | null {
