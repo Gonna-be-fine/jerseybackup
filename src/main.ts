@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
@@ -13,6 +14,20 @@ async function bootstrap() {
     bodyParser: false,
   });
   configureGlobalFetchProxy();
+
+  // Log request lifecycle metadata only. Do not log prompts, tokens, or bodies.
+  const httpLogger = new Logger('HTTP');
+  app.use((req: any, res: any, next: () => void) => {
+    const startedAt = Date.now();
+    const requestPath = req.path || req.url;
+    httpLogger.log(`--> ${req.method} ${requestPath}`);
+    res.on('finish', () => {
+      httpLogger.log(
+        `<-- ${req.method} ${requestPath} ${res.statusCode} ${Date.now() - startedAt}ms`,
+      );
+    });
+    next();
+  });
 
   app.use(json({ limit: process.env.REQUEST_BODY_LIMIT || '25mb' }));
   app.use(urlencoded({ extended: true, limit: process.env.REQUEST_BODY_LIMIT || '25mb' }));
