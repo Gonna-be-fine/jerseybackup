@@ -240,12 +240,25 @@ export class JerseyDesignAgent {
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(jsonText);
-    } catch (error) {
-      this.logger.error(
-        'Concept planner returned invalid JSON.',
-        error instanceof Error ? error.stack : String(error),
-      );
-      throw new Error('概念方案模型返回了无效 JSON，请重试。');
+    } catch (firstError) {
+      // Some model responses use JavaScript-style trailing commas even when
+      // explicitly asked for JSON. Remove only commas outside strings that
+      // appear immediately before a closing object/array delimiter.
+      const repairedJson = this.removeTrailingCommas(jsonText);
+      try {
+        parsedJson = JSON.parse(repairedJson);
+        this.logger.warn(
+          'Concept planner JSON parsed after removing trailing commas.',
+        );
+      } catch (repairError) {
+        this.logger.error(
+          'Concept planner returned invalid JSON. ' +
+            `First parse: ${firstError instanceof Error ? firstError.message : String(firstError)}; ` +
+            `Repair parse: ${repairError instanceof Error ? repairError.message : String(repairError)}; ` +
+            `Response preview: ${jsonText.slice(0, 2500)}`,
+        );
+        throw new Error('概念方案模型返回了无效 JSON，请重试。');
+      }
     }
 
     const validation = JerseyConceptPlanSchema.safeParse(parsedJson);
@@ -263,6 +276,48 @@ export class JerseyDesignAgent {
     }
 
     return validation.data;
+  }
+
+  private removeTrailingCommas(text: string): string {
+    let result = '';
+    let inString = false;
+    let escaped = false;
+
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
+
+      if (inString) {
+        result += char;
+        if (escaped) {
+          escaped = false;
+        } else if (char === '\\\\') {
+          escaped = true;
+        } else if (char === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (char === '"') {
+        inString = true;
+        result += char;
+        continue;
+      }
+
+      if (char === ',') {
+        let nextIndex = index + 1;
+        while (nextIndex < text.length && /\\s/.test(text[nextIndex])) {
+          nextIndex += 1;
+        }
+        if (text[nextIndex] === '}' || text[nextIndex] === ']') {
+          continue;
+        }
+      }
+
+      result += char;
+    }
+
+    return result;
   }
 
   private extractFirstJsonObject(text: string): string | null {
