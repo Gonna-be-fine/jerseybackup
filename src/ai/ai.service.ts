@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { Repository } from 'typeorm';
-import { ProxyAgent, setGlobalDispatcher } from 'undici';
+import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { AiDesignDto } from './dto/ai-design.dto';
@@ -16,22 +16,6 @@ const AI_COSTS = {
   logo: 16,
   modelPreview: 25,
 }; 
-
-const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || 'gemini-3.1-flash-lite';
-const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
-const GEMINI_API_BASE =
-  process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta';
-const GEMINI_PROXY_URL =
-  process.env.GEMINI_PROXY_URL ||
-  process.env.HTTPS_PROXY ||
-  process.env.HTTP_PROXY ||
-  process.env.https_proxy ||
-  process.env.http_proxy;
-const AI_IMAGE_DEBUG_DIR = process.env.AI_IMAGE_DEBUG_DIR || 'debug-ai-images';
-
-if (GEMINI_PROXY_URL) {
-  setGlobalDispatcher(new ProxyAgent(GEMINI_PROXY_URL));
-}
 
 const DESIGN_RESPONSE_SCHEMA = {
   type: 'object',
@@ -194,13 +178,22 @@ type AvailablePatternOption = {
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
+  private readonly geminiProxyAgent?: ProxyAgent;
 
   constructor(
     private readonly pointsService: PointsService,
     private readonly resourcesService: ResourcesService,
     @InjectRepository(AiTask)
     private readonly aiTaskRepository: Repository<AiTask>,
-  ) {}
+  ) {
+    const proxyUrl = this.getGeminiProxyUrl();
+    if (proxyUrl) {
+      this.geminiProxyAgent = new ProxyAgent(proxyUrl);
+      this.logger.log(`Gemini request proxy enabled: ${this.maskProxyUrl(proxyUrl)}`);
+    } else {
+      this.logger.warn('Gemini request proxy is not configured');
+    }
+  }
 
   async generateDesign(userId: number, dto: AiDesignDto) {
     const task = await this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design);
@@ -356,11 +349,17 @@ export class AiService {
       const primaryBadgeDecal =
         result.decals?.find((decal) => decal.role === 'primary_badge') || result.decals?.[0];
       if (primaryBadgeDecal?.imagenPrompt) {
-        result.generatedBadgeImage = await this.generateSvgDataUrl(
-          `A highly detailed sportswear decal emblem of ${primaryBadgeDecal.imagenPrompt}`,
-          'badge',
-        );
-        result.generatedBadgeFormat = 'svg';
+        try {
+          result.generatedBadgeImage = await this.generateSvgDataUrl(
+            `A highly detailed sportswear decal emblem of ${primaryBadgeDecal.imagenPrompt}`,
+            'badge',
+          );
+          result.generatedBadgeFormat = 'svg';
+        } catch (error) {
+          this.logger.warn(
+            `Gemini custom badge generation failed, fallback result will be kept: ${this.getErrorMessage(error)}`,
+          );
+        }
       }
     }
 
@@ -419,7 +418,7 @@ The JSON shape must be:
 }`;
 
     try {
-      const response = await this.generateGeminiContent(GEMINI_TEXT_MODEL, [
+      const response = await this.generateGeminiContent(this.getGeminiTextModel(), [
         { text: `${systemInstruction}\n\nDesign Request: ${dto.prompt}` },
       ], {
         responseMimeType: 'application/json',
@@ -880,7 +879,7 @@ Constraints:
 - Keep elements balanced near tile edges so repeated tiling feels natural.
 - No external assets, scripts, CSS, or embedded images.`;
 
-    const response = await this.generateGeminiContent(GEMINI_TEXT_MODEL, [{ text: prompt }], {
+    const response = await this.generateGeminiContent(this.getGeminiTextModel(), [{ text: prompt }], {
       maxOutputTokens: 4096,
     });
     const svg = this.sanitizeSvg(this.extractText(response));
@@ -933,7 +932,7 @@ Constraints:
   }
 
   private async generateImageDataUrlFromParts(parts: GeminiPart[], aspectRatio: string) {
-    const response = await this.generateGeminiContent(GEMINI_IMAGE_MODEL, parts, {
+    const response = await this.generateGeminiContent(this.getGeminiImageModel(), parts, {
       imageConfig: { aspectRatio },
     });
     const imagePart = this.extractImagePart(response);
@@ -959,7 +958,7 @@ Constraints & Code Requirements:
 - Use the provided jersey colors when present, plus darker/lighter accent variants. Keep contrast strong on fabric.
 - Center the artwork with padding and make it look like a professional badge/logo decal for the chest of a jersey.`;
 
-    const response = await this.generateGeminiContent(GEMINI_TEXT_MODEL, [{ text: prompt }], {
+    const response = await this.generateGeminiContent(this.getGeminiTextModel(), [{ text: prompt }], {
       maxOutputTokens: 8192,
     });
     const svg = this.sanitizeSvg(this.extractText(response));
@@ -1000,9 +999,12 @@ Constraints & Code Requirements:
   private async saveDebugImage(base64Data: string, mimeType: string) {
     try {
       const extension = this.getImageExtension(mimeType);
-      const safeModel = GEMINI_IMAGE_MODEL.replace(/[^\w.-]/g, '_');
+      const safeModel = this.getGeminiImageModel().replace(/[^\w.-]/g, '_');
       const fileName = `${new Date().toISOString().replace(/[:.]/g, '-')}-${safeModel}.${extension}`;
-      const debugDir = path.resolve(process.cwd(), AI_IMAGE_DEBUG_DIR);
+      const debugDir = path.resolve(
+        process.cwd(),
+        process.env.AI_IMAGE_DEBUG_DIR || 'debug-ai-images',
+      );
       const filePath = path.join(debugDir, fileName);
 
       await fs.mkdir(debugDir, { recursive: true });
@@ -1024,19 +1026,25 @@ Constraints & Code Requirements:
       throw new BadRequestException('后端未配置 GEMINI_API_KEY');
     }
 
-    const url = `${GEMINI_API_BASE}/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
-    const response = await fetch(url, {
+    const url = `${this.getGeminiApiBase()}/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
+    const response = await undiciFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
+      ...(this.geminiProxyAgent ? { dispatcher: this.geminiProxyAgent } : {}),
       body: JSON.stringify({
         contents: [{ parts }],
         generationConfig: config,
       }),
     });
 
-    const body = await response.json();
+    const body = (await response.json()) as {
+      error?: {
+        message?: string;
+      };
+      [key: string]: unknown;
+    };
     if (!response.ok) {
       throw new Error(body?.error?.message || `Gemini request failed: ${response.status}`);
     }
@@ -1141,7 +1149,45 @@ Constraints & Code Requirements:
     return Boolean(process.env.GEMINI_API_KEY?.trim());
   }
 
+  private getGeminiTextModel() {
+    return process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite';
+  }
+
+  private getGeminiImageModel() {
+    return process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
+  }
+
+  private getGeminiApiBase() {
+    return process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta';
+  }
+
+  private getGeminiProxyUrl() {
+    return (
+      process.env.GEMINI_PROXY_URL ||
+      process.env.HTTPS_PROXY ||
+      process.env.HTTP_PROXY ||
+      process.env.https_proxy ||
+      process.env.http_proxy
+    );
+  }
+
+  private maskProxyUrl(proxyUrl: string) {
+    try {
+      const url = new URL(proxyUrl);
+      if (url.password) url.password = '***';
+      return url.toString();
+    } catch {
+      return '<invalid proxy url>';
+    }
+  }
+
   private getErrorMessage(error: unknown) {
-    return error instanceof Error ? error.message : String(error);
+    if (!(error instanceof Error)) return String(error);
+
+    const cause = (error as Error & {
+      cause?: { code?: string; message?: string };
+    }).cause;
+    const causeText = cause?.code || cause?.message;
+    return causeText ? `${error.message} (${causeText})` : error.message;
   }
 }
