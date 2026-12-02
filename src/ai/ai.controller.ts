@@ -1,5 +1,17 @@
-import { Body, Controller, Post, Request, UseGuards, UnauthorizedException } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Post,
+  Request,
+  UseGuards,
+  UnauthorizedException,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { AiDesignDto } from './dto/ai-design.dto';
@@ -15,6 +27,84 @@ export class AiController {
   constructor(private readonly aiService: AiService) {}
 
   @Post('design')
+  @ApiOperation({
+    summary: 'AI 球衣设计',
+    description: [
+      '支持两种工作流：',
+      '1. concept：第一次请求生成 3 套差异化概念方案；第二次请求提交 conversationId + selectedConceptId 选择方案。',
+      '2. legacy：直接生成传统设计结果。不传 workflow 时默认使用 legacy。',
+      '',
+      '需要登录，在 Swagger 右上角 Authorize 中填写 access_token（不需要手动添加 Bearer 前缀）。',
+      'concept 首次请求成功后，请保存响应中的 result.conversationId 和 result.concepts[].id；选择方案时将它们分别作为 conversationId 和 selectedConceptId 传回。',
+      'prompt 在两种请求中都是必填字段。可选的 availableColorParts、currentColors、availablePatterns 用于提供前端当前模板/颜色/图案信息。',
+    ].join('\n'),
+  })
+  @ApiBody({
+    type: AiDesignDto,
+    examples: {
+      generateConcepts: {
+        summary: '① 第一次请求：生成 3 套概念方案',
+        description: 'workflow=concept，selectedConceptId 不传。首次 conversationId 可省略。',
+        value: {
+          workflow: 'concept',
+          prompt: '设计一款黑金配色的篮球队服，整体风格未来、速度感强，胸前突出球队名称，侧面加入锐利的斜向分割线。',
+          productType: 'basketball',
+          primaryText: 'SHARKS 23',
+          availableColorParts: [
+            { id: 'COLOUR_BASE', name: '基础色', color: '#111827' },
+            { id: 'COLOUR_SECONDARY', name: '肩部与袖子', color: '#D4AF37' },
+            { id: 'COLOUR_PRIMARY', name: '点缀色', color: '#FFFFFF' },
+            { id: 'COLOUR_HEM', name: '下摆色', color: '#D4AF37' },
+          ],
+          currentColors: {
+            COLOUR_BASE: '#111827',
+            COLOUR_SECONDARY: '#D4AF37',
+            COLOUR_PRIMARY: '#FFFFFF',
+            COLOUR_HEM: '#D4AF37',
+          },
+          availablePatterns: [
+            {
+              id: 'pattern-stripe-001',
+              name: '速度斜纹',
+              category: 'stripe',
+              keywords: ['速度感', '斜纹', '运动'],
+              url: 'https://example.com/patterns/stripe.svg',
+            },
+          ],
+        },
+      },
+      selectConcept: {
+        summary: '② 第二次请求：选择其中一套方案',
+        description: '将第一次响应中的 result.conversationId 和 result.concepts[n].id 原样填入。',
+        value: {
+          workflow: 'concept',
+          prompt: '设计一款黑金配色的篮球队服，整体风格未来、速度感强，胸前突出球队名称，侧面加入锐利的斜向分割线。',
+          productType: 'basketball',
+          conversationId: '替换为第一次响应的 result.conversationId',
+          selectedConceptId: '替换为第一次响应中所选方案的 id',
+        },
+      },
+      legacyDesign: {
+        summary: '传统模式：直接生成设计结果',
+        description: 'workflow=legacy，或直接省略 workflow。generateCustomDecal=true 时尝试生成额外徽章图像。',
+        value: {
+          workflow: 'legacy',
+          prompt: '设计一款红黑配色的足球队服，采用速度感斜纹和肩部拼接，整体简洁有力量感。',
+          productType: 'football',
+          primaryText: 'DRAGONS 10',
+          generateCustomDecal: false,
+          availableColorParts: [
+            { id: 'COLOUR_BASE', name: '基础色', color: '#B91C1C' },
+            { id: 'COLOUR_SECONDARY', name: '肩部与袖子', color: '#111111' },
+          ],
+          currentColors: {
+            COLOUR_BASE: '#B91C1C',
+            COLOUR_SECONDARY: '#111111',
+          },
+        },
+      },
+    },
+  })
   generateDesign(@Request() req, @Body() dto: AiDesignDto) {
     return this.aiService.generateDesign(this.getAuthenticatedUserId(req), dto);
   }
@@ -33,6 +123,7 @@ export class AiController {
   generateModelPreview(@Request() req, @Body() dto: AiModelPreviewDto) {
     return this.aiService.generateModelPreview(this.getAuthenticatedUserId(req), dto);
   }
+
   private getAuthenticatedUserId(req: { user?: { id?: number } }): number {
     if (!req.user?.id) {
       throw new UnauthorizedException(
