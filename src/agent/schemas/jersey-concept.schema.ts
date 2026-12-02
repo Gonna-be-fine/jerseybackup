@@ -5,7 +5,7 @@ const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 export const JerseyConceptSchema = z.object({
   name: z.string().min(2).max(40),
   designDirection: z.string().trim().min(2).max(80),
-  visualFocalPoint: z.string().min(5).max(120),
+  visualFocalPoint: z.string().trim().min(5).max(200),
   tagline: z.string().min(2).max(80),
   designPhilosophy: z.string().min(10).max(500),
   palette: z.array(
@@ -23,7 +23,7 @@ export const JerseyConceptSchema = z.object({
 
 export const JerseyConceptPlanSchema = z.object({
   brief: z.object({
-    theme: z.string().min(2).max(100),
+    theme: z.string().trim().min(2).max(160),
     audience: z.string().min(2).max(100),
     keywords: z.array(z.string().min(1).max(40)).min(2).max(8),
     visualGoals: z.array(z.string().min(1).max(100)).min(2).max(6),
