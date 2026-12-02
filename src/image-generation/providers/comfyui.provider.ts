@@ -85,15 +85,28 @@ export class ComfyUiProvider implements OnModuleDestroy {
     });
     const submitBody = (await submitResponse.json()) as {
       prompt_id?: string;
-      error?: string | { message?: string };
+      error?: string | { type?: string; message?: string; details?: string; extra_info?: unknown };
+      node_errors?: Record<string, unknown>;
     };
-    const submitError =
-      typeof submitBody.error === 'string'
-        ? submitBody.error
-        : submitBody.error?.message;
+    const errorParts: string[] = [];
+    if (typeof submitBody.error === 'string') {
+      errorParts.push(submitBody.error);
+    } else if (submitBody.error) {
+      if (submitBody.error.type) errorParts.push(`type: ${submitBody.error.type}`);
+      if (submitBody.error.message) errorParts.push(submitBody.error.message);
+      if (submitBody.error.details) errorParts.push(`details: ${submitBody.error.details}`);
+      if (submitBody.error.extra_info) {
+        errorParts.push(`extra_info: ${JSON.stringify(submitBody.error.extra_info)}`);
+      }
+    }
+    if (submitBody.node_errors && Object.keys(submitBody.node_errors).length) {
+      errorParts.push(`node_errors: ${JSON.stringify(submitBody.node_errors)}`);
+    }
     if (!submitResponse.ok || !submitBody.prompt_id) {
+      const diagnostic = errorParts.join(' | ');
       throw new Error(
-        submitError || `ComfyUI prompt submission failed: ${submitResponse.status}`,
+        diagnostic ||
+          `ComfyUI prompt submission failed: HTTP ${submitResponse.status}. Response: ${JSON.stringify(submitBody)}`,
       );
     }
 
