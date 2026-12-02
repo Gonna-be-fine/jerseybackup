@@ -10,7 +10,11 @@
   },
   "94": {
     "inputs": {
-      "filename_prefix": "ComfyUI"
+      "filename_prefix": "ComfyUI",
+      "images": [
+        "75:65",
+        0
+      ]
     },
     "class_type": "SaveImage",
     "_meta": {
