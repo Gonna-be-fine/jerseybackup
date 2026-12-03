@@ -62,6 +62,8 @@ export interface GarmentRegion {
   /** Original SVG path data; used by the deterministic design executor for clipping. */
   geometry: string;
   geometryBounds: { x: number; y: number; width: number; height: number } | null;
+  /** Exact path-local bounds before ancestor transforms. */
+  geometryLocalBounds: { x: number; y: number; width: number; height: number } | null;
   matrix: SvgMatrix;
   allowedOperations: string[];
 }
