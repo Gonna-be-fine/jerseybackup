@@ -582,7 +582,7 @@ The garment productType is "${productType}".
 Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Ignore legacy ColorPrevList / COLOUR_* IDs and do not treat them as physical panels.
 Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
 Use only semantic garment region IDs returned by get_jersey_boundary. The jerseyColors object maps physical region IDs to base colors, for example FRONT_BODY, BACK_BODY, COLLAR, LEFT_SLEEVE, RIGHT_SLEEVE. Never output legacy COLOUR_* IDs.
-Current part colors: ${currentColorsSummary || 'not provided'}.
+
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
 Use regionLayers for nested color bands on a semantic region. For this first implementation, always design the COLLAR as two independently editable inset layers: outer gold (#D6A52A) at scale 1.0, inner white (#F5F5F5) at scale 0.82. Keep this limited to the COLLAR; do not use this field for arbitrary body graphics. Each layer needs a unique id, fill, and scale.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
