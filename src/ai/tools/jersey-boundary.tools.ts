@@ -33,10 +33,8 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. Returns semantic physical garment-region IDs (FRONT_BODY, BACK_BODY, COLLAR, LEFT_SLEEVE, RIGHT_SLEEVE), allowed operations, image slots, text groups, and bounds in root SVG viewBox coordinates. Use these region IDs for design planning; do not use legacy COLOUR_* IDs as physical panels.',
-        schema: z.object({
-          productType: z.string().min(1).max(100),
-        }),
+          'Read the actual jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
+        schema: z.object({ productType: z.string().min(1).max(100) }),
       },
     );
 
@@ -46,42 +44,23 @@ export class JerseyBoundaryTools {
       {
         name: 'get_garment_region',
         description:
-          'Get the exact SVG path geometry and transform for one semantic physical garment region. Call this only when detailed geometry is needed for a specific region. The returned matrix maps path-local coordinates into root SVG viewBox coordinates.',
+          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. Call only when detailed geometry is needed for a specific region.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           regionId: z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128),
         }),
       },
     );
+
     const validatePlacement = tool(
       async ({ productType, targetRegion, x, y, width, height, rotation }) =>
-        JSON.stringify(
-          await this.validateImagePlacement({
-            productType,
-            targetRegion,
-            x,
-            y,
-            width,
-            height,
-            rotation,
-          }),
-        ),
+        JSON.stringify(await this.validateImagePlacement({
+          productType, targetRegion, x, y, width, height, rotation,
+        })),
       {
-        name: 'get_garment_region',
-        description:
-          'Get the exact SVG path geometry, root-coordinate bounds, and transform matrix for one semantic physical garment region. Use the region ID returned by get_jersey_boundary.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            productType: { type: 'STRING' },
-            regionId: { type: 'STRING', description: 'Semantic region ID returned by get_jersey_boundary.' },
-          },
-          required: ['productType', 'regionId'],
-        },
-      },      {
         name: 'validate_image_placement',
         description:
-          'Validate whether a rectangular decal/image placement fits completely inside an actual semantic garment region (or a legacy color region for backward compatibility). Coordinates use root SVG viewBox units. Call this after reading the template boundary; if invalid, adjust the rectangle and retry.',
+          'Validate whether a rectangular decal/image placement fits completely inside a semantic garment region. Coordinates use root SVG viewBox units.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           targetRegion: z.string().min(1).max(128),
@@ -93,53 +72,54 @@ export class JerseyBoundaryTools {
         }),
       },
     );
+
     return [getBoundary, getGarmentRegion, validatePlacement];
   }
-
   getFunctionDeclarations(): GeminiFunctionDeclaration[] {
     return [
       {
         name: 'get_jersey_boundary',
         description:
-          'Get semantic physical garment regions and image slots of a jersey template. Use this before planning a design. Returns region IDs, descriptions, allowed operations, and root-SVG-coordinate bounds; it does not return raw SVG path data.',
+          'Get semantic physical garment regions and image slots of a jersey template. Returns region IDs, descriptions, allowed operations, and bounds; does not return raw SVG path data.',
+        parameters: {
+          type: 'OBJECT',
+          properties: { productType: { type: 'STRING' } },
+          required: ['productType'],
+        },
+      },
+      {
+        name: 'get_garment_region',
+        description:
+          'Get the exact SVG path geometry, root-coordinate bounds, and transform matrix for one semantic physical garment region. Use a region ID returned by get_jersey_boundary.',
         parameters: {
           type: 'OBJECT',
           properties: {
-            productType: {
-              type: 'STRING',
-              description: 'Jersey template type, for example basketball.',
-            },
+            productType: { type: 'STRING' },
+            regionId: { type: 'STRING' },
           },
-          required: ['productType'],
+          required: ['productType', 'regionId'],
         },
       },
       {
         name: 'validate_image_placement',
         description:
-          'Check whether an image rectangle, optionally rotated around its center, fits inside one semantic garment region. Coordinates and dimensions use root SVG viewBox units.',
+          'Check whether an image rectangle, optionally rotated around its center, fits inside one semantic garment region. Coordinates use root SVG viewBox units.',
         parameters: {
           type: 'OBJECT',
           properties: {
             productType: { type: 'STRING' },
-            targetRegion: {
-              type: 'STRING',
-              description: 'An actual SVG region ID. Legacy COLOUR_* IDs remain supported only by this legacy image-placement validator.',
-            },
-            x: { type: 'NUMBER', description: 'Unrotated rectangle top-left X.' },
-            y: { type: 'NUMBER', description: 'Unrotated rectangle top-left Y.' },
+            targetRegion: { type: 'STRING' },
+            x: { type: 'NUMBER' },
+            y: { type: 'NUMBER' },
             width: { type: 'NUMBER' },
             height: { type: 'NUMBER' },
-            rotation: {
-              type: 'NUMBER',
-              description: 'Optional clockwise rotation in degrees around the rectangle center.',
-            },
+            rotation: { type: 'NUMBER' },
           },
           required: ['productType', 'targetRegion', 'x', 'y', 'width', 'height'],
         },
       },
     ];
   }
-
   async execute(name: string, args: Record<string, unknown>): Promise<unknown> {
     if (!args || typeof args !== 'object' || Array.isArray(args)) {
       throw new BadRequestException('Tool arguments must be an object.');
