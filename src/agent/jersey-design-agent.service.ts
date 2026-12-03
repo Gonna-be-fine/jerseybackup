@@ -117,7 +117,7 @@ export class JerseyDesignAgent {
 
   async getTemplateRegionIds(productType: string): Promise<string[]> {
     const boundary = await this.boundaryTools.getJerseyBoundary({ productType });
-    return boundary.colorRegions.map((region) => region.id);
+    return boundary.garmentRegions.map((region) => region.id);
   }
 
   async generateDesign(
