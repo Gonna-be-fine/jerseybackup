@@ -51,11 +51,28 @@ export interface TextPath {
   path: string;
 }
 
+export type GarmentRegionSide = 'front' | 'back' | 'left' | 'right' | 'shared';
+
+export interface GarmentRegion {
+  id: string;
+  name: string;
+  description: string;
+  side: GarmentRegionSide;
+  fill: string | null;
+  /** Original SVG path data; used by the deterministic design executor for clipping. */
+  geometry: string;
+  geometryBounds: { x: number; y: number; width: number; height: number } | null;
+  matrix: SvgMatrix;
+  allowedOperations: string[];
+}
+
 export interface BoundaryContext {
   productType: string;
   sourceFile: string;
   viewBox: SvgViewBox;
   colorRegions: ColorRegion[];
+  /** Semantic physical regions extracted from the dedicated pure garment template. */
+  garmentRegions: GarmentRegion[];
   imageSlots: ImageSlot[];
   textPaths: TextPath[];
 }
