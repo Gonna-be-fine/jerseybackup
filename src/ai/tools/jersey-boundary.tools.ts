@@ -93,7 +93,6 @@ export class JerseyBoundaryTools {
         }),
       },
     );
-
     return [getBoundary, getGarmentRegion, validatePlacement];
   }
 
