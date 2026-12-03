@@ -59,6 +59,7 @@ describe('JerseyBoundaryTools', () => {
         fill: '#111111',
         geometry: 'M0 0 H10 V10 Z',
         geometryBounds: { x: 0, y: 0, width: 10, height: 10 },
+        geometryLocalBounds: { x: 0, y: 0, width: 10, height: 10 },
         matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
         allowedOperations: ['fill', 'overlay', 'pattern'],
       }],
@@ -83,6 +84,7 @@ describe('JerseyBoundaryTools', () => {
       fill: '#daaa32',
       geometry: 'M0 0 H10 V10 Z',
       geometryBounds: { x: 0, y: 0, width: 10, height: 10 },
+      geometryLocalBounds: { x: 0, y: 0, width: 10, height: 10 },
       matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
       allowedOperations: ['fill', 'overlay', 'pattern'],
     };
