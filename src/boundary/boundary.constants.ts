@@ -27,6 +27,47 @@ export const COLOR_REGION_METADATA: Record<
   },
 };
 
+export const GARMENT_REGION_METADATA: Record<
+  string,
+  {
+    name: string;
+    description: string;
+    side: 'front' | 'back' | 'left' | 'right' | 'shared';
+    allowedOperations: string[];
+  }
+> = {
+  FRONT_BODY: {
+    name: '前衣身',
+    description: '篮球服正面的主体布面区域',
+    side: 'front',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
+  },
+  BACK_BODY: {
+    name: '后衣身',
+    description: '篮球服背面的主体布面区域',
+    side: 'back',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
+  },
+  COLLAR: {
+    name: '领口',
+    description: '篮球服领口区域，可在内部创建多层配色和装饰',
+    side: 'shared',
+    allowedOperations: ['fill', 'overlay', 'pattern'],
+  },
+  LEFT_SLEEVE: {
+    name: '左侧袖片',
+    description: '篮球服左侧袖片区域',
+    side: 'left',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+  },
+  RIGHT_SLEEVE: {
+    name: '右侧袖片',
+    description: '篮球服右侧袖片区域',
+    side: 'right',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+  },
+};
+
 export const TEXT_GROUP_PURPOSE: Record<string, string> = {
   NUMBER_FRONT_GROUP: '正面号码',
   NUMBER_BACK_GROUP: '背面号码',
@@ -39,5 +80,5 @@ export const TEXT_GROUP_PURPOSE: Record<string, string> = {
  * Add a mapping here when a new product template is placed in sources/boundry.
  */
 export const BOUNDARY_TEMPLATE_FILES: Record<string, string> = {
-  basketball: 'basketball-jersey.svg',
+  basketball: 'basketball-jersey-pure.svg',
 };
