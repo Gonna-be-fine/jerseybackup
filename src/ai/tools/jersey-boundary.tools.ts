@@ -40,6 +40,19 @@ export class JerseyBoundaryTools {
       },
     );
 
+    const getGarmentRegion = tool(
+      async ({ productType, regionId }) =>
+        JSON.stringify(await this.getGarmentRegion({ productType, regionId })),
+      {
+        name: 'get_garment_region',
+        description:
+          'Get the exact SVG path geometry and transform for one semantic physical garment region. Call this only when detailed geometry is needed for a specific region. The returned matrix maps path-local coordinates into root SVG viewBox coordinates.',
+        schema: z.object({
+          productType: z.string().min(1).max(100),
+          regionId: z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128),
+        }),
+      },
+    );
     const validatePlacement = tool(
       async ({ productType, targetRegion, x, y, width, height, rotation }) =>
         JSON.stringify(
@@ -54,6 +67,18 @@ export class JerseyBoundaryTools {
           }),
         ),
       {
+        name: 'get_garment_region',
+        description:
+          'Get the exact SVG path geometry, root-coordinate bounds, and transform matrix for one semantic physical garment region. Use the region ID returned by get_jersey_boundary.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            productType: { type: 'STRING' },
+            regionId: { type: 'STRING', description: 'Semantic region ID returned by get_jersey_boundary.' },
+          },
+          required: ['productType', 'regionId'],
+        },
+      },      {
         name: 'validate_image_placement',
         description:
           'Validate whether a rectangular decal/image placement fits completely inside an actual semantic garment region (or a legacy color region for backward compatibility). Coordinates use root SVG viewBox units. Call this after reading the template boundary; if invalid, adjust the rectangle and retry.',
@@ -69,7 +94,7 @@ export class JerseyBoundaryTools {
       },
     );
 
-    return [getBoundary, validatePlacement];
+    return [getBoundary, getGarmentRegion, validatePlacement];
   }
 
   getFunctionDeclarations(): GeminiFunctionDeclaration[] {
@@ -124,6 +149,8 @@ export class JerseyBoundaryTools {
     switch (name) {
       case 'get_jersey_boundary':
         return this.getJerseyBoundary(args);
+      case 'get_garment_region':
+        return this.getGarmentRegion(args);
       case 'validate_image_placement':
         return this.validateImagePlacement(args);
       default:
@@ -164,6 +191,24 @@ export class JerseyBoundaryTools {
     };
   }
 
+  async getGarmentRegion(args: Record<string, unknown>) {
+    const productType = this.requiredString(args.productType, 'productType');
+    const regionId = this.requiredString(args.regionId, 'regionId');
+    if (!/^[A-Z][A-Z0-9_]*$/.test(regionId)) {
+      throw new BadRequestException('Tool argument "regionId" must be a semantic region ID.');
+    }
+
+    const result = await this.boundaryService.getGarmentRegion(productType, regionId);
+    return {
+      productType: result.productType,
+      viewBox: result.viewBox,
+      region: {
+        ...result.region,
+        coordinateSystem:
+          'geometry uses path-local coordinates; apply matrix to map it into root SVG viewBox coordinates.',
+      },
+    };
+  }
   async validateImagePlacement(args: Record<string, unknown>) {
     const productType = this.requiredString(args.productType, 'productType');
     const targetRegion = this.requiredString(args.targetRegion, 'targetRegion');
