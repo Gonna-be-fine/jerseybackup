@@ -47,15 +47,17 @@ describe('JerseyBoundaryTools', () => {
       productType: 'basketball',
       sourceFile: 'basketball-jersey.svg',
       viewBox: { x: 0, y: 0, width: 4818, height: 4818 },
-      colorRegions: [{
-        id: 'COLOUR_BASE',
-        name: '基础色',
-        ename: 'Base Color',
+      colorRegions: [],
+      garmentRegions: [{
+        id: 'FRONT_BODY',
+        name: '前衣身',
+        description: '篮球服正面的主体布面区域',
         side: 'front',
-        fill: '#ffffff',
+        fill: '#111111',
         geometry: 'M0 0 H10 V10 Z',
         geometryBounds: { x: 0, y: 0, width: 10, height: 10 },
         matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+        allowedOperations: ['fill', 'overlay', 'pattern'],
       }],
       imageSlots: [],
       textPaths: [],
@@ -64,7 +66,7 @@ describe('JerseyBoundaryTools', () => {
     const result = await tools.execute('get_jersey_boundary', { productType: 'basketball' });
     expect(result).toMatchObject({
       productType: 'basketball',
-      colorRegions: [{ id: 'COLOUR_BASE', bounds: { x: 0, y: 0, width: 10, height: 10 } }],
+      garmentRegions: [{ id: 'FRONT_BODY', bounds: { x: 0, y: 0, width: 10, height: 10 }, allowedOperations: ['fill', 'overlay', 'pattern'] }],
     });
     expect(JSON.stringify(result)).not.toContain('M0 0 H10');
   });
