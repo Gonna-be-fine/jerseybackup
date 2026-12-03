@@ -73,8 +73,19 @@ export class JerseyDesignExecutor {
         `<clipPath id="${clipPathId}" clipPathUnits="userSpaceOnUse"><path d="${this.escapeAttribute(region.geometry)}" transform="${baseTransform}"/></clipPath>`,
       );
 
+      if (!Array.isArray(plan.layers) || plan.layers.length < 2 || plan.layers.length > 3) {
+        throw new BadRequestException(
+          `Region "${plan.regionId}" must contain between 2 and 3 inset layers.`,
+        );
+      }
+      const sortedLayers = [...plan.layers].sort((left, right) => right.scale - left.scale);
+      const layerIds = new Set<string>();
       const outputLayers: ExecutedRegionLayer[] = [];
-      for (const [index, layer] of plan.layers.entries()) {
+      for (const [index, layer] of sortedLayers.entries()) {
+        if (layerIds.has(layer.id)) {
+          throw new BadRequestException(`Duplicate region layer ID "${layer.id}".`);
+        }
+        layerIds.add(layer.id);
         this.validateLayer(layer, index);
         const transform = this.scaleAround(
           region.matrix,
