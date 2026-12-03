@@ -42,12 +42,24 @@ const PatternSchema = z.object({
   bgColorMode: z.string().max(64).optional(),
 });
 
+const RegionLayerSchema = z.object({
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+  fill: HexColorSchema,
+  scale: z.number().min(0.55).max(1),
+});
+
+const RegionLayersSchema = z.object({
+  regionId: z.literal('COLLAR'),
+  layers: z.array(RegionLayerSchema).min(2).max(3),
+});
+
 export const JerseyDesignOutputSchema = z.object({
   jerseyColors: z.record(z.string(), HexColorSchema),
   colorsRationale: z.string().max(1000).optional(),
   texts: z.array(TextElementSchema).max(2),
   decals: z.array(DecalSchema).max(3),
   patterns: z.array(PatternSchema).max(2),
+  regionLayers: z.array(RegionLayersSchema).max(1).default([]),
   explanation: z.string().max(2000).optional(),
 });
 
