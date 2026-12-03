@@ -56,7 +56,7 @@ export class JerseyBoundaryTools {
       {
         name: 'validate_image_placement',
         description:
-          'Validate whether a rectangular decal/image placement fits completely inside an actual editable SVG color region. Coordinates use root SVG viewBox units. Call this after reading the template boundary; if invalid, adjust the rectangle and retry.',
+          'Validate whether a rectangular decal/image placement fits completely inside an actual semantic garment region (or a legacy color region for backward compatibility). Coordinates use root SVG viewBox units. Call this after reading the template boundary; if invalid, adjust the rectangle and retry.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           targetRegion: z.string().min(1).max(128),
@@ -92,7 +92,7 @@ export class JerseyBoundaryTools {
       {
         name: 'validate_image_placement',
         description:
-          'Check whether an image rectangle, optionally rotated around its center, fits inside one editable jersey color region. Coordinates and dimensions use root SVG viewBox units.',
+          'Check whether an image rectangle, optionally rotated around its center, fits inside one semantic garment region. Coordinates and dimensions use root SVG viewBox units.',
         parameters: {
           type: 'OBJECT',
           properties: {
