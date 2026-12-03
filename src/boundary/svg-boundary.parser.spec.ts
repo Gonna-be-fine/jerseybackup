@@ -72,7 +72,7 @@ describe('SvgBoundaryParser', () => {
       'BACK_BODY',
       'FRONT_BODY',
     ]);
-    expect(result.garmentRegions.every((region) => region.geometryBounds)).toBe(true);
+    expect(result.garmentRegions.every((region) => region.geometryBounds && region.geometryLocalBounds)).toBe(true);
     expect(result.garmentRegions.find((region) => region.id === 'COLLAR')).toMatchObject({
       name: '领口',
       side: 'shared',
