@@ -561,17 +561,6 @@ export class AiService {
     if (!this.hasZhipuKey()) return null;
 
     const productType = dto.productType || 'sportswear';
-    const colorPartSummary = (dto.availableColorParts || [])
-      .map(
-        (part) =>
-          `${part.id}${part.name ? ` (${part.name})` : ''}${part.color ? ` current ${part.color}` : ''}`,
-      )
-      .join(', ');
-    const currentColorsSummary = dto.currentColors
-      ? Object.entries(dto.currentColors)
-          .map(([key, value]) => `${key}: ${value}`)
-          .join(', ')
-      : '';
     const patternSummary = (dto.availablePatterns || [])
       .map((pattern) => {
         const keywords = Array.isArray(pattern.keywords) ? pattern.keywords.join('/') : '';
