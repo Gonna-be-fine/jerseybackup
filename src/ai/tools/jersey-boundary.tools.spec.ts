@@ -75,7 +75,7 @@ describe('JerseyBoundaryTools', () => {
     boundaryService.validatePlacement.mockResolvedValue({ valid: true } as any);
     await tools.execute('validate_image_placement', {
       productType: 'basketball',
-      targetRegion: 'COLOUR_BASE',
+      targetRegion: 'FRONT_BODY',
       x: 10,
       y: 20,
       width: 30,
@@ -84,7 +84,7 @@ describe('JerseyBoundaryTools', () => {
     });
 
     expect(boundaryService.validatePlacement).toHaveBeenCalledWith('basketball', {
-      targetRegion: 'COLOUR_BASE',
+      targetRegion: 'FRONT_BODY',
       x: 10,
       y: 20,
       width: 30,
