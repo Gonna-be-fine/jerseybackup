@@ -67,10 +67,14 @@ export class BoundaryService {
     }
 
     const context = await this.getBoundary(productType);
-    const region = context.colorRegions.find((item) => item.id === input.targetRegion);
+    // Semantic physical regions are the primary target. Legacy COLOUR_* regions
+    // remain as a compatibility fallback for older callers only.
+    const region =
+      context.garmentRegions.find((item) => item.id === input.targetRegion) ||
+      context.colorRegions.find((item) => item.id === input.targetRegion);
     if (!region) {
       throw new BadRequestException(
-        `Color region "${input.targetRegion}" does not exist in this product template.`,
+        `Garment region "${input.targetRegion}" does not exist in this product template.`,
       );
     }
 
