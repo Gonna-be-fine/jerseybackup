@@ -6,7 +6,7 @@ import {
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { BOUNDARY_TEMPLATE_FILES } from './boundary.constants';
-import { BoundaryContext } from './boundary.types';
+import { BoundaryContext, GarmentRegion } from './boundary.types';
 import { PlacementValidator, PlacementRectangle } from './placement-validator.service';
 import { SvgBoundaryParser } from './svg-boundary.parser';
 
@@ -58,6 +58,25 @@ export class BoundaryService {
     return context;
   }
 
+  async getGarmentRegion(
+    productType: string,
+    regionId: string,
+  ): Promise<{ productType: string; viewBox: BoundaryContext['viewBox']; region: GarmentRegion }> {
+    const normalizedRegionId = (regionId || '').trim();
+    if (!/^[A-Z][A-Z0-9_]*$/.test(normalizedRegionId)) {
+      throw new BadRequestException('Invalid regionId.');
+    }
+
+    const context = await this.getBoundary(productType);
+    const region = context.garmentRegions.find((item) => item.id === normalizedRegionId);
+    if (!region) {
+      throw new NotFoundException(
+        `Garment region "${normalizedRegionId}" does not exist in template "${context.productType}".`,
+      );
+    }
+
+    return { productType: context.productType, viewBox: context.viewBox, region };
+  }
   async validatePlacement(
     productType: string,
     input: PlacementRectangle & { targetRegion: string },
