@@ -8,6 +8,7 @@ import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
+import { JerseyDesignExecutor } from '../agent/services/jersey-design.executor';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
@@ -97,6 +98,7 @@ export class AiService {
     @InjectRepository(AiTask)
     private readonly aiTaskRepository: Repository<AiTask>,
     private readonly jerseyDesignAgent: JerseyDesignAgent,
+    private readonly jerseyDesignExecutor: JerseyDesignExecutor,
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
   ) {}
@@ -583,7 +585,7 @@ Use only semantic garment region IDs returned by get_jersey_boundary. The jersey
 Current part colors: ${currentColorsSummary || 'not provided'}.
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
-Use patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
+Use regionLayers for nested color bands on a semantic region. For this first implementation, always design the COLLAR as two independently editable inset layers: outer gold (#D6A52A) at scale 1.0, inner white (#F5F5F5) at scale 0.82. Keep this limited to the COLLAR; do not use this field for arbitrary body graphics. Each layer needs a unique id, fill, and scale.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
 Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest graphics.
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
@@ -595,7 +597,7 @@ The JSON shape must be:
   "colorsRationale": "Chinese sentence",
   "texts": [{"text":"...","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30,"leftRatio":0.5,"topRatio":0.54}],
   "decals": [{"role":"primary_badge","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","leftRatio":0.33,"topRatio":0.42,"scale":0.65}],
-  "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["FRONT_BODY","BACK_BODY"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],
+  "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["FRONT_BODY","BACK_BODY"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],\n  "regionLayers": [{"regionId":"COLLAR","layers":[{"id":"outer-gold","fill":"#D6A52A","scale":1.0},{"id":"inner-white","fill":"#F5F5F5","scale":0.82}]}],
   "explanation": "Chinese paragraph"
 }`;
 
@@ -622,8 +624,14 @@ The JSON shape must be:
           )
         : undefined;
       const normalized = this.normalizeDesignResult(parsedDesign, allowedRegionIds);
+      const regionExecution = await this.jerseyDesignExecutor.execute(
+        productType,
+        normalized.regionLayers,
+      );
       return {
         ...normalized,
+        regionOverlaySvg: regionExecution.svg,
+        regionOverlayLayers: regionExecution.layers,
         _actualRegionIds: allowedRegionIds ? Array.from(allowedRegionIds) : Object.keys(normalized.jerseyColors),
         _generatedAssets: agentResult.generatedAssets,
       };
@@ -883,6 +891,18 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         topRatio: Number(decal.topRatio) || 0.42,
         scale: Number(decal.scale) || 0.6,
       })),
+      regionLayers: Array.isArray(result.regionLayers)
+        ? result.regionLayers.slice(0, 1).map((regionPlan) => ({
+            regionId: regionPlan.regionId,
+            layers: Array.isArray(regionPlan.layers)
+              ? regionPlan.layers.slice(0, 3).map((layer) => ({
+                  id: String(layer.id),
+                  fill: layer.fill,
+                  scale: this.clampNumber(layer.scale, 0.55, 1, 1),
+                }))
+              : [],
+          }))
+        : [],
       patterns: result.patterns.slice(0, 2).map((pattern) => ({
         source: pattern.source === 'generated_svg' ? 'generated_svg' : 'preset',
         patternId: pattern.patternId || '',
