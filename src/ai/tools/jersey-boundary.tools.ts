@@ -33,7 +33,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. Returns existing editable color-region IDs, image slots, text groups, and their bounds in root SVG viewBox coordinates. Always call this before planning placements. Never assume a semantic color ID exists.',
+          'Read the actual jersey SVG template. Returns semantic physical garment-region IDs (FRONT_BODY, BACK_BODY, COLLAR, LEFT_SLEEVE, RIGHT_SLEEVE), allowed operations, image slots, text groups, and bounds in root SVG viewBox coordinates. Use these region IDs for design planning; do not use legacy COLOUR_* IDs as physical panels.',
         schema: z.object({
           productType: z.string().min(1).max(100),
         }),
@@ -77,7 +77,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Get the editable color regions and image slots of a jersey SVG template. Use this before planning image placement. Returns root-SVG-coordinate bounds; it does not return raw SVG path data.',
+          'Get semantic physical garment regions and image slots of a jersey template. Use this before planning a design. Returns region IDs, descriptions, allowed operations, and root-SVG-coordinate bounds; it does not return raw SVG path data.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -99,7 +99,7 @@ export class JerseyBoundaryTools {
             productType: { type: 'STRING' },
             targetRegion: {
               type: 'STRING',
-              description: 'An actual editable SVG color-region ID, such as COLOUR_BASE.',
+              description: 'An actual SVG region ID. Legacy COLOUR_* IDs remain supported only by this legacy image-placement validator.',
             },
             x: { type: 'NUMBER', description: 'Unrotated rectangle top-left X.' },
             y: { type: 'NUMBER', description: 'Unrotated rectangle top-left Y.' },
@@ -138,13 +138,14 @@ export class JerseyBoundaryTools {
     return {
       productType: context.productType,
       viewBox: context.viewBox,
-      colorRegions: context.colorRegions.map((region) => ({
+      garmentRegions: context.garmentRegions.map((region) => ({
         id: region.id,
         name: region.name,
-        englishName: region.ename,
+        description: region.description,
         side: region.side,
         fill: region.fill,
         bounds: region.geometryBounds,
+        allowedOperations: region.allowedOperations,
       })),
       imageSlots: context.imageSlots.map((slot) => ({
         id: slot.id,
