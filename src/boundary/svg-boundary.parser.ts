@@ -251,7 +251,7 @@ export class SvgBoundaryParser {
           }
 
           const style = node.attributes.style || '';
-          const styleFill = style.match(/(?:^|;)\\s*fill\\s*:\\s*([^;]+)/i)?.[1]?.trim();
+          const styleFill = style.match(/(?:^|;)\s*fill\s*:\s*([^;]+)/i)?.[1]?.trim();
           const fill = node.attributes.fill || styleFill || null;
 
           regions.push({
