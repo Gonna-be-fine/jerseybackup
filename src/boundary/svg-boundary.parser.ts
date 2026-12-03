@@ -173,6 +173,7 @@ export class SvgBoundaryParser {
               width: maxX - minX,
               height: maxY - minY,
             };
+            geometryLocalBounds = localBounds;
             geometryBounds = this.transformRectangle(
               worldMatrix,
               localBounds.width,
@@ -196,6 +197,7 @@ export class SvgBoundaryParser {
             fill: node.attributes.fill || null,
             geometry,
             geometryBounds,
+            geometryLocalBounds,
             matrix: worldMatrix,
           });
         }
@@ -229,6 +231,7 @@ export class SvgBoundaryParser {
 
         if (id && metadata && geometry) {
           let geometryBounds: GarmentRegion['geometryBounds'] = null;
+          let geometryLocalBounds: GarmentRegion['geometryLocalBounds'] = null;
           try {
             const [minX, minY, maxX, maxY] = svgPathBbox(geometry);
             const localBounds = {
