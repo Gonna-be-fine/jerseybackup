@@ -173,7 +173,6 @@ export class SvgBoundaryParser {
               width: maxX - minX,
               height: maxY - minY,
             };
-            geometryLocalBounds = localBounds;
             geometryBounds = this.transformRectangle(
               worldMatrix,
               localBounds.width,
@@ -197,7 +196,6 @@ export class SvgBoundaryParser {
             fill: node.attributes.fill || null,
             geometry,
             geometryBounds,
-            geometryLocalBounds,
             matrix: worldMatrix,
           });
         }
@@ -240,6 +238,7 @@ export class SvgBoundaryParser {
               width: maxX - minX,
               height: maxY - minY,
             };
+            geometryLocalBounds = localBounds;
             geometryBounds = this.transformRectangle(
               worldMatrix,
               localBounds.width,
@@ -265,6 +264,7 @@ export class SvgBoundaryParser {
             fill,
             geometry,
             geometryBounds,
+            geometryLocalBounds,
             matrix: worldMatrix,
             allowedOperations: [...metadata.allowedOperations],
           });
