@@ -3,30 +3,33 @@ import { BoundaryService } from '../../boundary/boundary.service';
 import { JerseyBoundaryTools } from './jersey-boundary.tools';
 
 describe('JerseyBoundaryTools', () => {
-  let boundaryService: jest.Mocked<Pick<BoundaryService, 'getBoundary' | 'validatePlacement'>>;
+  let boundaryService: jest.Mocked<Pick<BoundaryService, 'getBoundary' | 'getGarmentRegion' | 'validatePlacement'>>;
   let tools: JerseyBoundaryTools;
 
   beforeEach(() => {
     boundaryService = {
       getBoundary: jest.fn(),
+      getGarmentRegion: jest.fn(),
       validatePlacement: jest.fn(),
     };
     tools = new JerseyBoundaryTools(boundaryService as unknown as BoundaryService);
   });
 
-  it('publishes Gemini function declarations for boundary lookup and placement validation', () => {
+  it('publishes Gemini function declarations for boundary, region geometry, and placement tools', () => {
     const declarations = tools.getFunctionDeclarations();
     expect(declarations.map((item) => item.name)).toEqual([
       'get_jersey_boundary',
+      'get_garment_region',
       'validate_image_placement',
     ]);
-    expect(declarations[1].parameters).toHaveProperty('required');
+    expect(declarations[2].parameters).toHaveProperty('required');
   });
 
   it('exposes LangChain tools with Zod argument validation', async () => {
-    const [getBoundary, validatePlacement] = tools.getLangChainTools();
+    const [getBoundary, getGarmentRegion, validatePlacement] = tools.getLangChainTools();
 
     expect(getBoundary.name).toBe('get_jersey_boundary');
+    expect(getGarmentRegion.name).toBe('get_garment_region');
     expect(validatePlacement.name).toBe('validate_image_placement');
 
     const validateTool = validatePlacement as any;
@@ -71,6 +74,34 @@ describe('JerseyBoundaryTools', () => {
     expect(JSON.stringify(result)).not.toContain('M0 0 H10');
   });
 
+  it('returns exact geometry only for the requested semantic garment region', async () => {
+    const region = {
+      id: 'COLLAR',
+      name: '领口',
+      description: '篮球服领口区域',
+      side: 'shared' as const,
+      fill: '#daaa32',
+      geometry: 'M0 0 H10 V10 Z',
+      geometryBounds: { x: 0, y: 0, width: 10, height: 10 },
+      matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+      allowedOperations: ['fill', 'overlay', 'pattern'],
+    };
+    boundaryService.getGarmentRegion.mockResolvedValue({
+      productType: 'basketball',
+      viewBox: { x: 0, y: 0, width: 4818, height: 4818 },
+      region,
+    });
+
+    const result = await tools.execute('get_garment_region', {
+      productType: 'basketball',
+      regionId: 'COLLAR',
+    });
+
+    expect(boundaryService.getGarmentRegion).toHaveBeenCalledWith('basketball', 'COLLAR');
+    expect(result).toMatchObject({
+      region: { id: 'COLLAR', geometry: 'M0 0 H10 V10 Z', matrix: region.matrix },
+    });
+  });
   it('dispatches placement validation to the shared boundary service', async () => {
     boundaryService.validatePlacement.mockResolvedValue({ valid: true } as any);
     await tools.execute('validate_image_placement', {
