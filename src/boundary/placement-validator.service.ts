@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { svgPathProperties } from 'svg-path-properties';
-import { ColorRegion, SvgMatrix } from './boundary.types';
+import { ColorRegion, GarmentRegion, SvgMatrix } from './boundary.types';
 
 export interface PlacementRectangle {
   /** Unrotated rectangle top-left in root SVG coordinates. */
@@ -39,7 +39,7 @@ export class PlacementValidator {
   private readonly curveTolerance = 6;
   private readonly epsilon = 1e-5;
 
-  validate(region: ColorRegion, placement: PlacementRectangle): PlacementValidationResult {
+  validate(region: ColorRegion | GarmentRegion, placement: PlacementRectangle): PlacementValidationResult {
     this.assertPlacement(placement);
     const corners = this.rectangleCorners(placement);
     const bounds = region.geometryBounds;
