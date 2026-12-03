@@ -52,6 +52,37 @@ describe('SvgBoundaryParser', () => {
     expect(bottomLogo!.bounds.height).toBeCloseTo(347.85, 1);
   });
 
+  it('extracts semantic physical regions from the pure basketball template', () => {
+    const svgPath = join(
+      __dirname,
+      '..',
+      'sources',
+      'boundry',
+      'basketball-jersey-pure.svg',
+    );
+    const svg = readFileSync(svgPath, 'utf8');
+    const parser = new SvgBoundaryParser();
+
+    const result = parser.parse(svg, 'basketball', 'basketball-jersey-pure.svg');
+
+    expect(result.garmentRegions.map((region) => region.id)).toEqual([
+      'COLLAR',
+      'LEFT_SLEEVE',
+      'RIGHT_SLEEVE',
+      'BACK_BODY',
+      'FRONT_BODY',
+    ]);
+    expect(result.garmentRegions.every((region) => region.geometryBounds)).toBe(true);
+    expect(result.garmentRegions.find((region) => region.id === 'COLLAR')).toMatchObject({
+      name: '领口',
+      side: 'shared',
+      fill: '#daaa32',
+      allowedOperations: ['fill', 'overlay', 'pattern'],
+    });
+    expect(result.garmentRegions.find((region) => region.id === 'FRONT_BODY')?.fill).toBeNull();
+    expect(result.garmentRegions.some((region) => region.id.startsWith('COLOUR_'))).toBe(false);
+  });
+
   it('calculates true cubic-curve bounds rather than using control-point bounds', () => {
     const parser = new SvgBoundaryParser();
     const result = parser.parse(
