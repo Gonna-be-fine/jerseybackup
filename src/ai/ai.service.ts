@@ -532,8 +532,8 @@ export class AiService {
         actualRegionIds.has(regionId),
       ),
     );
-    if (actualRegionIds.has('COLOUR_BASE') && !result.jerseyColors.COLOUR_BASE) {
-      result.jerseyColors.COLOUR_BASE = '#f5f5f7';
+    if (actualRegionIds.has('FRONT_BODY') && !result.jerseyColors.FRONT_BODY) {
+      result.jerseyColors.FRONT_BODY = '#f5f5f7';
     }
 
     result.patterns = await this.resolveDesignPatterns(
@@ -588,9 +588,9 @@ You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic ele
 Typography coordinates use leftRatio/topRatio from 0.1 to 0.9. Main titles usually use leftRatio 0.5 and topRatio 0.54 to 0.60. Numbers use topRatio 0.70 to 0.76.
 Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-bike.
 The garment productType is "${productType}".
-Available editable color parts: ${colorPartSummary || 'not provided; inspect the SVG with get_jersey_boundary and use its actual color-region IDs'}.
+Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Ignore legacy ColorPrevList / COLOUR_* IDs and do not treat them as physical panels.
 Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Use only IDs returned by that tool. For any proposed decal placement, call validate_image_placement and revise invalid placements.
-Only use region IDs that exist in the actual template; do not assume every semantic ColorPrevList ID exists. The jerseyColors object must contain only actual color-region IDs returned by get_jersey_boundary; omit missing IDs such as COLOUR_HEM when the template does not contain them.
+Use only semantic garment region IDs returned by get_jersey_boundary. The jerseyColors object maps physical region IDs to base colors, for example FRONT_BODY, BACK_BODY, COLLAR, LEFT_SLEEVE, RIGHT_SLEEVE. Never output legacy COLOUR_* IDs.
 Current part colors: ${currentColorsSummary || 'not provided'}.
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
@@ -598,15 +598,15 @@ Use patterns for repeating body textures such as camo, stripes, lightning textur
 Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest graphics.
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
-When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from available editable color parts.
+When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from semantic garment region IDs returned by get_jersey_boundary.
 Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, leftRatio, topRatio, scale. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
 The JSON shape must be:
 {
-  "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_PRIMARY":"#hex"},
+  "jerseyColors": {"FRONT_BODY":"#hex","BACK_BODY":"#hex","COLLAR":"#hex"},
   "colorsRationale": "Chinese sentence",
   "texts": [{"text":"...","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30,"leftRatio":0.5,"topRatio":0.54}],
   "decals": [{"role":"primary_badge","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","leftRatio":0.33,"topRatio":0.42,"scale":0.65}],
-  "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["COLOUR_BASE"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],
+  "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["FRONT_BODY","BACK_BODY"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],
   "explanation": "Chinese paragraph"
 }`;
 
@@ -627,7 +627,7 @@ The JSON shape must be:
       );
       const allowedRegionIds: Set<string> | undefined = boundaryResult
         ? new Set<string>(
-            ((JSON.parse(boundaryResult.content)?.colorRegions || []) as Array<{ id: string }>).map(
+            ((JSON.parse(boundaryResult.content)?.garmentRegions || []) as Array<{ id: string }>).map(
               (region) => region.id,
             ),
           )
@@ -767,10 +767,11 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
 
     return {
       jerseyColors: {
-        COLOUR_BASE: palette.base,
-        COLOUR_SECONDARY: palette.secondary,
-        COLOUR_PRIMARY: palette.primary,
-        COLOUR_HEM: palette.hem,
+        FRONT_BODY: palette.base,
+        BACK_BODY: palette.base,
+        COLLAR: palette.secondary,
+        LEFT_SLEEVE: palette.secondary,
+        RIGHT_SLEEVE: palette.secondary,
       },
       colorsRationale: palette.rationale,
       texts: [
@@ -865,10 +866,10 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       ),
     );
     if (
-      !jerseyColors.COLOUR_BASE &&
-      (!allowedRegionIds || allowedRegionIds.has('COLOUR_BASE'))
+      !jerseyColors.FRONT_BODY &&
+      (!allowedRegionIds || allowedRegionIds.has('FRONT_BODY'))
     ) {
-      jerseyColors.COLOUR_BASE = '#f5f5f7';
+      jerseyColors.FRONT_BODY = '#f5f5f7';
     }
 
     return {
@@ -931,13 +932,9 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     }
 
     const requestedPartIds = new Set((dto.availableColorParts || []).map((part) => part.id));
-    const availablePartIds = inferredPartIds.size
-      ? new Set(
-          requestedPartIds.size
-            ? Array.from(requestedPartIds).filter((partId) => inferredPartIds.has(partId))
-            : Array.from(inferredPartIds),
-        )
-      : requestedPartIds;
+    // The pure template's semantic region registry is authoritative. Legacy
+    // availableColorParts may still contain COLOUR_* IDs and must not override it.
+    const availablePartIds = inferredPartIds.size ? inferredPartIds : requestedPartIds;
     const availablePatterns = Array.isArray(dto.availablePatterns) ? dto.availablePatterns : [];
     const resolvedPatterns: DesignPatternPlan[] = [];
 
