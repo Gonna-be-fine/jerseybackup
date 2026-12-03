@@ -8,7 +8,6 @@ import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
-import { JerseyDesignExecutor } from '../agent/services/jersey-design.executor';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
@@ -98,7 +97,6 @@ export class AiService {
     @InjectRepository(AiTask)
     private readonly aiTaskRepository: Repository<AiTask>,
     private readonly jerseyDesignAgent: JerseyDesignAgent,
-    private readonly jerseyDesignExecutor: JerseyDesignExecutor,
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
   ) {}
@@ -624,14 +622,10 @@ The JSON shape must be:
           )
         : undefined;
       const normalized = this.normalizeDesignResult(parsedDesign, allowedRegionIds);
-      const regionExecution = await this.jerseyDesignExecutor.execute(
-        productType,
-        normalized.regionLayers,
-      );
       return {
         ...normalized,
-        regionOverlaySvg: regionExecution.svg,
-        regionOverlayLayers: regionExecution.layers,
+        // regionLayers is a declarative frontend operation payload.
+        // FabricEditor creates editable objects and applies ClipPath on the client.
         _actualRegionIds: allowedRegionIds ? Array.from(allowedRegionIds) : Object.keys(normalized.jerseyColors),
         _generatedAssets: agentResult.generatedAssets,
       };
@@ -892,16 +886,27 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         scale: Number(decal.scale) || 0.6,
       })),
       regionLayers: Array.isArray(result.regionLayers)
-        ? result.regionLayers.slice(0, 1).map((regionPlan) => ({
-            regionId: regionPlan.regionId,
-            layers: Array.isArray(regionPlan.layers)
-              ? regionPlan.layers.slice(0, 3).map((layer) => ({
+        ? result.regionLayers
+            .filter((regionPlan) =>
+              regionPlan?.regionId === 'COLLAR' &&
+              (!allowedRegionIds || allowedRegionIds.has(regionPlan.regionId)),
+            )
+            .slice(0, 1)
+            .map((regionPlan) => ({
+              regionId: regionPlan.regionId,
+              layers: (Array.isArray(regionPlan.layers) ? regionPlan.layers : [])
+                .filter((layer) =>
+                  /^[a-z0-9_-]{1,40}$/.test(String(layer?.id || '')) &&
+                  this.isHexColor(layer?.fill),
+                )
+                .slice(0, 3)
+                .map((layer) => ({
                   id: String(layer.id),
                   fill: layer.fill,
                   scale: this.clampNumber(layer.scale, 0.55, 1, 1),
-                }))
-              : [],
-          }))
+                })),
+            }))
+            .filter((regionPlan) => regionPlan.layers.length >= 2)
         : [],
       patterns: result.patterns.slice(0, 2).map((pattern) => ({
         source: pattern.source === 'generated_svg' ? 'generated_svg' : 'preset',
