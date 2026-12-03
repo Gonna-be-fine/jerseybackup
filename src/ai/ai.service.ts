@@ -824,7 +824,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
             ? '主身片加入轻量科技六边形暗纹，增强质感但不过分抢戏。'
             : '主身片叠加火焰速度碎片重复纹理，强化爆发感与进攻气质。',
           targetMode: 'parts',
-          targetPartIds: ['COLOUR_BASE'],
+          targetPartIds: ['FRONT_BODY'],
           scale: isMinimal ? 0.95 : 1.1,
           angle: isMinimal ? 0 : 18,
           opacity: isMinimal ? 0.18 : 0.3,
