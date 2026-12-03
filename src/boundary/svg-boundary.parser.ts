@@ -3,6 +3,7 @@ import { svgPathBbox } from 'svg-path-bbox';
 import {
   BoundaryContext,
   ColorRegion,
+  GarmentRegion,
   ImageSlot,
   SvgMatrix,
   SvgViewBox,
@@ -10,6 +11,7 @@ import {
 } from './boundary.types';
 import {
   COLOR_REGION_METADATA,
+  GARMENT_REGION_METADATA,
   TEXT_GROUP_PURPOSE,
 } from './boundary.constants';
 
@@ -38,6 +40,7 @@ export class SvgBoundaryParser {
 
     const viewBox = this.parseViewBox(root.attributes.viewBox);
     const colorRegions = this.extractColorRegions(root);
+    const garmentRegions = this.extractGarmentRegions(root);
     const imageSlots = this.extractImageSlots(root);
     const textPaths = this.extractTextPaths(root);
 
@@ -46,6 +49,7 @@ export class SvgBoundaryParser {
       sourceFile,
       viewBox,
       colorRegions,
+      garmentRegions,
       imageSlots,
       textPaths,
     };
@@ -193,6 +197,73 @@ export class SvgBoundaryParser {
             geometry,
             geometryBounds,
             matrix: worldMatrix,
+          });
+        }
+      }
+
+      for (const child of node.children) {
+        visit(child, worldMatrix);
+      }
+    };
+
+    visit(root, IDENTITY_MATRIX);
+    return regions;
+  }
+
+
+  /**
+   * Extracts only explicitly registered semantic garment regions.
+   * Legacy COLOUR_* paths are intentionally not treated as physical panels.
+   */
+  private extractGarmentRegions(root: SvgNode): GarmentRegion[] {
+    const regions: GarmentRegion[] = [];
+
+    const visit = (node: SvgNode, parentMatrix: SvgMatrix) => {
+      const localMatrix = this.parseTransform(node.attributes.transform);
+      const worldMatrix = this.multiplyMatrices(parentMatrix, localMatrix);
+
+      if (node.tag === 'path') {
+        const id = node.attributes.id;
+        const metadata = id ? GARMENT_REGION_METADATA[id] : undefined;
+        const geometry = node.attributes.d;
+
+        if (id && metadata && geometry) {
+          let geometryBounds: GarmentRegion['geometryBounds'] = null;
+          try {
+            const [minX, minY, maxX, maxY] = svgPathBbox(geometry);
+            const localBounds = {
+              x: minX,
+              y: minY,
+              width: maxX - minX,
+              height: maxY - minY,
+            };
+            geometryBounds = this.transformRectangle(
+              worldMatrix,
+              localBounds.width,
+              localBounds.height,
+              localBounds.x,
+              localBounds.y,
+            );
+          } catch {
+            throw new BadRequestException(
+              `Unable to calculate SVG geometry bounds for garment region "${id}".`,
+            );
+          }
+
+          const style = node.attributes.style || '';
+          const styleFill = style.match(/(?:^|;)\\s*fill\\s*:\\s*([^;]+)/i)?.[1]?.trim();
+          const fill = node.attributes.fill || styleFill || null;
+
+          regions.push({
+            id,
+            name: metadata.name,
+            description: metadata.description,
+            side: metadata.side,
+            fill,
+            geometry,
+            geometryBounds,
+            matrix: worldMatrix,
+            allowedOperations: [...metadata.allowedOperations],
           });
         }
       }
