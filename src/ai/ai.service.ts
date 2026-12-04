@@ -304,11 +304,11 @@ export class AiService {
       'Analyze the supplied reference image itself. It contains front view on the left and back view on the right.',
       'Return JSON only. Do not redesign, embellish, simplify, or invent details that are not visible.',
       'Describe the garment separately for front and back. Identify dominant/base colors, secondary colors, accent colors, collar trim, armhole trim, side panels, hem details, large color-block shapes, diagonal bands, chevrons, stripes, and repeated fabric textures.',
-      'For each large panel graphic, explain its exact visual path in plain language: where it starts and ends relative to the garment body, its direction, approximate width, edge shape, and whether it crosses the front/back continuously.',
+      'For each large panel graphic, explain its exact visual path in plain language: where it starts and ends relative to the garment body, its direction, approximate width, edge shape, and whether it crosses the front/back continuously. Also provide normalizedPoints as 3-12 polygon points, each x/y from 0 to 1 relative to the visible torso/body bounding rectangle (x=left to right, y=top to bottom), tracing the color block boundary clockwise. Do not include the garment outside silhouette.',
       'Distinguish true cut-and-sew color panels from printed graphics and from all-over repeat textures.',
       'If the image shows a diagonal sash or large geometric color block, it MUST be listed under majorPanelGraphics, never classified as an all-over pattern.',
       'Do not infer readable text or logos if they are absent. Ignore background decorations and presentation props.',
-      'Use this exact JSON structure: {"overallStyle":"...","colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"..."}],"trimDetails":["..."],"texture":"..."},"back":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"..."}],"trimDetails":["..."],"texture":"..."},"crossViewConsistency":["..."],"mustPreserve":["..."],"uncertainties":["..."]}.',
+      'Use this exact JSON structure: {"overallStyle":"...","colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"...","normalizedPoints":[{"x":0.1,"y":0.2},{"x":0.8,"y":0.3},{"x":0.7,"y":0.5}]}],"trimDetails":["..."],"texture":"..."},"back":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"...","normalizedPoints":[{"x":0.1,"y":0.2},{"x":0.8,"y":0.3},{"x":0.7,"y":0.5}]}],"trimDetails":["..."],"texture":"..."},"crossViewConsistency":["..."],"mustPreserve":["..."],"uncertainties":["..."]}.',
       'Keep descriptions concrete and concise. Hex colors must be sampled/estimated from the image, not chosen from a new palette.',
     ].join(' ');
 
@@ -839,6 +839,7 @@ The JSON shape must be:
   "texts": [{"text":"...","targetPathId":"TEAM_NAME","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30}],
   "decals": [{"role":"primary_badge","targetSlotId":"LOGO_TOP_LEFT","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","scale":0.65}],
   "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["FRONT_BODY","BACK_BODY"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],\n  "regionLayers": [{"regionId":"COLLAR","layers":[{"id":"outer-gold","fill":"#D6A52A","scale":1.0},{"id":"inner-white","fill":"#F5F5F5","scale":0.82}]}],
+  "panelOverlays": [{"id":"front-diagonal-sash","regionId":"FRONT_BODY","fill":"#F55A14","description":"Diagonal orange chest sash","points":[{"x":0.08,"y":0.35},{"x":0.92,"y":0.16},{"x":0.92,"y":0.34},{"x":0.08,"y":0.56}]}],
   "explanation": "Chinese paragraph"
 }`;
 
@@ -1195,6 +1196,30 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
           scale: Number(decal.scale) || 0.6,
         };
       }),
+      panelOverlays: Array.isArray(result.panelOverlays)
+        ? result.panelOverlays
+            .filter((overlay) =>
+              overlay &&
+              /^[a-z0-9_-]{1,40}$/.test(String(overlay.id || '')) &&
+              ['FRONT_BODY', 'BACK_BODY'].includes(overlay.regionId) &&
+              (!allowedRegionIds || allowedRegionIds.has(overlay.regionId)) &&
+              this.isHexColor(overlay.fill) &&
+              Array.isArray(overlay.points) &&
+              overlay.points.length >= 3 &&
+              overlay.points.length <= 12,
+            )
+            .slice(0, 6)
+            .map((overlay) => ({
+              id: String(overlay.id),
+              regionId: overlay.regionId,
+              fill: overlay.fill,
+              description: String(overlay.description || '').slice(0, 240),
+              points: overlay.points.map((point) => ({
+                x: this.clampNumber(point.x, 0, 1, 0),
+                y: this.clampNumber(point.y, 0, 1, 0),
+              })),
+            }))
+        : [],
       regionLayers: Array.isArray(result.regionLayers)
         ? result.regionLayers
             .filter((regionPlan) =>
