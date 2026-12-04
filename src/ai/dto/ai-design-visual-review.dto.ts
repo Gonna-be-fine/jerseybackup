@@ -2,9 +2,9 @@ import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class AiDesignVisualReviewDto {
-  @ApiProperty({ description: '前端 Fabric 画布导出的 PNG/JPEG/WebP Data URL。' })
+  @ApiProperty({ description: '前端 Fabric 画布导出的 PNG/JPEG Data URL（单张不超过 5MB）。' })
   @IsString()
-  @MaxLength(15000000)
+  @MaxLength(7500000)
   previewImage: string;
 
   @ApiProperty({ description: '当前设计文档。' })
