@@ -35,6 +35,21 @@ export class JerseyBoundaryTools {
   resolveProductType(productType: string): string {
     const normalized = (productType || '').trim().toLowerCase();
     const supported = this.boundaryService.getSupportedProductTypes();
+
+    // Product-domain type "jersey" means a single upper garment. Its current
+    // physical SVG template is the basketball jersey template. "suit" means
+    // a top-and-pants set and is intentionally unsupported in this phase.
+    if (normalized === 'suit') {
+      throw new BadRequestException(
+        'Product type "suit" is not supported yet; only single-garment "jersey" design is available.',
+      );
+    }
+    if (normalized === 'jersey') {
+      if (supported.includes('basketball')) return 'basketball';
+      throw new BadRequestException(
+        'No jersey boundary template is configured. Expected the basketball jersey template.',
+      );
+    }
     if (supported.includes(normalized)) return normalized;
     if (supported.length === 1) return supported[0];
     throw new BadRequestException(
@@ -49,7 +64,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. Use the canonical productType supplied in the system instructions (for example basketball); do not guess alternate product types. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
+          'Read the actual jersey SVG template. For a single upper garment, pass productType exactly as jersey. Never pass suit (a top-and-pants set) or invent alternate types. The backend maps jersey to the configured basketball jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
         schema: z.object({ productType: z.string().min(1).max(100) }),
       },
     );
@@ -60,7 +75,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_garment_region',
         description:
-          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. Use the same canonical productType used by get_jersey_boundary. Call only when detailed geometry is needed for a specific region.',
+          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. For a single upper garment, use productType exactly as jersey. Never use suit. Use the same productType for all boundary tools. Call only when detailed geometry is needed for a specific region.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           regionId: z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128),
