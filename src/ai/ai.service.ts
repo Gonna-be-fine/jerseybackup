@@ -17,7 +17,7 @@ import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiTask } from './entities/ai-task.entity';
-import { BOUNDARY_TEMPLATE_FILES } from '../boundary/boundary.constants';
+import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 
 const AI_COSTS = {
   design: 8,
@@ -802,7 +802,9 @@ export class AiService {
     const allowedColorIds = new Set(
       (dto.availableColorParts || []).map((part) => part.id),
     );
-    const allowedColorKeys = allowedColorIds.size ? allowedColorIds : actualRegionIds;
+    const allowedColorKeys = allowedColorIds.size
+      ? allowedColorIds
+      : new Set([...Object.keys(COLOR_REGION_METADATA), ...actualRegionIds]);
     result.jerseyColors = Object.fromEntries(
       Object.entries(result.jerseyColors || {}).filter(([colorId]) =>
         allowedColorKeys.has(colorId),
