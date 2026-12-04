@@ -138,8 +138,6 @@ export class JerseyDesignAgent {
    * violates the editable-design Zod schema. The caller must validate again.
    */
   async repairDesignOutput(rawOutput: string, validationIssues: unknown): Promise<string> {
-    const planStartedAt = Date.now();
-    this.logger.log(`[AI Design][${traceId}] START Zhipu design planning`);
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a strict JSON repair assistant for an editable sports jersey design.',
@@ -257,6 +255,8 @@ export class JerseyDesignAgent {
    * This phase is deliberately read-only: it does not mutate the design document.
    */
   async generateDesignPlan(userPrompt: string, traceId = 'untracked'): Promise<string> {
+    const planStartedAt = Date.now();
+    this.logger.log(`[AI Design][${traceId}] START Zhipu design planning`);
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear creative director.',
