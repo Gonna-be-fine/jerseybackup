@@ -94,6 +94,21 @@ type AvailablePatternOption = {
 export class AiService {
   private readonly logger = new Logger(AiService.name);
 
+  private async traceStep<T>(traceId: string, stage: string, action: () => Promise<T>): Promise<T> {
+    const startedAt = Date.now();
+    this.logger.log(`[AI Design][${traceId}] START ${stage}`);
+    try {
+      const result = await action();
+      this.logger.log(`[AI Design][${traceId}] DONE ${stage} (${Date.now() - startedAt}ms)`);
+      return result;
+    } catch (error) {
+      this.logger.error(
+        `[AI Design][${traceId}] FAIL ${stage} (${Date.now() - startedAt}ms): ${this.getErrorMessage(error)}`,
+      );
+      throw error;
+    }
+  }
+
   constructor(
     private readonly pointsService: PointsService,
     private readonly resourcesService: ResourcesService,
@@ -113,27 +128,44 @@ export class AiService {
       return this.generateConceptWorkflow(userId, dto);
     }
 
-    const task = await this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design);
+    let traceId = randomUUID().slice(0, 8);
+    const requestStartedAt = Date.now();
+    this.logger.log(`[AI Design][${traceId}] REQUEST received productType=${dto.productType || 'basketball'} workflow=legacy promptLength=${dto.prompt?.length || 0}`);
+    const task = await this.traceStep(traceId, 'create task', () =>
+      this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design),
+    );
+    traceId = String(task.id);
+    this.logger.log(`[AI Design][${traceId}] TASK created`);
     let charged = false;
 
     try {
-      await this.chargeForTask(userId, AI_COSTS.design, 'ai_design');
+      await this.traceStep(traceId, 'charge points', () =>
+        this.chargeForTask(userId, AI_COSTS.design, 'ai_design'),
+      );
       charged = true;
 
-      const result = await this.buildDesignResult(dto, userId, String(task.id));
-      await this.completeTask(task, result);
+      const result = await this.traceStep(traceId, 'build design result', () =>
+        this.buildDesignResult(dto, userId, String(task.id)),
+      );
+      await this.traceStep(traceId, 'persist task result', () => this.completeTask(task, result));
 
-      const balance = await this.pointsService.getBalance(userId);
+      const balance = await this.traceStep(traceId, 'get points balance', () =>
+        this.pointsService.getBalance(userId),
+      );
+      this.logger.log(`[AI Design][${traceId}] REQUEST completed total=${Date.now() - requestStartedAt}ms`);
       return {
         costPoints: AI_COSTS.design,
         pointsBalance: balance.pointsBalance,
         result,
       };
     } catch (error) {
+      this.logger.error(`[AI Design][${traceId}] REQUEST failed after ${Date.now() - requestStartedAt}ms: ${this.getErrorMessage(error)}`);
       if (charged) {
-        await this.refundForFailedTask(userId, AI_COSTS.design, 'ai_design');
+        await this.traceStep(traceId, 'refund points', () =>
+          this.refundForFailedTask(userId, AI_COSTS.design, 'ai_design'),
+        );
       }
-      await this.failTask(task, error);
+      await this.traceStep(traceId, 'mark task failed', () => this.failTask(task, error));
       throw error;
     }
   }
@@ -744,7 +776,7 @@ export class AiService {
     taskId: string,
     requireAgentResult = false,
   ) {
-    let result: any = await this.tryBuildToolDrivenDesignResult(dto);
+    let result: any = await this.tryBuildToolDrivenDesignResult(dto, taskId);
     if (!result) {
       result = await this.tryBuildRealDesignResult(dto, userId, taskId);
     }
@@ -760,6 +792,7 @@ export class AiService {
     const generatedAssets = Array.isArray(result._generatedAssets)
       ? result._generatedAssets
       : [];
+    this.logger.log(`[AI Design][${taskId}] Agent output received: texts=${result.texts?.length || 0}, decals=${result.decals?.length || 0}, patterns=${result.patterns?.length || 0}, overlays=${result.panelOverlays?.length || 0}`);
     delete result._generatedAssets;
 
     const generatedBadge = generatedAssets.find(
@@ -823,13 +856,12 @@ export class AiService {
       result.jerseyColors[defaultBaseColorId] = '#f5f5f7';
     }
 
-    result.patterns = await this.resolveDesignPatterns(
-      result.patterns || [],
-      dto,
-      actualRegionIds,
+    result.patterns = await this.traceStep(taskId, 'resolve/generate patterns', () =>
+      this.resolveDesignPatterns(result.patterns || [], dto, actualRegionIds),
     );
 
     if (dto.generateCustomDecal && !result.generatedBadgeImage) {
+      this.logger.log(`[AI Design][${taskId}] Custom decal image generation requested`);
       const primaryBadgeDecal =
         result.decals?.find((decal) => decal.role === 'primary_badge') || result.decals?.[0];
       if (primaryBadgeDecal?.imagenPrompt) {
@@ -842,6 +874,7 @@ export class AiService {
     }
 
     if (result.designDocument) {
+      this.logger.log(`[AI Design][${taskId}] Validating returned designDocument`);
       result.designDocument = JerseyDesignDocumentSchema.parse({
         ...result.designDocument,
         layers: {
@@ -863,9 +896,12 @@ export class AiService {
       const resolvedProductType = this.jerseyDesignAgent.resolveProductType(
         dto.productType || 'basketball',
       );
-      result.designDocument = await this.createDesignDocument(result, resolvedProductType);
+      result.designDocument = await this.traceStep(taskId, 'create designDocument', () =>
+        this.createDesignDocument(result, resolvedProductType),
+      );
     }
 
+    this.logger.log(`[AI Design][${taskId}] Design result assembled`);
     return result;
   }
 
@@ -873,7 +909,7 @@ export class AiService {
    * Default design path: the model edits the canonical document through tools.
    * The old JSON-producing agent remains a fallback while this path is tested.
    */
-  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto) {
+  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string) {
     if (!this.hasZhipuKey()) return null;
 
     const productType = dto.productType || 'basketball';
@@ -922,8 +958,9 @@ export class AiService {
 
     try {
       const customerRequest = 'Customer design request:\n' + dto.prompt;
-      const designPlan = await this.jerseyDesignAgent.generateDesignPlan(customerRequest);
-      const agentResult = await this.jerseyDesignAgent.generateDesignDocument(
+      const designPlan = await this.traceStep(traceId, 'design plan / Zhipu', () => this.jerseyDesignAgent.generateDesignPlan(customerRequest, traceId));
+      const agentResult = await this.traceStep(traceId, 'design execution / Agent', () =>
+        this.jerseyDesignAgent.generateDesignDocument(
         systemPrompt,
         [
           customerRequest,
@@ -934,6 +971,8 @@ export class AiService {
         productType,
         undefined,
         allowedColorIds.length ? allowedColorIds : undefined,
+        traceId,
+        ),
       );
       const combinedAgentResult = agentResult;
       const finalDocument = agentResult.designDocument;
@@ -1515,12 +1554,15 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
 
       if (normalized.source === 'generated_svg') {
         try {
+          const patternStartedAt = Date.now();
+          this.logger.log(`[AI Design] START SVG pattern generation brief="${normalized.brief.slice(0, 80)}"`);
           const generated = await this.svgPatternPipeline.generate({
             brief: normalized.brief,
             designIdea: normalized.designIdea,
             productType: dto.productType || 'sportswear',
             patternColor: normalized.patternColor,
           });
+          this.logger.log(`[AI Design] DONE SVG pattern generation (${Date.now() - patternStartedAt}ms), attempts=${generated.attempts}, valid=${generated.validation?.valid}`);
           normalized.url = `data:image/svg+xml;base64,${Buffer.from(generated.svg, 'utf8').toString('base64')}`;
           normalized.generationAttempts = generated.attempts;
           normalized.validation = generated.validation;
