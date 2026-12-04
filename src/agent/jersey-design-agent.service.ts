@@ -261,7 +261,7 @@ export class JerseyDesignAgent {
       'The two views must show the same garment design and matching colors. Use a consistent camera, lighting, garment silhouette, and composition.',
       'Do not render readable text, numbers, logos, watermarks, people, mannequins, shorts, or extra products. Leave clean areas where typography and emblems can be added later as editable elements.',
       'Avoid vague concepts. Specify where the major color blocks, diagonal cuts, stripes, shoulder details, side panels, and hem accents appear.',
-      'Return JSON only with this exact structure: {"brief":{"theme":"...","audience":"...","keywords":["..."],"visualGoals":["..."],"requiredTexts":["..."]},"concepts":[{"name":"...","designDirection":"...","visualFocalPoint":"...","tagline":"...","designPhilosophy":"...","palette":[{"name":"...","hex":"#112233","usage":"..."}],"visualLanguage":["..."],"panelIdeas":["..."],"graphicIdeas":["..."],"imagePrompt":"..."}]}'.replace("}]}]}',", "}]}'," ),
+      'Return JSON only with this exact structure: {"brief":{"theme":"...","audience":"...","keywords":["..."],"visualGoals":["..."],"requiredTexts":["..."]},"concepts":[{"name":"...","designDirection":"...","visualFocalPoint":"...","tagline":"...","designPhilosophy":"...","palette":[{"name":"...","hex":"#112233","usage":"..."}],"visualLanguage":["..."],"panelIdeas":["..."],"graphicIdeas":["..."],"imagePrompt":"..."}]}',
       'The concept must be suitable for an actual team sports jersey, visually coherent, commercially plausible, and easy to translate into editable SVG overlays.',
     ].join('\n');
 
