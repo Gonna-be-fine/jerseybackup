@@ -125,7 +125,7 @@ export class JerseyDesignStateTools {
         description: 'Add or update editable text. targetPathId describes the text purpose only. targetRegion MUST be FRONT_BODY for TEAM_NAME/NUMBER_FRONT or BACK_BODY for PLAYER_NAME/NUMBER_BACK. x and y are normalized center coordinates (0..1) inside that physical body region bounding box. Use get_jersey_boundary to inspect real FRONT_BODY/BACK_BODY bounds before choosing the position; never position text from text-path bounds or the whole canvas.',
         schema: z.object({
           id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
-          text: z.string().min(1).max(20),
+          text: z.string().min(1).max(40),
           targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
           targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']),
           x: z.number().min(0).max(1),
