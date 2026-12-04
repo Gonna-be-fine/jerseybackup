@@ -935,35 +935,8 @@ export class AiService {
         undefined,
         allowedColorIds.length ? allowedColorIds : undefined,
       );
-      const reviewResult = await this.jerseyDesignAgent.generateDesignDocument(
-        [
-          systemPrompt,
-          'You are now performing the final design review. Inspect the current document with get_design_state and the real template boundary.',
-          'Review visual completeness, front/back consistency, text-to-background contrast, overlap between text and major overlays, and whether each requested visual feature exists.',
-          'Only make a change when you identify a concrete defect or a clearly missing requirement. Do not redesign valid elements or add decoration merely to increase layer count.',
-          'If text contrast is poor, adjust the text fill to a contrasting color that matches the palette. If a required graphic is missing, add it with the appropriate existing design tool.',
-          'Do not change the customer wording, product template, or overall design direction.',
-          'Finish with a concise Chinese review summary.',
-        ].join('\n'),
-        [
-          customerRequest,
-          '',
-          'Original design plan:',
-          designPlan,
-          '',
-          'Review the current design document and make only necessary corrections.',
-        ].join('\n'),
-        productType,
-        agentResult.designDocument,
-        allowedColorIds.length ? allowedColorIds : undefined,
-      );
-      const combinedAgentResult = {
-        ...reviewResult,
-        text: reviewResult.text || agentResult.text,
-        toolResults: [...agentResult.toolResults, ...reviewResult.toolResults],
-        generatedAssets: [...agentResult.generatedAssets, ...reviewResult.generatedAssets],
-      };
-      const finalDocument = reviewResult.designDocument;
+      const combinedAgentResult = agentResult;
+      const finalDocument = agentResult.designDocument;
       const mutationToolNames = new Set([
         'set_region_color',
         'add_panel_overlay',
@@ -972,7 +945,7 @@ export class AiService {
         'add_pattern',
         'add_decal',
       ]);
-      if (![...agentResult.toolResults, ...reviewResult.toolResults].some((item) => item.name && mutationToolNames.has(item.name))) {
+      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name))) {
         throw new Error('Agent completed without making any design-state changes.');
       }
       const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));
