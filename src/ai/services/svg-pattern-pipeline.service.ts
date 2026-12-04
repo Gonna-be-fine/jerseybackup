@@ -8,7 +8,7 @@ const TILE_SIZE = 256;
 const MAX_ATTEMPTS = 3;
 const MAX_SVG_LENGTH = 60_000;
 const MAX_ELEMENTS = 250;
-const MAX_GEOMETRY_OVERFLOW = TILE_SIZE; // Allow edge-crossing shapes for seamless tiling.
+const MAX_GEOMETRY_OVERFLOW = 32; // Allow modest edge-crossing shapes while rejecting oversized geometry.
 
 const PatternState = Annotation.Root({
   brief: Annotation<string>(),
