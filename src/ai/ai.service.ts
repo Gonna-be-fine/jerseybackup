@@ -1053,6 +1053,9 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       colorsRationale: result.colorsRationale || '',
       texts: result.texts.slice(0, 12).map((text) => {
         const anchor = boundaryData?.textPaths?.find((item) => item.pathId === text.targetPathId);
+        if (!anchor) {
+          throw new BadRequestException(`SVG text anchor "${text.targetPathId}" was not found in the active jersey template.`);
+        }
         const viewBox = boundaryData?.viewBox;
         const centerX = anchor ? anchor.bounds.x + anchor.bounds.width / 2 : undefined;
         const centerY = anchor ? anchor.bounds.y + anchor.bounds.height / 2 : undefined;
@@ -1074,6 +1077,9 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       }),
       decals: result.decals.slice(0, 3).map((decal) => {
         const slot = boundaryData?.imageSlots?.find((item) => item.id === decal.targetSlotId);
+        if (!slot) {
+          throw new BadRequestException(`SVG logo slot "${decal.targetSlotId}" was not found in the active jersey template.`);
+        }
         const viewBox = boundaryData?.viewBox;
         return {
           role: decal.role || 'primary_badge',
