@@ -26,6 +26,22 @@ export class JerseyBoundaryTools {
    * validation. The legacy Gemini declaration adapter remains available for
    * compatibility, but the LangGraph design agent uses these Zod tools.
    */
+  /**
+   * Resolve model/user aliases to a configured boundary template.
+   * While only one template exists, unsupported generic garment labels map
+   * to that sole template. Once multiple templates are configured, callers
+   * must use an explicit supported productType to avoid choosing the wrong UV.
+   */
+  resolveProductType(productType: string): string {
+    const normalized = (productType || '').trim().toLowerCase();
+    const supported = this.boundaryService.getSupportedProductTypes();
+    if (supported.includes(normalized)) return normalized;
+    if (supported.length === 1) return supported[0];
+    throw new BadRequestException(
+      `Unsupported productType "${normalized}". Supported templates: ${supported.join(', ')}.`,
+    );
+  }
+
   getLangChainTools() {
     const getBoundary = tool(
       async ({ productType }) =>
@@ -138,7 +154,8 @@ export class JerseyBoundaryTools {
   }
 
   async getJerseyBoundary(args: Record<string, unknown>) {
-    const productType = this.requiredString(args.productType, 'productType');
+    const requestedProductType = this.requiredString(args.productType, 'productType');
+    const productType = this.resolveProductType(requestedProductType);
     const context = await this.boundaryService.getBoundary(productType);
 
     return {
@@ -171,7 +188,8 @@ export class JerseyBoundaryTools {
   }
 
   async getGarmentRegion(args: Record<string, unknown>) {
-    const productType = this.requiredString(args.productType, 'productType');
+    const requestedProductType = this.requiredString(args.productType, 'productType');
+    const productType = this.resolveProductType(requestedProductType);
     const regionId = this.requiredString(args.regionId, 'regionId');
     if (!/^[A-Z][A-Z0-9_]*$/.test(regionId)) {
       throw new BadRequestException('Tool argument "regionId" must be a semantic region ID.');
@@ -189,7 +207,8 @@ export class JerseyBoundaryTools {
     };
   }
   async validateImagePlacement(args: Record<string, unknown>) {
-    const productType = this.requiredString(args.productType, 'productType');
+    const requestedProductType = this.requiredString(args.productType, 'productType');
+    const productType = this.resolveProductType(requestedProductType);
     const targetRegion = this.requiredString(args.targetRegion, 'targetRegion');
 
     return this.boundaryService.validatePlacement(productType, {
