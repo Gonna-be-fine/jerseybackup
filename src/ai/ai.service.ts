@@ -8,8 +8,6 @@ import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
-import { ZhipuChatModelProvider } from '../agent/providers/zhipu-chat-model.provider';
-import { HumanMessage } from '@langchain/core/messages';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
@@ -27,6 +25,7 @@ const AI_COSTS = {
 }; 
 
 const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || 'gemini-3.1-flash-lite';
+const GEMINI_VISION_MODEL = process.env.GEMINI_VISION_MODEL || 'gemini-3.6-flash';
 const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
 const GEMINI_API_BASE =
   process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta';
@@ -99,7 +98,6 @@ export class AiService {
     @InjectRepository(AiTask)
     private readonly aiTaskRepository: Repository<AiTask>,
     private readonly jerseyDesignAgent: JerseyDesignAgent,
-    private readonly zhipuChatModelProvider: ZhipuChatModelProvider,
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
   ) {}
@@ -315,47 +313,25 @@ export class AiService {
       'Keep descriptions concrete and concise. Hex colors must be sampled/estimated from the image, not chosen from a new palette.',
     ].join(' ');
 
-    const visionModelName =
-      process.env.ZHIPU_VISION_MODEL?.trim() ||
-      'glm-5.3-flash';
-    // ChatOpenAI in the installed LangChain version is invoked directly;
-    // keep JSON-only output enforced by the vision prompt and parse validation.
-    const visionModel =
-      this.zhipuChatModelProvider.createChatModel(visionModelName);
-    const imageDataUrl = `data:${image.mimeType};base64,${image.data}`;
-    this.logger.log(`Analyzing selected concept image with Zhipu vision model: ${visionModelName}`);
+    const visionModelName = GEMINI_VISION_MODEL;
+    this.logger.log(
+      `Analyzing selected concept image with Gemini vision model: ${visionModelName}`,
+    );
 
-    const response = await visionModel.invoke([
-      new HumanMessage({
-        content: [
-          { type: 'text', text: prompt },
-          {
-            type: 'text',
-            text: '[Selected concept image: use this image as the visual source of truth]',
-          },
-          {
-            type: 'image_url',
-            image_url: { url: imageDataUrl },
-          },
-        ],
-      }),
-    ]);
+    const response = await this.generateGeminiContent(visionModelName, [
+      { text: prompt },
+      {
+        inlineData: {
+          data: image.data,
+          mimeType: image.mimeType,
+        },
+      },
+    ], {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    });
 
-    const responseText =
-      typeof response.content === 'string'
-        ? response.content
-        : Array.isArray(response.content)
-          ? response.content
-              .map((part: any) =>
-                typeof part === 'string' ? part : part?.text || '',
-              )
-              .join('')
-          : '';
-    if (!responseText.trim()) {
-      throw new Error('智谱视觉模型未返回有效的视觉分析文本。');
-    }
-
-    return this.parseJsonObject(responseText);
+    return this.parseJsonObject(this.extractText(response));
   }
 
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
