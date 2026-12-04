@@ -908,7 +908,7 @@ export class AiService {
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use add_decal for emblems and sponsor marks. Select only a real image slot returned by get_jersey_boundary and call validate_image_placement before placing it.',
-      'Use set_collar_layers only when a layered collar treatment is clearly requested. Do not add decorative layers just to fill the design.',
+      'Use set_collar_layers only when a layered collar treatment is clearly requested. Do not add arbitrary decoration, but do proactively add a small number of purposeful supporting details when they improve the requested style. A complete design should consider both front and back rather than leaving one side unintentionally empty.',
       'Respect existing current colors unless the customer asks to change them. Current color values: ' + JSON.stringify(dto.currentColors || {}) + '.',
       'Supported color-control IDs from the frontend: ' + (allowedColorIds.join(', ') || 'not supplied; do not invent IDs') + '.',
       'Authoritative template summary: ' + JSON.stringify(boundarySummary),
@@ -917,13 +917,52 @@ export class AiService {
     ].join('\n');
 
     try {
+      const customerRequest = 'Customer design request:\n' + dto.prompt;
+      const designPlan = await this.jerseyDesignAgent.generateDesignPlan(
+        systemPrompt,
+        customerRequest,
+      );
       const agentResult = await this.jerseyDesignAgent.generateDesignDocument(
         systemPrompt,
-        'Customer design request:\n' + dto.prompt,
+        [
+          customerRequest,
+          '',
+          'APPROVED DESIGN PLAN — follow this plan while preserving the customer request:',
+          designPlan,
+        ].join('\n'),
         productType,
         undefined,
         allowedColorIds.length ? allowedColorIds : undefined,
       );
+      const reviewResult = await this.jerseyDesignAgent.generateDesignDocument(
+        [
+          systemPrompt,
+          'You are now performing the final design review. Inspect the current document with get_design_state and the real template boundary.',
+          'Review visual completeness, front/back consistency, text-to-background contrast, overlap between text and major overlays, and whether each requested visual feature exists.',
+          'Only make a change when you identify a concrete defect or a clearly missing requirement. Do not redesign valid elements or add decoration merely to increase layer count.',
+          'If text contrast is poor, adjust the text fill to a contrasting color that matches the palette. If a required graphic is missing, add it with the appropriate existing design tool.',
+          'Do not change the customer wording, product template, or overall design direction.',
+          'Finish with a concise Chinese review summary.',
+        ].join('\n'),
+        [
+          customerRequest,
+          '',
+          'Original design plan:',
+          designPlan,
+          '',
+          'Review the current design document and make only necessary corrections.',
+        ].join('\n'),
+        productType,
+        agentResult.designDocument,
+        allowedColorIds.length ? allowedColorIds : undefined,
+      );
+      const combinedAgentResult = {
+        ...reviewResult,
+        text: reviewResult.text || agentResult.text,
+        toolResults: [...agentResult.toolResults, ...reviewResult.toolResults],
+        generatedAssets: [...agentResult.generatedAssets, ...reviewResult.generatedAssets],
+      };
+      const finalDocument = reviewResult.designDocument;
       const mutationToolNames = new Set([
         'set_region_color',
         'add_panel_overlay',
@@ -932,15 +971,15 @@ export class AiService {
         'add_pattern',
         'add_decal',
       ]);
-      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name))) {
+      if (![...agentResult.toolResults, ...reviewResult.toolResults].some((item) => item.name && mutationToolNames.has(item.name))) {
         throw new Error('Agent completed without making any design-state changes.');
       }
       const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));
       const designDocument = JerseyDesignDocumentSchema.parse({
-        ...agentResult.designDocument,
+        ...finalDocument,
         metadata: {
-          ...agentResult.designDocument.metadata,
-          explanation: agentResult.designDocument.metadata.explanation || agentResult.text,
+          ...finalDocument.metadata,
+          explanation: finalDocument.metadata.explanation || combinedAgentResult.text,
         },
       });
 
@@ -952,10 +991,10 @@ export class AiService {
         patterns: designDocument.layers.patterns,
         regionLayers: designDocument.layers.regionLayers,
         panelOverlays: designDocument.layers.panelOverlays,
-        explanation: designDocument.metadata.explanation || agentResult.text,
+        explanation: designDocument.metadata.explanation || combinedAgentResult.text,
         designDocument,
         _actualRegionIds: Array.from(actualRegionIds),
-        _generatedAssets: agentResult.generatedAssets,
+        _generatedAssets: combinedAgentResult.generatedAssets,
       };
     } catch (error) {
       this.logger.warn(
