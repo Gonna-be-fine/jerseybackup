@@ -356,9 +356,9 @@ export class JerseyDesignAgent {
           }));
           continue;
         }
+        const toolStartedAt = Date.now();
+        this.logger.log(`[AI Design][${traceId}] START tool=${call.name} call=${index + 1}/${calls.length}`);
         try {
-          const toolStartedAt = Date.now();
-          this.logger.log(`[AI Design][${traceId}] START tool=${call.name} call=${index + 1}/${calls.length}`);
           const result = await selectedTool.invoke(call.args);
           this.logger.log(`[AI Design][${traceId}] DONE tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
           results.push(new ToolMessage({
