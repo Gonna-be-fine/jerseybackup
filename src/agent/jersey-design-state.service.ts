@@ -124,6 +124,66 @@ export class JerseyDesignStateService {
     return this.parseDocument(next);
   }
 
+  upsertText(
+    document: JerseyDesignDocument,
+    text: JerseyDesignDocument['layers']['texts'][number],
+  ): JerseyDesignDocument {
+    if (!text.id) {
+      throw new BadRequestException('Text layer requires a stable id.');
+    }
+    const next = this.cloneDocument(document);
+    const index = next.layers.texts.findIndex((item) => item.id === text.id);
+    if (index >= 0) next.layers.texts[index] = text;
+    else next.layers.texts.push(text);
+    return this.parseDocument(next);
+  }
+
+  upsertPattern(
+    document: JerseyDesignDocument,
+    pattern: JerseyDesignDocument['layers']['patterns'][number],
+  ): JerseyDesignDocument {
+    if (!pattern.id) {
+      throw new BadRequestException('Pattern layer requires a stable id.');
+    }
+    const next = this.cloneDocument(document);
+    const index = next.layers.patterns.findIndex((item) => item.id === pattern.id);
+    if (index >= 0) next.layers.patterns[index] = pattern;
+    else next.layers.patterns.push(pattern);
+    if (next.layers.patterns.length > 2) {
+      throw new BadRequestException('A jersey design supports at most 2 pattern layers.');
+    }
+    return this.parseDocument(next);
+  }
+
+  upsertDecal(
+    document: JerseyDesignDocument,
+    decal: JerseyDesignDocument['layers']['decals'][number],
+  ): JerseyDesignDocument {
+    if (!decal.id) {
+      throw new BadRequestException('Decal layer requires a stable id.');
+    }
+    const next = this.cloneDocument(document);
+    const index = next.layers.decals.findIndex((item) => item.id === decal.id);
+    if (index >= 0) next.layers.decals[index] = decal;
+    else next.layers.decals.push(decal);
+    if (next.layers.decals.length > 3) {
+      throw new BadRequestException('A jersey design supports at most 3 decal layers.');
+    }
+    return this.parseDocument(next);
+  }
+
+  removeLayer(
+    document: JerseyDesignDocument,
+    layerId: string,
+  ): JerseyDesignDocument {
+    const next = this.cloneDocument(document);
+    next.layers.panelOverlays = next.layers.panelOverlays.filter((item) => item.id !== layerId);
+    next.layers.texts = next.layers.texts.filter((item) => item.id !== layerId);
+    next.layers.patterns = next.layers.patterns.filter((item) => item.id !== layerId);
+    next.layers.decals = next.layers.decals.filter((item) => item.id !== layerId);
+    return this.parseDocument(next);
+  }
+
   removePanelOverlay(
     document: JerseyDesignDocument,
     layerId: string,
