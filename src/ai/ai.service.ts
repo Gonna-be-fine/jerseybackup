@@ -906,7 +906,7 @@ export class AiService {
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
       'Use add_panel_overlay for singular large shapes such as diagonal chest bands, chevrons and geometric color blocks. Points are normalized to the selected physical region bounding box from 0 to 1. Do not use patterns for one-off graphics.',
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
-      'Use add_text for team names and numbers. targetPathId must be an exact text anchor ID returned by get_jersey_boundary. Do not invent coordinates.',
+      'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use add_decal for emblems and sponsor marks. Select only a real image slot returned by get_jersey_boundary and call validate_image_placement before placing it.',
       'Use set_collar_layers only when a layered collar treatment is clearly requested. Do not add decorative layers just to fill the design.',
       'Respect existing current colors unless the customer asks to change them. Current color values: ' + JSON.stringify(dto.currentColors || {}) + '.',
