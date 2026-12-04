@@ -13,6 +13,7 @@ import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-docum
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
+import { AiDesignVisualReviewDto } from './dto/ai-design-visual-review.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -103,6 +104,125 @@ export class AiService {
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
   ) {}
+
+  /**
+   * Inspect the actual Fabric-rendered garment preview, then let the existing
+   * design agent repair concrete visual defects in the editable document.
+   */
+  async reviewDesignVisual(userId: number, dto: AiDesignVisualReviewDto) {
+    const designDocument = JerseyDesignDocumentSchema.parse(dto.designDocument);
+    this.logger.log(`Starting visual design review for user ${userId}.`);
+
+    if (!this.hasGeminiKey()) {
+      return {
+        result: {
+          reviewed: false,
+          repaired: false,
+          message: '未配置 GEMINI_API_KEY，跳过视觉模型检查。',
+          designDocument,
+        },
+      };
+    }
+
+    const imageMatch = dto.previewImage.match(
+      /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
+    );
+    if (!imageMatch) {
+      throw new BadRequestException('视觉检查图片格式无效，请提供 PNG、JPEG 或 WebP Data URL。');
+    }
+
+    const mimeType = imageMatch[1];
+    const imageData = imageMatch[2];
+    if (Buffer.from(imageData, 'base64').length > 10 * 1024 * 1024) {
+      throw new BadRequestException('视觉检查图片不能超过 10MB。');
+    }
+
+    const reviewPrompt = [
+      'You are a senior professional sportswear art director and production-oriented jersey design reviewer.',
+      'Inspect the supplied image, which is the actual rendered 2D Fabric/SVG garment artwork after all editable design layers have been applied.',
+      'Review the visual result, not hypothetical design data. Check text visibility and occlusion, text/background contrast, logo placement, panel-overlay clipping, front/back balance when both views are present, visual hierarchy, alignment, accidental overlaps, and whether the result follows the customer brief.',
+      'Do not judge whether one particular customer will personally like it. Evaluate professional coherence and whether explicit requirements are visibly satisfied.',
+      'Only report concrete visible defects. Do not invent issues, and do not request extra decoration merely to make the garment busier.',
+      'If the image does not clearly show both garment sides, mention that limitation instead of assuming the missing side is defective.',
+      'Return JSON only in this shape: {"overallAssessment":"简短中文评价","shouldRepair":true,"issues":[{"severity":"critical|major|minor","area":"front|back|overall","description":"可观察到的问题","suggestedFix":"具体且可执行的修正建议"}]}.',
+      'Set shouldRepair=true only when at least one concrete critical or major defect can be fixed through the available editable design tools. Minor subjective preferences should not trigger automatic changes.',
+      'Customer brief: ' + (dto.prompt || '未提供'),
+      'Current editable design document summary: ' + JSON.stringify(designDocument.layers),
+    ].join('\\n');
+
+    const visionResponse = await this.generateGeminiContent(
+      GEMINI_VISION_MODEL,
+      [
+        { text: reviewPrompt },
+        { inlineData: { data: imageData, mimeType } },
+      ],
+      { responseMimeType: 'application/json' },
+    );
+    const review = this.parseJsonObject(this.extractText(visionResponse));
+    const issues = Array.isArray(review.issues) ? review.issues : [];
+    const actionableIssues = issues.filter((issue: any) =>
+      issue && ['critical', 'major'].includes(issue.severity),
+    );
+
+    let finalDocument = designDocument;
+    let repaired = false;
+    if (review.shouldRepair === true && actionableIssues.length > 0) {
+      const repairSystemPrompt = [
+        'You are repairing an editable basketball jersey design document after a visual QA review.',
+        'Use the provided design-state tools only. Do not output SVG, raw paths, or JSON.',
+        'Inspect the current document and real template boundary before changing anything.',
+        'Fix only the concrete critical/major visual defects listed in the review. Preserve customer wording, palette, template, and overall design direction.',
+        'Do not add decoration unless it is necessary to resolve a listed defect.',
+        'Never invent SVG IDs, coordinates, color-control IDs, or image slots. Use the existing tools and real template geometry.',
+        'Finish with a concise Chinese summary of the corrections.',
+      ].join(' ');
+      const repairResult = await this.jerseyDesignAgent.generateDesignDocument(
+        repairSystemPrompt,
+        [
+          'Customer brief:',
+          dto.prompt || '未提供',
+          '',
+          'Visual review findings:',
+          JSON.stringify(actionableIssues),
+          '',
+          'Repair only the listed concrete defects in the current design document.',
+        ].join('\\n'),
+        dto.productType,
+        designDocument,
+        Object.keys(designDocument.layers.colorControls || {}),
+      );
+      const mutationToolNames = new Set([
+        'set_region_color',
+        'add_panel_overlay',
+        'set_collar_layers',
+        'add_text',
+        'add_pattern',
+        'add_decal',
+        'remove_design_layer',
+        'remove_collar_layer',
+      ]);
+      repaired = repairResult.toolResults.some((item) =>
+        item.name && mutationToolNames.has(item.name),
+      );
+      if (repaired) {
+        finalDocument = JerseyDesignDocumentSchema.parse(repairResult.designDocument);
+      }
+    }
+
+    return {
+      result: {
+        reviewed: true,
+        repaired,
+        review: {
+          overallAssessment: typeof review.overallAssessment === 'string'
+            ? review.overallAssessment
+            : '视觉检查已完成。',
+          issues,
+        },
+        designDocument: finalDocument,
+      },
+    };
+  }
 
   async generateDesign(userId: number, dto: AiDesignDto) {
     if (dto.workflow === 'concept') {
