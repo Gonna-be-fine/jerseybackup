@@ -71,7 +71,7 @@ const PanelOverlaySchema = z.object({
 const RegionLayerSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
   fill: HexColorSchema,
-  scale: z.number().min(0.55).max(1),
+  scale: z.number().min(0.1).max(1),
 });
 
 const RegionLayersSchema = z.object({
