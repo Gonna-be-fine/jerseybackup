@@ -197,9 +197,7 @@ export class JerseyBoundaryTools {
         pathId: item.pathId,
         groupId: item.groupId,
         purpose: item.purpose,
-        path: item.path,
         bounds: item.bounds,
-        matrix: item.matrix,
       })),
       coordinateSystem:
         'All coordinates and bounds are in root SVG viewBox units, not CSS pixels.',
