@@ -17,6 +17,7 @@ import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiTask } from './entities/ai-task.entity';
+import { BOUNDARY_TEMPLATE_FILES } from '../boundary/boundary.constants';
 
 const AI_COSTS = {
   design: 8,
@@ -343,7 +344,7 @@ export class AiService {
       schemaVersion: 1 as const,
       template: {
         productType,
-        sourceFile: path.basename(boundary.sourceFile),
+        sourceFile: BOUNDARY_TEMPLATE_FILES[productType],
         viewBox: boundary.viewBox,
       },
       coordinateSpace: 'template-viewBox' as const,
