@@ -244,6 +244,91 @@ export class AiService {
     }
   }
 
+  /**
+   * Read the exact concept image generated and persisted by this service.
+   * Do not send a URL to the model: load the local original file so analysis
+   * does not depend on public URL reachability or localhost routing.
+   */
+  private async loadConceptImagePart(imageUrl: string): Promise<{
+    data: string;
+    mimeType: string;
+  }> {
+    let fileName: string;
+    try {
+      fileName = path.basename(decodeURIComponent(new URL(imageUrl).pathname));
+    } catch {
+      throw new BadRequestException('所选概念图片地址无效，请重新生成概念图。');
+    }
+
+    if (!fileName || fileName === '.' || fileName === path.sep) {
+      throw new BadRequestException('所选概念图片文件名无效。');
+    }
+
+    const resourceBaseDir =
+      process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py';
+    const outputDir = path.resolve(resourceBaseDir, 'ai-generated', 'concepts');
+    const filePath = path.resolve(outputDir, fileName);
+    if (!filePath.startsWith(outputDir + path.sep)) {
+      throw new BadRequestException('所选概念图片路径不合法。');
+    }
+
+    const extension = path.extname(fileName).toLowerCase();
+    const mimeType =
+      extension === '.jpg' || extension === '.jpeg'
+        ? 'image/jpeg'
+        : extension === '.webp'
+          ? 'image/webp'
+          : extension === '.png'
+            ? 'image/png'
+            : null;
+    if (!mimeType) {
+      throw new BadRequestException('所选概念图片格式不受支持。');
+    }
+
+    const image = await fs.readFile(filePath);
+    return {
+      data: image.toString('base64'),
+      mimeType,
+    };
+  }
+
+  /**
+   * Visually inspect the exact selected concept image before converting it
+   * into editable Fabric/SVG operations. The output is descriptive design
+   * evidence, not guessed SVG coordinates.
+   */
+  private async analyzeSelectedConceptImage(imageUrl: string): Promise<Record<string, unknown>> {
+    const image = await this.loadConceptImagePart(imageUrl);
+    const prompt = [
+      'You are a senior sportswear technical designer performing a visual teardown of a selected basketball jersey concept.',
+      'Analyze the supplied reference image itself. It contains front view on the left and back view on the right.',
+      'Return JSON only. Do not redesign, embellish, simplify, or invent details that are not visible.',
+      'Describe the garment separately for front and back. Identify dominant/base colors, secondary colors, accent colors, collar trim, armhole trim, side panels, hem details, large color-block shapes, diagonal bands, chevrons, stripes, and repeated fabric textures.',
+      'For each large panel graphic, explain its exact visual path in plain language: where it starts and ends relative to the garment body, its direction, approximate width, edge shape, and whether it crosses the front/back continuously.',
+      'Distinguish true cut-and-sew color panels from printed graphics and from all-over repeat textures.',
+      'If the image shows a diagonal sash or large geometric color block, it MUST be listed under majorPanelGraphics, never classified as an all-over pattern.',
+      'Do not infer readable text or logos if they are absent. Ignore background decorations and presentation props.',
+      'Use this exact JSON structure: {"overallStyle":"...","colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"..."}],"trimDetails":["..."],"texture":"..."},"back":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"..."}],"trimDetails":["..."],"texture":"..."},"crossViewConsistency":["..."],"mustPreserve":["..."],"uncertainties":["..."]}.',
+      'Keep descriptions concrete and concise. Hex colors must be sampled/estimated from the image, not chosen from a new palette.',
+    ].join(' ');
+
+    const response = await this.generateGeminiContent(
+      GEMINI_TEXT_MODEL,
+      [
+        { text: prompt },
+        { text: '[Selected concept image: use this image as the visual source of truth]' },
+        { inlineData: image },
+      ],
+      {
+        responseMimeType: 'application/json',
+        temperature: 0.1,
+        maxOutputTokens: 4096,
+      },
+    );
+
+    return this.parseJsonObject(this.extractText(response));
+  }
+
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
     if (!dto.conversationId) {
       throw new BadRequestException(
@@ -329,11 +414,24 @@ export class AiService {
       savedResult.brief?.requiredTexts?.[0] ||
       undefined;
 
+    if (!selectedConcept.imageUrl || typeof selectedConcept.imageUrl !== 'string') {
+      throw new BadRequestException('所选概念缺少原始效果图，无法进行视觉还原，请重新生成概念方案。');
+    }
+
+    // The visual model inspects the exact image the customer selected. The
+    // text-only concept brief is supplementary and must never override it.
+    const visualAnalysis = await this.analyzeSelectedConceptImage(selectedConcept.imageUrl);
+
     const designPrompt = [
       'Original customer request:',
       sessionTask.prompt,
       '',
-      'Selected concept (must be translated faithfully into editable garment data):',
+      'VISUAL SOURCE OF TRUTH — analysis of the exact image selected by the customer:',
+      JSON.stringify(visualAnalysis),
+      'You MUST preserve the visible front/back composition, major panel graphics, color relationships, trim and texture described above. Do not reinterpret the concept as a different jersey.',
+      'Large diagonal bands and geometric color blocks are panel graphics, not repeating patterns. Do not replace them with all-over textures.',
+      '',
+      'Selected concept text brief (supplementary only; image analysis takes priority):',
       JSON.stringify({
         name: selectedConcept.name,
         designDirection: selectedConcept.designDirection,
@@ -375,7 +473,8 @@ export class AiService {
         selectedConceptId: selectedConcept.id,
         selectedAt: new Date().toISOString(),
         finalDesign: design,
-        message: '已将所选概念转换为可编辑的球衣设计数据。',
+        visualAnalysis,
+        message: '已根据所选效果图进行视觉解析，并转换为可编辑的球衣设计数据。',
       };
 
       sessionTask.result = updatedResult;
