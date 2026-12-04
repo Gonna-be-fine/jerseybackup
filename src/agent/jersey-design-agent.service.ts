@@ -254,7 +254,7 @@ export class JerseyDesignAgent {
    * Convert a customer brief into a concise, actionable garment design plan.
    * This phase is deliberately read-only: it does not mutate the design document.
    */
-  async generateDesignPlan(systemPrompt: string, userPrompt: string): Promise<string> {
+  async generateDesignPlan(userPrompt: string): Promise<string> {
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear creative director.',
