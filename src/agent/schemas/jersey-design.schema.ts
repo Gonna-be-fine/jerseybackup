@@ -3,6 +3,7 @@ import { z } from 'zod';
 const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
 const TextElementSchema = z.object({
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   text: z.string().min(1).max(20),
   targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
   fill: HexColorSchema,
@@ -15,6 +16,7 @@ const TextElementSchema = z.object({
 });
 
 const DecalSchema = z.object({
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   role: z.string().min(1).max(64),
   targetSlotId: z.enum(['LOGO_TEAM', 'LOGO_TOP_LEFT', 'LOGO_TOP_RIGHT', 'LOGO_BACK', 'LOGO_BOTTOM']),
   libraryKeyword: z.string().max(100).optional(),
@@ -24,6 +26,7 @@ const DecalSchema = z.object({
 });
 
 const PatternSchema = z.object({
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   source: z.enum(['preset', 'generated_svg']),
   patternId: z.string().optional(),
   libraryKeyword: z.string().max(100).optional(),
