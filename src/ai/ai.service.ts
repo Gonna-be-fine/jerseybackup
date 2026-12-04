@@ -918,10 +918,7 @@ export class AiService {
 
     try {
       const customerRequest = 'Customer design request:\n' + dto.prompt;
-      const designPlan = await this.jerseyDesignAgent.generateDesignPlan(
-        systemPrompt,
-        customerRequest,
-      );
+      const designPlan = await this.jerseyDesignAgent.generateDesignPlan(customerRequest);
       const agentResult = await this.jerseyDesignAgent.generateDesignDocument(
         systemPrompt,
         [
