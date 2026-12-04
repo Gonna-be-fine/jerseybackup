@@ -318,6 +318,9 @@ export class AiService {
     }
 
     const context = savedResult.designContext || {};
+    const resolvedProductType = this.jerseyDesignAgent.resolveProductType(
+      dto.productType || context.productType || 'basketball',
+    );
     const colorParts = dto.availableColorParts || context.availableColorParts || [];
     const currentColors = dto.currentColors || context.currentColors || {};
     const primaryText =
@@ -355,7 +358,7 @@ export class AiService {
           workflow: 'legacy',
           conversationId: `${dto.conversationId}-final-${selectedConcept.id}`,
           prompt: designPrompt,
-          productType: dto.productType || context.productType || 'basketball',
+          productType: resolvedProductType,
           primaryText,
           availableColorParts: colorParts,
           currentColors,
@@ -731,9 +734,33 @@ The JSON shape must be:
         `Design Request: ${dto.prompt}`,
         threadId,
       );
-      const parsedDesign = JerseyDesignOutputSchema.parse(
-        this.parseJsonObject(agentResult.text),
-      );
+      const rawDesign = this.parseJsonObject(agentResult.text);
+      let validation = JerseyDesignOutputSchema.safeParse(rawDesign);
+
+      if (!validation.success) {
+        this.logger.warn(
+          'Design agent output failed schema validation; requesting one constrained repair: ' +
+            JSON.stringify(validation.error.issues),
+        );
+        const repairedText = await this.jerseyDesignAgent.repairDesignOutput(
+          agentResult.text,
+          validation.error.issues,
+        );
+        validation = JerseyDesignOutputSchema.safeParse(
+          this.parseJsonObject(repairedText),
+        );
+      }
+
+      if (!validation.success) {
+        throw new Error(
+          '设计 Agent 输出修复后仍未通过 Schema 校验：' +
+            validation.error.issues
+              .map((issue) => `${issue.path.join('.')} - ${issue.message}`)
+              .join('; '),
+        );
+      }
+
+      const parsedDesign = validation.data;
       const boundaryResult = agentResult.toolResults.find(
         (item) => item.name === 'get_jersey_boundary',
       );
