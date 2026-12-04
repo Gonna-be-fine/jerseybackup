@@ -221,7 +221,7 @@ export class AiService {
         concepts,
         selectedConceptId: null,
         designContext: {
-          productType: dto.productType || 'basketball',
+          productType: dto.productType || 'jersey',
           primaryText: dto.primaryText || null,
           availableColorParts: dto.availableColorParts || [],
           currentColors: dto.currentColors || {},
