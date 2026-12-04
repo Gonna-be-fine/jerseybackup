@@ -340,6 +340,9 @@ export class AiService {
     productType: string,
   ) {
     const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    if (design.designDocument) {
+      return JerseyDesignDocumentSchema.parse(design.designDocument);
+    }
     const document = {
       schemaVersion: 1 as const,
       template: {
@@ -737,7 +740,10 @@ export class AiService {
     taskId: string,
     requireAgentResult = false,
   ) {
-    let result: any = await this.tryBuildRealDesignResult(dto, userId, taskId);
+    let result: any = await this.tryBuildToolDrivenDesignResult(dto, userId, taskId);
+    if (!result) {
+      result = await this.tryBuildRealDesignResult(dto, userId, taskId);
+    }
     if (!result) {
       if (requireAgentResult) {
         throw new Error(
@@ -829,7 +835,127 @@ export class AiService {
       }
     }
 
-    return result;
+    if (result.designDocument) {
+      result.designDocument = JerseyDesignDocumentSchema.parse({
+        ...result.designDocument,
+        layers: {
+          ...result.designDocument.layers,
+          colorControls: result.jerseyColors,
+          patterns: result.patterns || [],
+          decals: result.decals || [],
+          texts: result.texts || [],
+          regionLayers: result.regionLayers || [],
+          panelOverlays: result.panelOverlays || [],
+        },
+        metadata: {
+          ...result.designDocument.metadata,
+          explanation: result.explanation || result.designDocument.metadata.explanation,
+          colorsRationale: result.colorsRationale || result.designDocument.metadata.colorsRationale,
+        },
+      });
+    } else {
+      const resolvedProductType = this.jerseyDesignAgent.resolveProductType(
+        dto.productType || 'basketball',
+      );
+      result.designDocument = await this.createDesignDocument(result, resolvedProductType);
+    }
+
+    return result;}
+
+  /**
+   * Default design path: the model edits the canonical document through tools.
+   * The old JSON-producing agent remains a fallback while this path is tested.
+   */
+  private async tryBuildToolDrivenDesignResult(
+    dto: AiDesignDto,
+    userId: number,
+    taskId: string,
+  ) {
+    if (!this.hasZhipuKey()) return null;
+
+    const productType = dto.productType || 'basketball';
+    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const allowedColorIds = (dto.availableColorParts || []).map((part) => part.id);
+    const boundarySummary = {
+      viewBox: boundary.viewBox,
+      garmentRegions: boundary.garmentRegions.map((region) => ({
+        id: region.id,
+        side: region.side,
+        bounds: region.bounds,
+        allowedOperations: region.allowedOperations,
+      })),
+      imageSlots: boundary.imageSlots,
+      textPaths: boundary.textPaths.map((item) => ({
+        pathId: item.pathId,
+        purpose: item.purpose,
+        bounds: item.bounds,
+      })),
+    };
+
+    const systemPrompt = [
+      'You are a professional basketball jersey designer and a careful design-document editing agent.',
+      'You MUST make all design changes by calling the provided design-state tools. Never output JSON, SVG, path data, or a proposed document in your final response.',
+      'First call get_design_state and get_jersey_boundary. Inspect the real template before editing.',
+      'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
+      'Color-control IDs such as COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY and COLOUR_HEM are editable SVG fill groups, NOT physical garment regions. Use set_region_color only with IDs listed here: ' + (allowedColorIds.join(', ') || 'known controls exposed by the tool') + '.',
+      'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
+      'Use add_panel_overlay for singular large shapes such as diagonal chest bands, chevrons and geometric color blocks. Points are normalized to the selected physical region bounding box from 0 to 1. Do not use patterns for one-off graphics.',
+      'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists.',
+      'Use add_text for team names and numbers. targetPathId must be an exact text anchor ID returned by get_jersey_boundary. Do not invent coordinates.',
+      'Use add_decal for emblems and sponsor marks. Select only a real image slot returned by get_jersey_boundary and call validate_image_placement before placing it.',
+      'Use set_collar_layers only when a layered collar treatment is clearly requested. Do not add decorative layers just to fill the design.',
+      'Respect existing current colors unless the customer asks to change them. Current color values: ' + JSON.stringify(dto.currentColors || {}) + '.',
+      'Supported color-control IDs from the frontend: ' + (allowedColorIds.join(', ') || 'not supplied; do not invent IDs') + '.',
+      'Authoritative template summary: ' + JSON.stringify(boundarySummary),
+      'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
+      'Make a coherent complete design, but avoid unnecessary layers. Use stable lowercase IDs for every text, decal, pattern and overlay. Finish with a concise Chinese explanation of the design decisions.',
+    ].join('\n');
+
+    try {
+      const agentResult = await this.jerseyDesignAgent.generateDesignDocument(
+        systemPrompt,
+        'Customer design request:\n' + dto.prompt,
+        productType,
+        undefined,
+        allowedColorIds.length ? allowedColorIds : undefined,
+      );
+      const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));
+      const resolvedPatterns = await this.resolveDesignPatterns(
+        agentResult.designDocument.layers.patterns as DesignPatternPlan[],
+        dto,
+        actualRegionIds,
+      );
+      const designDocument = JerseyDesignDocumentSchema.parse({
+        ...agentResult.designDocument,
+        layers: {
+          ...agentResult.designDocument.layers,
+          patterns: resolvedPatterns,
+        },
+        metadata: {
+          ...agentResult.designDocument.metadata,
+          explanation: agentResult.designDocument.metadata.explanation || agentResult.text,
+        },
+      });
+
+      return {
+        jerseyColors: designDocument.layers.colorControls,
+        colorsRationale: designDocument.metadata.colorsRationale || '',
+        texts: designDocument.layers.texts,
+        decals: designDocument.layers.decals,
+        patterns: designDocument.layers.patterns,
+        regionLayers: designDocument.layers.regionLayers,
+        panelOverlays: designDocument.layers.panelOverlays,
+        explanation: designDocument.metadata.explanation || agentResult.text,
+        designDocument,
+        _actualRegionIds: Array.from(actualRegionIds),
+        _generatedAssets: agentResult.generatedAssets,
+      };
+    } catch (error) {
+      this.logger.warn(
+        'Tool-driven jersey design agent failed: ' + this.getErrorMessage(error),
+      );
+      return null;
+    }
   }
 
   private async tryBuildRealDesignResult(dto: AiDesignDto, userId: number, taskId: string) {
