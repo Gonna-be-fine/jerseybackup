@@ -138,6 +138,8 @@ export class JerseyDesignAgent {
    * violates the editable-design Zod schema. The caller must validate again.
    */
   async repairDesignOutput(rawOutput: string, validationIssues: unknown): Promise<string> {
+    const planStartedAt = Date.now();
+    this.logger.log(`[AI Design][${traceId}] START Zhipu design planning`);
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a strict JSON repair assistant for an editable sports jersey design.',
@@ -254,7 +256,7 @@ export class JerseyDesignAgent {
    * Convert a customer brief into a concise, actionable garment design plan.
    * This phase is deliberately read-only: it does not mutate the design document.
    */
-  async generateDesignPlan(userPrompt: string): Promise<string> {
+  async generateDesignPlan(userPrompt: string, traceId = 'untracked'): Promise<string> {
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear creative director.',
@@ -279,6 +281,7 @@ export class JerseyDesignAgent {
             .trim()
         : '';
     if (!text) throw new Error('Design planner returned an empty plan.');
+    this.logger.log(`[AI Design][${traceId}] DONE Zhipu design planning (${Date.now() - planStartedAt}ms), outputChars=${text.length}`);
     return text;
   }
 
@@ -293,11 +296,16 @@ export class JerseyDesignAgent {
     productType: string,
     initialDocument?: JerseyDesignDocument,
     allowedColorControlIds?: string[],
+    traceId = 'untracked',
   ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
+    const agentStartedAt = Date.now();
+    this.logger.log(`[AI Design][${traceId}] START Agent document execution productType=${productType}`);
+    const initStartedAt = Date.now();
     let currentDocument = initialDocument
       ? this.designState.cloneDocument(initialDocument)
       : await this.designState.createEmptyDocument(productType);
     await this.designState.assertTemplateMatches(currentDocument, productType);
+    this.logger.log(`[AI Design][${traceId}] DONE initialize design state (${Date.now() - initStartedAt}ms)`);
 
     const context = {
       getDocument: () => currentDocument,
@@ -316,9 +324,21 @@ export class JerseyDesignAgent {
     );
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
-    const callModel = async (state: typeof MessagesAnnotation.State) => ({
-      messages: [await modelWithTools.invoke(state.messages)],
-    });
+    let modelRound = 0;
+    const callModel = async (state: typeof MessagesAnnotation.State) => {
+      modelRound += 1;
+      const startedAt = Date.now();
+      this.logger.log(`[AI Design][${traceId}] START Agent model round=${modelRound}`);
+      try {
+        const response = await modelWithTools.invoke(state.messages);
+        const toolCallCount = (response as AIMessage).tool_calls?.length || 0;
+        this.logger.log(`[AI Design][${traceId}] DONE Agent model round=${modelRound} (${Date.now() - startedAt}ms), toolCalls=${toolCallCount}`);
+        return { messages: [response] };
+      } catch (error) {
+        this.logger.error(`[AI Design][${traceId}] FAIL Agent model round=${modelRound} (${Date.now() - startedAt}ms): ${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+      }
+    };
     const executeTools = async (state: typeof MessagesAnnotation.State) => {
       const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
       const results: ToolMessage[] = [];
@@ -337,7 +357,10 @@ export class JerseyDesignAgent {
           continue;
         }
         try {
+          const toolStartedAt = Date.now();
+          this.logger.log(`[AI Design][${traceId}] START tool=${call.name} call=${index + 1}/${calls.length}`);
           const result = await selectedTool.invoke(call.args);
+          this.logger.log(`[AI Design][${traceId}] DONE tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
           results.push(new ToolMessage({
             content: typeof result === 'string' ? result : JSON.stringify(result),
             tool_call_id: call.id || call.name + '-' + index,
@@ -345,7 +368,7 @@ export class JerseyDesignAgent {
           }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          this.logger.warn('Request-scoped tool ' + call.name + ' failed: ' + message);
+          this.logger.error(`[AI Design][${traceId}] FAIL tool=${call.name} (${Date.now() - toolStartedAt}ms): ${message}`);
           results.push(new ToolMessage({
             content: 'Tool execution failed: ' + message,
             tool_call_id: call.id || call.name + '-' + index,
@@ -411,6 +434,7 @@ export class JerseyDesignAgent {
       }
     }
 
+    this.logger.log(`[AI Design][${traceId}] DONE Agent document execution total=${Date.now() - agentStartedAt}ms modelRounds=${modelRound} toolCalls=${toolResults.length} successfulMutations=${toolResults.filter((item) => item.name && ['set_region_color', 'add_panel_overlay', 'set_collar_layers', 'add_text', 'add_pattern', 'add_decal'].includes(item.name)).length}`);
     return { text, toolResults, generatedAssets, designDocument: currentDocument };
   }
 
