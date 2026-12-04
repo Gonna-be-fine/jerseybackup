@@ -290,9 +290,10 @@ export class JerseyDesignAgent {
     const executeTools = async (state: typeof MessagesAnnotation.State) => {
       const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
       const results: ToolMessage[] = [];
+      const calls = lastMessage.tool_calls || [];
       // Sequential execution ensures each mutation observes the latest document.
-      for (let index = 0; index < (lastMessage.tool_calls || []).length; index += 1) {
-        const call = lastMessage.tool_calls[index];
+      for (let index = 0; index < calls.length; index += 1) {
+        const call = calls[index];
         const selectedTool = toolsByName.get(call.name);
         if (!selectedTool) {
           results.push(new ToolMessage({
