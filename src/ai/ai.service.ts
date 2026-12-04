@@ -375,7 +375,9 @@ export class AiService {
     design: Record<string, any>,
     productType: string,
   ) {
-    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const boundary = await this.traceStep(traceId, 'read jersey template boundary', () =>
+      this.jerseyDesignAgent.getTemplateBoundary(productType),
+    );
     if (design.designDocument) {
       return JerseyDesignDocumentSchema.parse(design.designDocument);
     }
@@ -857,7 +859,7 @@ export class AiService {
     }
 
     result.patterns = await this.traceStep(taskId, 'resolve/generate patterns', () =>
-      this.resolveDesignPatterns(result.patterns || [], dto, actualRegionIds),
+      this.resolveDesignPatterns(result.patterns || [], dto, actualRegionIds, taskId),
     );
 
     if (dto.generateCustomDecal && !result.generatedBadgeImage) {
@@ -1514,6 +1516,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     patterns: DesignPatternPlan[],
     dto: AiDesignDto,
     inferredPartIds: Set<string> = new Set(),
+    traceId = 'untracked',
   ): Promise<DesignPatternPlan[]> {
     if (!Array.isArray(patterns) || !patterns.length) {
       return [];
@@ -1555,20 +1558,20 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       if (normalized.source === 'generated_svg') {
         try {
           const patternStartedAt = Date.now();
-          this.logger.log(`[AI Design] START SVG pattern generation brief="${normalized.brief.slice(0, 80)}"`);
+          this.logger.log(`[AI Design][${traceId}] START SVG pattern generation brief="${normalized.brief.slice(0, 80)}"`);
           const generated = await this.svgPatternPipeline.generate({
             brief: normalized.brief,
             designIdea: normalized.designIdea,
             productType: dto.productType || 'sportswear',
             patternColor: normalized.patternColor,
           });
-          this.logger.log(`[AI Design] DONE SVG pattern generation (${Date.now() - patternStartedAt}ms), attempts=${generated.attempts}, valid=${generated.validation?.valid}`);
+          this.logger.log(`[AI Design][${traceId}] DONE SVG pattern generation (${Date.now() - patternStartedAt}ms), attempts=${generated.attempts}, valid=${generated.validation?.valid}`);
           normalized.url = `data:image/svg+xml;base64,${Buffer.from(generated.svg, 'utf8').toString('base64')}`;
           normalized.generationAttempts = generated.attempts;
           normalized.validation = generated.validation;
         } catch (error) {
           this.logger.warn(
-            `Pattern SVG generation failed, trying preset fallback: ${this.getErrorMessage(error)}`,
+            `[${traceId}] Pattern SVG generation failed, trying preset fallback: ${this.getErrorMessage(error)}`,
           );
           const fallbackPreset = this.findBestPatternPreset(
             availablePatterns,
