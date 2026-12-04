@@ -4,6 +4,7 @@ const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
 const TextElementSchema = z.object({
   text: z.string().min(1).max(20),
+  targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']).optional(),
   fill: HexColorSchema,
   fontFamily: z
     .enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike'])
@@ -17,6 +18,7 @@ const TextElementSchema = z.object({
 
 const DecalSchema = z.object({
   role: z.string().min(1).max(64),
+  targetSlotId: z.enum(['LOGO_TEAM', 'LOGO_TOP_LEFT', 'LOGO_TOP_RIGHT', 'LOGO_BACK', 'LOGO_BOTTOM']).optional(),
   libraryKeyword: z.string().max(100).optional(),
   designIdea: z.string().max(500),
   imagenPrompt: z.string().min(1).max(1000),
