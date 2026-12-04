@@ -68,6 +68,15 @@ export const GARMENT_REGION_METADATA: Record<
   },
 };
 
+/** Purpose metadata for the actual text paths in basketball-jersey-pure.svg. */
+export const TEXT_PATH_PURPOSE: Record<string, string> = {
+  TEAM_NAME: '队伍名称',
+  NUMBER_FRONT: '正面号码',
+  PLAYER_NAME: '球员名字',
+  NUMBER_BACK: '背面号码',
+};
+
+/** Backward compatibility for templates that still wrap text paths in groups. */
 export const TEXT_GROUP_PURPOSE: Record<string, string> = {
   NUMBER_FRONT_GROUP: '正面号码',
   NUMBER_BACK_GROUP: '背面号码',
