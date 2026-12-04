@@ -125,7 +125,7 @@ export class AiService {
     }
 
     const imageMatch = dto.previewImage.match(
-      /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
+      /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
     );
     if (!imageMatch) {
       throw new BadRequestException('视觉检查图片格式无效，请提供 PNG、JPEG 或 WebP Data URL。');
@@ -148,7 +148,7 @@ export class AiService {
       'Set shouldRepair=true only when at least one concrete critical or major defect can be fixed through the available editable design tools. Minor subjective preferences should not trigger automatic changes.',
       'Customer brief: ' + (dto.prompt || '未提供'),
       'Current editable design document summary: ' + JSON.stringify(designDocument.layers),
-    ].join('\\n');
+    ].join('\n');
 
     const visionResponse = await this.generateGeminiContent(
       GEMINI_VISION_MODEL,
@@ -186,7 +186,7 @@ export class AiService {
           JSON.stringify(actionableIssues),
           '',
           'Repair only the listed concrete defects in the current design document.',
-        ].join('\\n'),
+        ].join('\n'),
         dto.productType,
         designDocument,
         Object.keys(designDocument.layers.colorControls || {}),
