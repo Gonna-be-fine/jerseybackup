@@ -14,6 +14,9 @@ import {
 } from '@langchain/langgraph';
 import { JerseyBoundaryTools } from '../ai/tools/jersey-boundary.tools';
 import { JerseyDesignTools, GeneratedDesignAsset } from './tools/jersey-design.tools';
+import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
+import { JerseyDesignStateService } from './jersey-design-state.service';
+import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 
@@ -32,6 +35,8 @@ export class JerseyDesignAgent {
     private readonly modelProvider: ZhipuChatModelProvider,
     private readonly boundaryTools: JerseyBoundaryTools,
     private readonly designTools: JerseyDesignTools,
+    private readonly designStateTools: JerseyDesignStateTools,
+    private readonly designState: JerseyDesignStateService,
   ) {}
 
   private getGraph() {
@@ -244,6 +249,136 @@ export class JerseyDesignAgent {
 
     return { text, toolResults, generatedAssets };
   }
+
+  /**
+   * Run a request-scoped design agent that mutates a canonical design document
+   * through tools. The document is local to this invocation and returned to the
+   * caller for persistence; no mutable session state lives on this singleton.
+   */
+  async generateDesignDocument(
+    systemPrompt: string,
+    userPrompt: string,
+    productType: string,
+    initialDocument?: JerseyDesignDocument,
+  ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
+    let currentDocument = initialDocument
+      ? this.designState.cloneDocument(initialDocument)
+      : await this.designState.createEmptyDocument(productType);
+    await this.designState.assertTemplateMatches(currentDocument, productType);
+
+    const context = {
+      getDocument: () => currentDocument,
+      setDocument: (document: JerseyDesignDocument) => {
+        currentDocument = this.designState.parseDocument(document);
+      },
+    };
+    const tools = [
+      ...this.boundaryTools.getLangChainTools(),
+      ...this.designTools.getLangChainTools(),
+      ...this.designStateTools.getLangChainTools(context),
+    ];
+    const toolsByName = new Map<string, any>(
+      tools.map((item) => [item.name, item] as [string, any]),
+    );
+    const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
+
+    const callModel = async (state: typeof MessagesAnnotation.State) => ({
+      messages: [await modelWithTools.invoke(state.messages)],
+    });
+    const executeTools = async (state: typeof MessagesAnnotation.State) => {
+      const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
+      const results: ToolMessage[] = [];
+      // Sequential execution ensures each mutation observes the latest document.
+      for (let index = 0; index < (lastMessage.tool_calls || []).length; index += 1) {
+        const call = lastMessage.tool_calls[index];
+        const selectedTool = toolsByName.get(call.name);
+        if (!selectedTool) {
+          results.push(new ToolMessage({
+            content: 'Tool "' + call.name + '" is not registered.',
+            tool_call_id: call.id || call.name + '-' + index,
+            name: call.name,
+            status: 'error',
+          }));
+          continue;
+        }
+        try {
+          const result = await selectedTool.invoke(call.args);
+          results.push(new ToolMessage({
+            content: typeof result === 'string' ? result : JSON.stringify(result),
+            tool_call_id: call.id || call.name + '-' + index,
+            name: call.name,
+          }));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.warn('Request-scoped tool ' + call.name + ' failed: ' + message);
+          results.push(new ToolMessage({
+            content: 'Tool execution failed: ' + message,
+            tool_call_id: call.id || call.name + '-' + index,
+            name: call.name,
+            status: 'error',
+          }));
+        }
+      }
+      return { messages: results };
+    };
+    const routeAfterModel = (state: typeof MessagesAnnotation.State) => {
+      const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
+      return lastMessage.tool_calls?.length ? 'tools' : END;
+    };
+    const graph = new StateGraph(MessagesAnnotation)
+      .addNode('agent', callModel)
+      .addNode('tools', executeTools)
+      .addEdge(START, 'agent')
+      .addConditionalEdges('agent', routeAfterModel)
+      .addEdge('tools', 'agent')
+      .compile();
+
+    const result = await graph.invoke({
+      messages: [new SystemMessage(systemPrompt), new HumanMessage(userPrompt)],
+    }, { recursionLimit: 32 });
+    const lastMessage = result.messages[result.messages.length - 1];
+    if (!(lastMessage instanceof AIMessage)) {
+      throw new Error('Design document agent did not return a final AI message.');
+    }
+    const content = lastMessage.content;
+    const text = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+    if (!text) {
+      throw new Error('Design document agent returned an empty final response.');
+    }
+
+    const toolResults = result.messages
+      .filter((message) => message instanceof ToolMessage)
+      .map((message: ToolMessage) => ({
+        name: message.name,
+        content: typeof message.content === 'string'
+          ? message.content
+          : JSON.stringify(message.content),
+      }));
+    const generatedAssets: GeneratedDesignAsset[] = [];
+    for (const toolResult of toolResults) {
+      if (toolResult.name !== 'generate_jersey_badge') continue;
+      try {
+        const parsed = JSON.parse(toolResult.content);
+        if (typeof parsed.assetId === 'string') {
+          const asset = this.designTools.consumeGeneratedAsset(parsed.assetId);
+          if (asset) generatedAssets.push(asset);
+        }
+      } catch {
+        this.logger.warn('Could not resolve generated badge asset from request-scoped tool result.');
+      }
+    }
+
+    return { text, toolResults, generatedAssets, designDocument: currentDocument };
+  }
+
   /**
    * Creates one visual design concept before any garment geometry is changed.
    * Image generation is intentionally handled by AiService.
