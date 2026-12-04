@@ -91,17 +91,92 @@ export class JerseyDesignStateTools {
 
     const removeLayer = tool(
       async ({ layerId }) => {
-        const next = this.state.removePanelOverlay(context.getDocument(), layerId);
+        const next = this.state.removeLayer(context.getDocument(), layerId);
         context.setDocument(next);
         return JSON.stringify({ removed: true, layerId });
       },
       {
-        name: 'remove_panel_overlay',
-        description: 'Remove an existing panel overlay by its exact layer ID. Read get_design_state first and do not guess IDs.',
+        name: 'remove_design_layer',
+        description: 'Remove an existing panel overlay, text, pattern or decal by its exact stable layer ID. Read get_design_state first and do not guess IDs.',
         schema: z.object({ layerId: z.string().min(1).max(40) }),
       },
     );
 
-    return [getState, setColor, addOverlay, addCollarLayers, removeLayer];
+
+    const addText = tool(
+      async ({ id, text, targetPathId, fill, fontFamily, fontSize, isCurved, curveValue }) => {
+        const next = this.state.upsertText(context.getDocument(), {
+          id, text, targetPathId, fill, fontFamily, fontSize, isCurved, curveValue,
+        });
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: id, targetPathId });
+      },
+      {
+        name: 'add_text',
+        description: 'Add or update an editable team name or player number. Use only the exact SVG text anchor IDs. The renderer obtains the actual anchor position from the template.',
+        schema: z.object({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+          text: z.string().min(1).max(20),
+          targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
+          fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
+          fontFamily: z.enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike']).optional(),
+          fontSize: z.number().positive().max(200),
+          isCurved: z.boolean(),
+          curveValue: z.number(),
+        }),
+      },
+    );
+
+    const addPattern = tool(
+      async (pattern) => {
+        const next = this.state.upsertPattern(context.getDocument(), pattern);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: pattern.id, targetMode: pattern.targetMode });
+      },
+      {
+        name: 'add_pattern',
+        description: 'Add or update a repeating surface texture. Use this only for repeat motifs; large singular stripes or geometric bands must use add_panel_overlay. targetPartIds must be semantic physical region IDs, never COLOUR_* IDs.',
+        schema: z.object({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+          source: z.enum(['preset', 'generated_svg']),
+          patternId: z.string().optional(),
+          libraryKeyword: z.string().max(100).optional(),
+          brief: z.string().min(1).max(120),
+          designIdea: z.string().max(500).optional(),
+          targetMode: z.enum(['all', 'parts']),
+          targetPartIds: z.array(z.string().min(1)).max(12),
+          scale: z.number().positive().max(3),
+          angle: z.number().min(0).max(360),
+          opacity: z.number().min(0).max(1),
+          offsetX: z.number().min(-200).max(200).optional(),
+          offsetY: z.number().min(-200).max(200).optional(),
+          patternColor: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional(),
+          bgColorMode: z.string().max(64).optional(),
+        }),
+      },
+    );
+
+    const addDecal = tool(
+      async (decal) => {
+        const next = this.state.upsertDecal(context.getDocument(), decal);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: decal.id, targetSlotId: decal.targetSlotId });
+      },
+      {
+        name: 'add_decal',
+        description: 'Add or update a badge, emblem or sponsor decal specification. Use an exact image slot ID returned by get_jersey_boundary; do not invent coordinates.',
+        schema: z.object({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+          role: z.string().min(1).max(64),
+          targetSlotId: z.enum(['LOGO_TEAM', 'LOGO_TOP_LEFT', 'LOGO_TOP_RIGHT', 'LOGO_BACK', 'LOGO_BOTTOM']),
+          libraryKeyword: z.string().max(100).optional(),
+          designIdea: z.string().max(500),
+          imagenPrompt: z.string().min(1).max(1000),
+          scale: z.number().positive().max(2),
+        }),
+      },
+    );
+
+    return [getState, setColor, addOverlay, addCollarLayers, addText, addPattern, addDecal, removeLayer];
   }
 }
