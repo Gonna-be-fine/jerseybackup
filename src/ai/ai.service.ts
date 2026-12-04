@@ -699,11 +699,11 @@ Return strict JSON only. No markdown.
 Do not include double quote characters inside string values unless they are valid JSON escapes.
 Keep every string value short and single-line.
 You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic elements, 0-3 decorative badge decal specifications, and 0-2 pattern specifications.
-Typography coordinates use leftRatio/topRatio from 0.1 to 0.9. Main titles usually use leftRatio 0.5 and topRatio 0.54 to 0.60. Numbers use topRatio 0.70 to 0.76.
+Do NOT invent typography coordinates. Assign each text element to the matching exact SVG text anchor using targetPathId: TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, or NUMBER_BACK. The backend calculates its canvas position from the SVG path bounds. Do NOT output leftRatio/topRatio.
 Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-bike.
 The garment productType is "${productType}".
 Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Color-control IDs such as COLOUR_* are editable fill groups, not physical garment panels; never use them as semantic region geometry.
-Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
+Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Its textPaths contain exact named text anchors and root-viewBox bounds; its imageSlots contain exact logo slot coordinates. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
 IMPORTANT: jerseyColors is for the frontend's editable SVG color-control IDs, NOT physical garment panel IDs. Use ONLY these exact IDs from availableColorParts: ${colorPartsSummary || 'COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY, COLOUR_HEM'}. These IDs correspond to the SVG color-fill groups and may represent stripes, shoulder areas, sleeves, or other composite artwork. Do not infer physical panel geometry from their names. Use current color values as context: ${JSON.stringify(dto.currentColors || {})}. Never invent a color-control ID.
 Physical garment regions are a separate system. Use only semantic IDs returned by get_jersey_boundary for patterns.targetPartIds and regionLayers. Never put COLOUR_* IDs into targetPartIds.
 
@@ -714,13 +714,13 @@ Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest gr
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
 When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from semantic garment region IDs returned by get_jersey_boundary.
-Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, leftRatio, topRatio, scale. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
+Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
 The JSON shape must be:
 {
   "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_SECONDARY":"#hex","COLOUR_PRIMARY":"#hex"},
   "colorsRationale": "Chinese sentence",
-  "texts": [{"text":"...","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30,"leftRatio":0.5,"topRatio":0.54}],
-  "decals": [{"role":"primary_badge","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","leftRatio":0.33,"topRatio":0.42,"scale":0.65}],
+  "texts": [{"text":"...","targetPathId":"TEAM_NAME","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30}],
+  "decals": [{"role":"primary_badge","targetSlotId":"LOGO_TOP_LEFT","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","scale":0.65}],
   "patterns": [{"source":"preset","patternId":"stripes_diag","libraryKeyword":"stripes","brief":"fast diagonal stripe repeat","designIdea":"...","targetMode":"parts","targetPartIds":["FRONT_BODY","BACK_BODY"],"scale":1.0,"angle":0,"opacity":0.28,"offsetX":0,"offsetY":0,"patternColor":"#ffffff","bgColorMode":"use_part_color"}],\n  "regionLayers": [{"regionId":"COLLAR","layers":[{"id":"outer-gold","fill":"#D6A52A","scale":1.0},{"id":"inner-white","fill":"#F5F5F5","scale":0.82}]}],
   "explanation": "Chinese paragraph"
 }`;
@@ -771,6 +771,7 @@ The JSON shape must be:
             ),
           )
         : undefined;
+      const boundaryData = boundaryResult ? JSON.parse(boundaryResult.content) : undefined;
       const allowedColorIds = new Set(
         (dto.availableColorParts || []).map((part) => part.id),
       );
@@ -778,6 +779,7 @@ The JSON shape must be:
         parsedDesign,
         allowedRegionIds,
         allowedColorIds.size ? allowedColorIds : undefined,
+        boundaryData,
       );
       return {
         ...normalized,
@@ -1001,6 +1003,11 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     result: any,
     allowedRegionIds?: Set<string>,
     allowedColorIds?: Set<string>,
+    boundaryData?: {
+      viewBox?: { x: number; y: number; width: number; height: number };
+      textPaths?: Array<{ pathId: string; bounds: { x: number; y: number; width: number; height: number } }>;
+      imageSlots?: Array<{ id: string; x: number; y: number; width: number; height: number }>;
+    },
   ) {
     if (
       !result?.jerseyColors ||
@@ -1028,25 +1035,45 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     return {
       jerseyColors,
       colorsRationale: result.colorsRationale || '',
-      texts: result.texts.slice(0, 12).map((text) => ({
-        text: String(text.text || 'TEAM').slice(0, 20),
-        fill: text.fill || '#111111',
-        fontFamily: text.fontFamily || 'American Captain',
-        fontSize: Number(text.fontSize) || 44,
-        isCurved: Boolean(text.isCurved),
-        curveValue: Number(text.curveValue) || 0,
-        leftRatio: Number(text.leftRatio) || 0.5,
-        topRatio: Number(text.topRatio) || 0.6,
-      })),
-      decals: result.decals.slice(0, 3).map((decal) => ({
-        role: decal.role || 'primary_badge',
-        libraryKeyword: decal.libraryKeyword || 'star',
-        designIdea: decal.designIdea || '',
-        imagenPrompt: decal.imagenPrompt || `A clean sports emblem featuring ${decal.libraryKeyword || 'star'}`,
-        leftRatio: Number(decal.leftRatio) || 0.5,
-        topRatio: Number(decal.topRatio) || 0.42,
-        scale: Number(decal.scale) || 0.6,
-      })),
+      texts: result.texts.slice(0, 12).map((text) => {
+        const anchor = boundaryData?.textPaths?.find((item) => item.pathId === text.targetPathId);
+        const viewBox = boundaryData?.viewBox;
+        const centerX = anchor ? anchor.bounds.x + anchor.bounds.width / 2 : undefined;
+        const centerY = anchor ? anchor.bounds.y + anchor.bounds.height / 2 : undefined;
+        return {
+          text: String(text.text || 'TEAM').slice(0, 20),
+          targetPathId: anchor?.pathId || undefined,
+          fill: text.fill || '#111111',
+          fontFamily: text.fontFamily || 'American Captain',
+          fontSize: Number(text.fontSize) || 44,
+          isCurved: Boolean(text.isCurved),
+          curveValue: Number(text.curveValue) || 0,
+          leftRatio: viewBox && centerX !== undefined
+            ? this.clampNumber((centerX - viewBox.x) / viewBox.width, 0, 1, 0.5)
+            : 0.5,
+          topRatio: viewBox && centerY !== undefined
+            ? this.clampNumber((centerY - viewBox.y) / viewBox.height, 0, 1, 0.6)
+            : 0.6,
+        };
+      }),
+      decals: result.decals.slice(0, 3).map((decal) => {
+        const slot = boundaryData?.imageSlots?.find((item) => item.id === decal.targetSlotId);
+        const viewBox = boundaryData?.viewBox;
+        return {
+          role: decal.role || 'primary_badge',
+          targetSlotId: slot?.id || undefined,
+          libraryKeyword: decal.libraryKeyword || 'star',
+          designIdea: decal.designIdea || '',
+          imagenPrompt: decal.imagenPrompt || `A clean sports emblem featuring ${decal.libraryKeyword || 'star'}`,
+          leftRatio: slot && viewBox
+            ? this.clampNumber((slot.x + slot.width / 2 - viewBox.x) / viewBox.width, 0, 1, 0.5)
+            : 0.5,
+          topRatio: slot && viewBox
+            ? this.clampNumber((slot.y + slot.height / 2 - viewBox.y) / viewBox.height, 0, 1, 0.42)
+            : 0.42,
+          scale: Number(decal.scale) || 0.6,
+        };
+      }),
       regionLayers: Array.isArray(result.regionLayers)
         ? result.regionLayers
             .filter((regionPlan) =>
