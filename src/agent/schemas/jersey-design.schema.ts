@@ -4,7 +4,7 @@ const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
 const TextElementSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
-  text: z.string().min(1).max(20),
+  text: z.string().min(1).max(40),
   targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
   // Physical body panel used as the text placement coordinate space.
   targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']).optional(),
@@ -85,7 +85,7 @@ export const JerseyDesignOutputSchema = z.object({
   texts: z.array(TextElementSchema).max(24),
   decals: z.array(DecalSchema).max(20),
   patterns: z.array(PatternSchema).max(20),
-  regionLayers: z.array(RegionLayersSchema).max(8).default([]),
+  regionLayers: z.array(RegionLayersSchema).max(1).default([]),
   panelOverlays: z.array(PanelOverlaySchema).max(30).default([]),
   explanation: z.string().max(2000).optional(),
 });
