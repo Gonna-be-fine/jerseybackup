@@ -208,7 +208,7 @@ export class JerseyDesignStateService {
 
     region.layers = region.layers.filter((item) => item.id !== layerId);
     if (region.layers.length < 2) {
-      next.layers.regionLayers = next.layers.filter(
+      next.layers.regionLayers = next.layers.regionLayers.filter(
         (item) => item.regionId !== regionId,
       );
     }
