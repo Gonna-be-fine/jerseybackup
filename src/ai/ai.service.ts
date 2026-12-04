@@ -220,6 +220,12 @@ export class AiService {
         brief: plan.brief,
         concepts,
         selectedConceptId: null,
+        designContext: {
+          productType: dto.productType || 'basketball',
+          primaryText: dto.primaryText || null,
+          availableColorParts: dto.availableColorParts || [],
+          currentColors: dto.currentColors || {},
+        },
       };
 
       await this.completeTask(task, result);
@@ -244,6 +250,9 @@ export class AiService {
         '选择概念方案时必须提供 conversationId。',
       );
     }
+    if (!dto.selectedConceptId) {
+      throw new BadRequestException('选择概念方案时必须提供 selectedConceptId。');
+    }
 
     const sessionTask = await this.aiTaskRepository.findOne({
       where: {
@@ -261,9 +270,22 @@ export class AiService {
     const savedResult = sessionTask.result as {
       status?: string;
       conversationId?: string;
-      brief?: Record<string, unknown>;
+      brief?: {
+        theme?: string;
+        audience?: string;
+        requiredTexts?: string[];
+        keywords?: string[];
+        visualGoals?: string[];
+      };
       concepts?: Array<Record<string, any>>;
       selectedConceptId?: string | null;
+      designContext?: {
+        productType?: string;
+        primaryText?: string | null;
+        availableColorParts?: Array<{ id: string; name?: string; color?: string }>;
+        currentColors?: Record<string, string>;
+      };
+      finalDesign?: Record<string, any>;
     };
 
     const selectedConcept = savedResult.concepts?.find(
@@ -273,30 +295,106 @@ export class AiService {
       throw new BadRequestException('所选概念不存在或不属于当前设计会话。');
     }
 
-    const updatedResult = {
-      ...savedResult,
-      status: 'concept_selected',
-      selectedConceptId: selectedConcept.id,
-      selectedAt: new Date().toISOString(),
-      message: '已记录你选择的设计方向，下一阶段将把该概念转换为可编辑的球衣版片设计。',
-    };
+    // A repeated selection request returns the persisted design instead of
+    // invoking the agent again or charging the user a second time.
+    if (
+      savedResult.status === 'design_ready' &&
+      savedResult.selectedConceptId === selectedConcept.id &&
+      savedResult.finalDesign
+    ) {
+      const balance = await this.pointsService.getBalance(userId);
+      return {
+        costPoints: 0,
+        pointsBalance: balance.pointsBalance,
+        result: {
+          status: 'design_ready',
+          conversationId: dto.conversationId,
+          selectedConceptId: selectedConcept.id,
+          message: '已恢复该概念对应的可编辑设计数据。',
+          selectedConcept,
+          design: savedResult.finalDesign,
+        },
+      };
+    }
 
-    sessionTask.result = updatedResult;
-    await this.aiTaskRepository.save(sessionTask);
+    const context = savedResult.designContext || {};
+    const colorParts = dto.availableColorParts || context.availableColorParts || [];
+    const currentColors = dto.currentColors || context.currentColors || {};
+    const primaryText =
+      dto.primaryText ||
+      context.primaryText ||
+      savedResult.brief?.requiredTexts?.[0] ||
+      undefined;
 
-    const balance = await this.pointsService.getBalance(userId);
-    return {
-      costPoints: 0,
-      pointsBalance: balance.pointsBalance,
-      result: {
-        status: 'concept_selected',
-        conversationId: dto.conversationId,
-        message: updatedResult.message,
-        brief: savedResult.brief,
-        selectedConcept,
+    const designPrompt = [
+      'Original customer request:',
+      sessionTask.prompt,
+      '',
+      'Selected concept (must be translated faithfully into editable garment data):',
+      JSON.stringify({
+        name: selectedConcept.name,
+        designDirection: selectedConcept.designDirection,
+        visualFocalPoint: selectedConcept.visualFocalPoint,
+        tagline: selectedConcept.tagline,
+        designPhilosophy: selectedConcept.designPhilosophy,
+        palette: selectedConcept.palette,
+        visualLanguage: selectedConcept.visualLanguage,
+        panelIdeas: selectedConcept.panelIdeas,
+        graphicIdeas: selectedConcept.graphicIdeas,
+      }),
+      '',
+      'Design brief:',
+      JSON.stringify(savedResult.brief || {}),
+      'Do not create a different concept. Convert the selected direction into practical editable colors, text, decals, patterns and supported semantic region layers.',
+    ].join('\n');
+
+    try {
+      const design = await this.buildDesignResult(
+        {
+          ...dto,
+          workflow: 'legacy',
+          prompt: designPrompt,
+          productType: dto.productType || context.productType || 'basketball',
+          primaryText,
+          availableColorParts: colorParts,
+          currentColors,
+          generateCustomDecal: dto.generateCustomDecal || false,
+        },
+        userId,
+        String(sessionTask.id),
+      );
+
+      const updatedResult = {
+        ...savedResult,
+        status: 'design_ready',
         selectedConceptId: selectedConcept.id,
-      },
-    };
+        selectedAt: new Date().toISOString(),
+        finalDesign: design,
+        message: '已将所选概念转换为可编辑的球衣设计数据。',
+      };
+
+      sessionTask.result = updatedResult;
+      await this.aiTaskRepository.save(sessionTask);
+
+      const balance = await this.pointsService.getBalance(userId);
+      return {
+        costPoints: 0,
+        pointsBalance: balance.pointsBalance,
+        result: {
+          status: 'design_ready',
+          conversationId: dto.conversationId,
+          selectedConceptId: selectedConcept.id,
+          message: updatedResult.message,
+          selectedConcept,
+          design,
+        },
+      };
+    } catch (error) {
+      this.logger.error(
+        `Failed to convert selected concept into editable design: ${this.getErrorMessage(error)}`,
+      );
+      throw error;
+    }
   }
 
   private async persistConceptImage(dataUrl: string): Promise<string> {
@@ -527,13 +625,22 @@ export class AiService {
     }
     delete result._actualRegionIds;
 
+    const allowedColorIds = new Set(
+      (dto.availableColorParts || []).map((part) => part.id),
+    );
+    const allowedColorKeys = allowedColorIds.size ? allowedColorIds : actualRegionIds;
     result.jerseyColors = Object.fromEntries(
-      Object.entries(result.jerseyColors || {}).filter(([regionId]) =>
-        actualRegionIds.has(regionId),
+      Object.entries(result.jerseyColors || {}).filter(([colorId]) =>
+        allowedColorKeys.has(colorId),
       ),
     );
-    if (actualRegionIds.has('FRONT_BODY') && !result.jerseyColors.FRONT_BODY) {
-      result.jerseyColors.FRONT_BODY = '#f5f5f7';
+    const defaultBaseColorId = allowedColorIds.has('COLOUR_BASE')
+      ? 'COLOUR_BASE'
+      : allowedColorIds.has('FRONT_BODY')
+        ? 'FRONT_BODY'
+        : null;
+    if (defaultBaseColorId && !result.jerseyColors[defaultBaseColorId]) {
+      result.jerseyColors[defaultBaseColorId] = '#f5f5f7';
     }
 
     result.patterns = await this.resolveDesignPatterns(
@@ -567,6 +674,9 @@ export class AiService {
         return `${pattern.id}: ${pattern.name || pattern.id}${pattern.category ? ` [${pattern.category}]` : ''}${keywords ? ` keywords(${keywords})` : ''}`;
       })
       .join('; ');
+    const colorPartsSummary = (dto.availableColorParts || [])
+      .map((part) => `${part.id}${part.name ? ` (${part.name})` : ''}`)
+      .join(', ');
 
     const systemInstruction = `You are a high-end athletic sportswear fashion designer.
 Given a design intent/concept described by a client, formulate a professional "Design Catalog Sketch Proposal".
@@ -579,11 +689,12 @@ Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-
 The garment productType is "${productType}".
 Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Ignore legacy ColorPrevList / COLOUR_* IDs and do not treat them as physical panels.
 Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
-Use only semantic garment region IDs returned by get_jersey_boundary. The jerseyColors object maps physical region IDs to base colors, for example FRONT_BODY, BACK_BODY, COLLAR, LEFT_SLEEVE, RIGHT_SLEEVE. Never output legacy COLOUR_* IDs.
+IMPORTANT: jerseyColors is for the frontend's editable SVG color-control IDs, NOT physical garment panel IDs. Use ONLY these exact IDs from availableColorParts: ${colorPartsSummary || 'COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY, COLOUR_HEM'}. These IDs correspond to the SVG color-fill groups and may represent stripes, shoulder areas, sleeves, or other composite artwork. Do not infer physical panel geometry from their names. Use current color values as context: ${JSON.stringify(dto.currentColors || {})}. Never invent a color-control ID.
+Physical garment regions are a separate system. Use only semantic IDs returned by get_jersey_boundary for patterns.targetPartIds and regionLayers. Never put COLOUR_* IDs into targetPartIds.
 
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
-Use regionLayers for nested color bands on a semantic region. For this first implementation, always design the COLLAR as two independently editable inset layers: outer gold (#D6A52A) at scale 1.0, inner white (#F5F5F5) at scale 0.82. Keep this limited to the COLLAR; do not use this field for arbitrary body graphics. Each layer needs a unique id, fill, and scale.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
+Use regionLayers only when the selected concept calls for a nested color treatment on a supported semantic region. The current implementation supports COLLAR only; when used, create 2-3 independently editable inset layers using colors from the selected concept palette, with outer scale 1.0 and progressively smaller inner scales. Do not force gold/white if those colors do not belong to the selected concept. Each layer needs a unique id, fill, and scale.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
 Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest graphics.
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
@@ -591,7 +702,7 @@ When targetMode is all, targetPartIds must be an empty array. When targetMode is
 Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, leftRatio, topRatio, scale. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
 The JSON shape must be:
 {
-  "jerseyColors": {"FRONT_BODY":"#hex","BACK_BODY":"#hex","COLLAR":"#hex"},
+  "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_SECONDARY":"#hex","COLOUR_PRIMARY":"#hex"},
   "colorsRationale": "Chinese sentence",
   "texts": [{"text":"...","fill":"#hex","fontFamily":"...","fontSize":44,"isCurved":true,"curveValue":30,"leftRatio":0.5,"topRatio":0.54}],
   "decals": [{"role":"primary_badge","libraryKeyword":"star","designIdea":"...","imagenPrompt":"...","leftRatio":0.33,"topRatio":0.42,"scale":0.65}],
@@ -621,7 +732,14 @@ The JSON shape must be:
             ),
           )
         : undefined;
-      const normalized = this.normalizeDesignResult(parsedDesign, allowedRegionIds);
+      const allowedColorIds = new Set(
+        (dto.availableColorParts || []).map((part) => part.id),
+      );
+      const normalized = this.normalizeDesignResult(
+        parsedDesign,
+        allowedRegionIds,
+        allowedColorIds.size ? allowedColorIds : undefined,
+      );
       return {
         ...normalized,
         // regionLayers is a declarative frontend operation payload.
@@ -840,7 +958,11 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     };
   }
 
-  private normalizeDesignResult(result: any, allowedRegionIds?: Set<string>) {
+  private normalizeDesignResult(
+    result: any,
+    allowedRegionIds?: Set<string>,
+    allowedColorIds?: Set<string>,
+  ) {
     if (
       !result?.jerseyColors ||
       !Array.isArray(result.texts) ||
@@ -850,17 +972,18 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       throw new BadRequestException('AI 返回的设计结构不完整');
     }
 
+    const allowedColorKeys = allowedColorIds || allowedRegionIds;
     const jerseyColors = Object.fromEntries(
-      Object.entries(result.jerseyColors).filter(([regionId, color]) =>
+      Object.entries(result.jerseyColors).filter(([colorId, color]) =>
         this.isHexColor(String(color)) &&
-        (!allowedRegionIds || allowedRegionIds.has(regionId)),
+        (!allowedColorKeys || allowedColorKeys.has(colorId)),
       ),
     );
     if (
-      !jerseyColors.FRONT_BODY &&
-      (!allowedRegionIds || allowedRegionIds.has('FRONT_BODY'))
+      !Object.keys(jerseyColors).length &&
+      (!allowedColorKeys || allowedColorKeys.has('COLOUR_BASE'))
     ) {
-      jerseyColors.FRONT_BODY = '#f5f5f7';
+      jerseyColors.COLOUR_BASE = '#f5f5f7';
     }
 
     return {
