@@ -125,7 +125,7 @@ export class AiService {
     }
 
     const imageMatch = dto.previewImage.match(
-      /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
+      /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/,
     );
     if (!imageMatch) {
       throw new BadRequestException('视觉检查图片格式无效，请提供 PNG 或 JPEG Data URL。');
