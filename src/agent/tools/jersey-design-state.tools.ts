@@ -7,6 +7,7 @@ import { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
 export interface JerseyDesignToolContext {
   getDocument(): JerseyDesignDocument;
   setDocument(document: JerseyDesignDocument): void;
+  allowedColorControlIds?: string[];
 }
 
 /**
@@ -30,7 +31,7 @@ export class JerseyDesignStateTools {
 
     const setColor = tool(
       async ({ colorControlId, color }) => {
-        const next = this.state.setColorControl(context.getDocument(), colorControlId, color);
+        const next = this.state.setColorControl(context.getDocument(), colorControlId, color, context.allowedColorControlIds);
         context.setDocument(next);
         return JSON.stringify({ updated: true, colorControlId, color });
       },
