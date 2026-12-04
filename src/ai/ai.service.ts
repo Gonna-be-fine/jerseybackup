@@ -318,12 +318,10 @@ export class AiService {
     const visionModelName =
       process.env.ZHIPU_VISION_MODEL?.trim() ||
       'glm-5.3-flash';
-    const visionModel = this.zhipuChatModelProvider
-      .createChatModel(visionModelName)
-      .bind({
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-      });
+    // ChatOpenAI in the installed LangChain version is invoked directly;
+    // keep JSON-only output enforced by the vision prompt and parse validation.
+    const visionModel =
+      this.zhipuChatModelProvider.createChatModel(visionModelName);
     const imageDataUrl = `data:${image.mimeType};base64,${image.data}`;
     this.logger.log(`Analyzing selected concept image with Zhipu vision model: ${visionModelName}`);
 
