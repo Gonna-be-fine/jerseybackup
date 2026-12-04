@@ -49,7 +49,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
+          'Read the actual jersey SVG template. Use the canonical productType supplied in the system instructions (for example basketball); do not guess alternate product types. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
         schema: z.object({ productType: z.string().min(1).max(100) }),
       },
     );
@@ -60,7 +60,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_garment_region',
         description:
-          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. Call only when detailed geometry is needed for a specific region.',
+          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. Use the same canonical productType used by get_jersey_boundary. Call only when detailed geometry is needed for a specific region.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           regionId: z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128),
