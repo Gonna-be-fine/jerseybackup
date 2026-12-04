@@ -84,7 +84,7 @@ export class JerseyDesignStateTools {
           layers: z.array(z.object({
             id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
             fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
-            scale: z.number().min(0.55).max(1),
+            scale: z.number().min(0.1).max(1),
           })).min(2).max(8),
         }),
       },
