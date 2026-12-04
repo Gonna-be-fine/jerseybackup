@@ -181,7 +181,7 @@ export class AiService {
 
       const plan = await this.jerseyDesignAgent.generateConceptPlan(
         dto.prompt,
-        dto.productType || 'basketball',
+        dto.productType || 'jersey',
         dto.primaryText,
       );
 
@@ -1028,7 +1028,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     return {
       jerseyColors,
       colorsRationale: result.colorsRationale || '',
-      texts: result.texts.slice(0, 2).map((text) => ({
+      texts: result.texts.slice(0, 12).map((text) => ({
         text: String(text.text || 'TEAM').slice(0, 20),
         fill: text.fill || '#111111',
         fontFamily: text.fontFamily || 'American Captain',
