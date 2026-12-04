@@ -13,6 +13,7 @@ import {
   COLOR_REGION_METADATA,
   GARMENT_REGION_METADATA,
   TEXT_GROUP_PURPOSE,
+  TEXT_PATH_PURPOSE,
 } from './boundary.constants';
 
 interface SvgNode {
@@ -329,29 +330,62 @@ export class SvgBoundaryParser {
     const result: TextPath[] = [];
     const seen = new Set<string>();
 
-    this.walk(root, (node) => {
-      if (node.tag !== 'g') return;
-      const groupId = node.attributes.id;
-      const purpose = groupId ? TEXT_GROUP_PURPOSE[groupId] : undefined;
-      if (!groupId || !purpose || seen.has(groupId)) return;
+    const visit = (
+      node: SvgNode,
+      parentMatrix: SvgMatrix,
+      inheritedGroupId: string | null = null,
+      inheritedPurpose: string | undefined = undefined,
+    ) => {
+      const localMatrix = this.parseTransform(node.attributes.transform);
+      const worldMatrix = this.multiplyMatrices(parentMatrix, localMatrix);
+      const nodeId = node.attributes.id || null;
+      const groupPurpose =
+        node.tag === 'g' && nodeId
+          ? TEXT_GROUP_PURPOSE[nodeId]
+          : undefined;
+      const groupId = groupPurpose ? nodeId : inheritedGroupId;
+      const purpose = groupPurpose || inheritedPurpose;
 
-      seen.add(groupId);
-      const paths: SvgNode[] = [];
-      this.collectDescendantPaths(node, paths);
+      if (node.tag === 'path' && node.attributes.d) {
+        const pathId = nodeId;
+        const pathPurpose = pathId
+          ? TEXT_PATH_PURPOSE[pathId] || purpose
+          : purpose;
 
-      for (const pathNode of paths) {
-        const path = pathNode.attributes.d;
-        if (!path) continue;
-
-        result.push({
-          groupId,
-          purpose,
-          pathId: pathNode.attributes.id || null,
-          path,
-        });
+        if (pathId && pathPurpose && !seen.has(pathId)) {
+          const path = node.attributes.d;
+          try {
+            const [minX, minY, maxX, maxY] = svgPathBbox(path);
+            const bounds = this.transformRectangle(
+              worldMatrix,
+              maxX - minX,
+              maxY - minY,
+              minX,
+              minY,
+            );
+            result.push({
+              pathId,
+              groupId,
+              purpose: pathPurpose,
+              path,
+              bounds,
+              matrix: worldMatrix,
+            });
+            seen.add(pathId);
+          } catch {
+            throw new BadRequestException(
+              `Unable to calculate SVG text path bounds for "${pathId}".`,
+            );
+          }
+        }
       }
-    });
 
+      for (const child of node.children) {
+        visit(child, worldMatrix, groupId, purpose);
+      }
+    };
+
+    visit(root, IDENTITY_MATRIX);
     return result;
   }
 
