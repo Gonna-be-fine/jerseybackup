@@ -54,7 +54,7 @@ export class JerseyDesignStateTools {
       },
       {
         name: 'add_panel_overlay',
-        description: 'Add or replace an editable geometric color panel on FRONT_BODY or BACK_BODY. Points are normalized to that physical region bounding box (0..1). Use 3-12 points and a stable lowercase layer ID. This is for large non-repeating graphics such as diagonal chest bands, not all-over textures.',
+        description: 'Add or replace an editable geometric color panel on FRONT_BODY or BACK_BODY. Points are normalized to that physical region bounding box (0..1). Use 3-32 points and a stable lowercase layer ID. This is for large non-repeating graphics such as diagonal chest bands, not all-over textures.',
         schema: z.object({
           id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
           regionId: z.enum(['FRONT_BODY', 'BACK_BODY']),
@@ -63,7 +63,7 @@ export class JerseyDesignStateTools {
           points: z.array(z.object({
             x: z.number().min(0).max(1),
             y: z.number().min(0).max(1),
-          })).min(3).max(12),
+          })).min(3).max(32),
         }),
       },
     );
@@ -79,13 +79,13 @@ export class JerseyDesignStateTools {
       },
       {
         name: 'set_collar_layers',
-        description: 'Set 2-3 independently editable nested color layers inside the COLLAR region. Use only when the brief asks for layered collar trim; scales must decrease inward.',
+        description: 'Set 2-8 independently editable nested color layers inside the COLLAR region. Use only when the brief asks for layered collar trim; scales must decrease inward.',
         schema: z.object({
           layers: z.array(z.object({
             id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
             fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
             scale: z.number().min(0.55).max(1),
-          })).min(2).max(3),
+          })).min(2).max(8),
         }),
       },
     );
@@ -132,7 +132,7 @@ export class JerseyDesignStateTools {
           y: z.number().min(0).max(1),
           fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
           fontFamily: z.enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike']).optional(),
-          fontSize: z.number().positive().max(200),
+          fontSize: z.number().positive().max(500),
           isCurved: z.boolean(),
           curveValue: z.number(),
         }),
@@ -157,8 +157,8 @@ export class JerseyDesignStateTools {
           designIdea: z.string().max(500).optional(),
           targetMode: z.enum(['all', 'parts']),
           targetPartIds: z.array(z.string().min(1)).max(12),
-          scale: z.number().positive().max(3),
-          angle: z.number().min(0).max(360),
+          scale: z.number().positive().max(10),
+          angle: z.number().min(-360).max(360),
           opacity: z.number().min(0).max(1),
           offsetX: z.number().min(-200).max(200).optional(),
           offsetY: z.number().min(-200).max(200).optional(),
@@ -184,7 +184,7 @@ export class JerseyDesignStateTools {
           libraryKeyword: z.string().max(100).optional(),
           designIdea: z.string().max(500),
           imagenPrompt: z.string().min(1).max(1000),
-          scale: z.number().positive().max(2),
+          scale: z.number().positive().max(5),
         }),
       },
     );
