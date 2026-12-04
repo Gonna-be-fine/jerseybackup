@@ -29,18 +29,7 @@ export const JerseyConceptPlanSchema = z.object({
     visualGoals: z.array(z.string().min(1).max(100)).min(2).max(6),
     requiredTexts: z.array(z.string().min(1).max(40)).max(8),
   }),
-  concepts: z.array(JerseyConceptSchema).length(3),
-}).superRefine((plan, context) => {
-  const directions = plan.concepts.map((concept) =>
-    concept.designDirection.trim().toLowerCase(),
-  );
-  if (new Set(directions).size !== 3) {
-    context.addIssue({
-      code: 'custom',
-      path: ['concepts'],
-      message: 'The three concepts must use three distinct design directions.',
-    });
-  }
+  concepts: z.array(JerseyConceptSchema).length(1),
 });
 
 export type JerseyConcept = z.infer<typeof JerseyConceptSchema>;
