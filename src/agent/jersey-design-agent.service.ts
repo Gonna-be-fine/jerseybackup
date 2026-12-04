@@ -241,7 +241,7 @@ export class JerseyDesignAgent {
     return { text, toolResults, generatedAssets };
   }
   /**
-   * Creates three differentiated visual directions before any garment geometry is changed.
+   * Creates one visual design concept before any garment geometry is changed.
    * Image generation is intentionally handled by AiService.
    */
   async generateConceptPlan(
@@ -251,17 +251,17 @@ export class JerseyDesignAgent {
   ) {
     const systemPrompt = [
       'You are a senior sportswear creative director and jersey designer.',
-      'Analyze the customer brief and propose exactly THREE clearly differentiated jersey concepts.',
+      'Analyze the customer brief and propose exactly ONE strong jersey design concept.',
       'Do not generate SVG, code, or final editable garment coordinates.',
       'Each concept must have a unique, concise designDirection label of no more than 60 characters (prefer 2-6 words), and differ in visual language, panel composition, and visual focal point, not merely in color.',
       'Keep every JSON field concise and within these limits: brief.theme <= 160 characters; brief.audience <= 100; concept.visualFocalPoint <= 200; concept.tagline <= 80; concept.designDirection <= 80; palette[].usage <= 100; visualLanguage[] <= 80; panelIdeas[] and graphicIdeas[] <= 160 characters each. Do not add explanations outside the JSON.',
       'Translate abstract emotions into concrete garment design decisions.',
       'For each concept provide 2-4 colors with exact hex values, 2-6 visual-language keywords, 2-5 panel ideas, and 1-4 graphic ideas.',
       'The imagePrompt must be in English and describe a complete photorealistic product mockup showing BOTH front and back of the same jersey, isolated on a clean neutral studio background.',
-      'The two views must show the same garment design and matching colors. Use a consistent camera, lighting, garment silhouette, and composition across all three concepts.',
+      'The two views must show the same garment design and matching colors. Use a consistent camera, lighting, garment silhouette, and composition.',
       'Do not render readable text, numbers, logos, watermarks, people, mannequins, shorts, or extra products. Leave clean areas where typography and emblems can be added later as editable elements.',
       'Avoid vague concepts. Specify where the major color blocks, diagonal cuts, stripes, shoulder details, side panels, and hem accents appear.',
-      'Return JSON only with this exact structure: {"brief":{"theme":"...","audience":"...","keywords":["..."],"visualGoals":["..."],"requiredTexts":["..."]},"concepts":[{"name":"...","designDirection":"...","visualFocalPoint":"...","tagline":"...","designPhilosophy":"...","palette":[{"name":"...","hex":"#112233","usage":"..."}],"visualLanguage":["..."],"panelIdeas":["..."],"graphicIdeas":["..."],"imagePrompt":"..."}]}',
+      'Return JSON only with this exact structure: {"brief":{"theme":"...","audience":"...","keywords":["..."],"visualGoals":["..."],"requiredTexts":["..."]},"concepts":[{"name":"...","designDirection":"...","visualFocalPoint":"...","tagline":"...","designPhilosophy":"...","palette":[{"name":"...","hex":"#112233","usage":"..."}],"visualLanguage":["..."],"panelIdeas":["..."],"graphicIdeas":["..."],"imagePrompt":"..."}]}'.replace("}]}]}',", "}]}'," ),
       'The concepts must be suitable for an actual team sports jersey, visually coherent, commercially plausible, and easy to translate into editable SVG overlays.',
     ].join('\n');
 
@@ -270,7 +270,7 @@ export class JerseyDesignAgent {
       userPrompt,
       'Product type: ' + productType + '.',
       primaryText ? 'Required team text: ' + primaryText + '.' : '',
-      'Create three distinct design directions that customers can compare and choose.',
+      'Create one cohesive design direction that the customer can review and choose.',
     ].filter(Boolean).join('\n');
 
     const response = await this.modelProvider.createChatModel().invoke([
