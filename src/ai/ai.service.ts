@@ -113,7 +113,7 @@ export class AiService {
     const designDocument = JerseyDesignDocumentSchema.parse(dto.designDocument);
     this.logger.log(`Starting visual design review for user ${userId}.`);
 
-    if (!this.hasZhipuKey()) {
+    if (!process.env.ZHIPUAI_API_KEY?.trim()) {
       return {
         result: {
           reviewed: false,
