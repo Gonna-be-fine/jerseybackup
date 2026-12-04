@@ -143,8 +143,8 @@ export class AiService {
 
     const conversationId = dto.conversationId || randomUUID();
 
-    // A retry with the same conversationId must not charge or regenerate the
-    // same three concept images a second time.
+    // A retry with the same conversationId must not charge or regenerate
+    // the concept image a second time.
     if (dto.conversationId) {
       const existingTask = await this.aiTaskRepository.findOne({
         where: {
@@ -194,7 +194,7 @@ export class AiService {
         const conceptId = randomUUID();
         const imagePrompt = [
           concept.imagePrompt,
-          'Product-only sportswear catalog presentation. Show exactly two views: front view on the left and back view on the right.',
+          'Product-only sportswear catalog presentation. Show exactly two views in this single image: front view on the left and back view on the right.',
           'Both views must depict the same garment design, matching panel geometry, colors, trim and stripe placement.',
           'Use a clean light neutral background, soft studio lighting, realistic sports fabric, crisp garment silhouette.',
           'No people, no mannequin, no shorts, no extra garments, no readable text, no numbers, no logos, no watermark.',
@@ -216,7 +216,7 @@ export class AiService {
       const result = {
         status: 'concepts_ready' as const,
         conversationId,
-        message: '已完成设计主题分析，并生成 3 个不同方向的球衣概念，请选择喜欢的方案。',
+        message: '已根据你的需求生成一套球衣设计概念，请确认是否采用。',
         brief: plan.brief,
         concepts,
         selectedConceptId: null,
