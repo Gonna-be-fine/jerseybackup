@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -16,6 +17,7 @@ type ComfyUiImage = {
 
 @Injectable()
 export class ComfyUiProvider implements OnModuleDestroy {
+  private readonly logger = new Logger(ComfyUiProvider.name);
   private readonly dispatcher = new Agent();
 
   async onModuleDestroy() {
@@ -27,6 +29,36 @@ export class ComfyUiProvider implements OnModuleDestroy {
   }
 
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
+    try {
+      return await this.generateImageInternal(prompt, aspectRatio);
+    } finally {
+      await this.releaseModelMemory();
+    }
+  }
+
+  private async releaseModelMemory(): Promise<void> {
+    const baseUrl = (process.env.COMFYUI_BASE_URL || 'http://127.0.0.1:8188').replace(/\/$/, '');
+    try {
+      const response = await this.request(`${baseUrl}/free`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unload_models: true,
+          free_memory: true,
+        }),
+      });
+      if (!response.ok) {
+        this.logger.warn(`ComfyUI memory release request failed: HTTP ${response.status}`);
+        return;
+      }
+      this.logger.log('ComfyUI models unloaded and cached VRAM released.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Could not release ComfyUI model memory: ${message}`);
+    }
+  }
+
+  private async generateImageInternal(prompt: string, aspectRatio: string): Promise<string> {
     const baseUrl = (process.env.COMFYUI_BASE_URL || 'http://127.0.0.1:8188').replace(/\/$/, '');
     const workflowPath = process.env.COMFYUI_WORKFLOW_PATH?.trim();
     if (!workflowPath) {
