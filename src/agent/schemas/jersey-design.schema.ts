@@ -15,7 +15,7 @@ const TextElementSchema = z.object({
   fontFamily: z
     .enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike'])
     .optional(),
-  fontSize: z.number().positive().max(200),
+  fontSize: z.number().positive().max(500),
   isCurved: z.boolean(),
   curveValue: z.number(),
 });
@@ -27,7 +27,7 @@ const DecalSchema = z.object({
   libraryKeyword: z.string().max(100).optional(),
   designIdea: z.string().max(500),
   imagenPrompt: z.string().min(1).max(1000),
-  scale: z.number().positive().max(2),
+  scale: z.number().positive().max(5),
 });
 
 const PatternSchema = z.object({
@@ -39,8 +39,8 @@ const PatternSchema = z.object({
   designIdea: z.string().max(500).optional(),
   targetMode: z.enum(['all', 'parts']),
   targetPartIds: z.array(z.string().min(1)).max(12),
-  scale: z.number().positive().max(3),
-  angle: z.number().min(0).max(360),
+  scale: z.number().positive().max(10),
+  angle: z.number().min(-360).max(360),
   opacity: z.number().min(0).max(1),
   offsetX: z.number().min(-200).max(200).optional(),
   offsetY: z.number().min(-200).max(200).optional(),
@@ -65,7 +65,7 @@ const PanelOverlaySchema = z.object({
   fill: HexColorSchema,
   description: z.string().min(1).max(240),
   // Points are normalized to the semantic garment-region bounding box.
-  points: z.array(PanelOverlayPointSchema).min(3).max(12),
+  points: z.array(PanelOverlayPointSchema).min(3).max(32),
 });
 
 const RegionLayerSchema = z.object({
@@ -76,17 +76,17 @@ const RegionLayerSchema = z.object({
 
 const RegionLayersSchema = z.object({
   regionId: z.literal('COLLAR'),
-  layers: z.array(RegionLayerSchema).min(2).max(3),
+  layers: z.array(RegionLayerSchema).min(2).max(8),
 });
 
 export const JerseyDesignOutputSchema = z.object({
   jerseyColors: z.record(z.string(), HexColorSchema),
   colorsRationale: z.string().max(1000).optional(),
-  texts: z.array(TextElementSchema).max(12),
-  decals: z.array(DecalSchema).max(3),
-  patterns: z.array(PatternSchema).max(2),
-  regionLayers: z.array(RegionLayersSchema).max(1).default([]),
-  panelOverlays: z.array(PanelOverlaySchema).max(6).default([]),
+  texts: z.array(TextElementSchema).max(24),
+  decals: z.array(DecalSchema).max(20),
+  patterns: z.array(PatternSchema).max(20),
+  regionLayers: z.array(RegionLayersSchema).max(8).default([]),
+  panelOverlays: z.array(PanelOverlaySchema).max(30).default([]),
   explanation: z.string().max(2000).optional(),
 });
 
