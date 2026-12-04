@@ -105,20 +105,23 @@ export class JerseyDesignStateTools {
 
 
     const addText = tool(
-      async ({ id, text, targetPathId, fill, fontFamily, fontSize, isCurved, curveValue }) => {
+      async ({ id, text, targetPathId, targetRegion, x, y, fill, fontFamily, fontSize, isCurved, curveValue }) => {
         const next = this.state.upsertText(context.getDocument(), {
-          id, text, targetPathId, fill, fontFamily, fontSize, isCurved, curveValue,
+          id, text, targetPathId, targetRegion, x, y, fill, fontFamily, fontSize, isCurved, curveValue,
         });
         context.setDocument(next);
-        return JSON.stringify({ updated: true, layerId: id, targetPathId });
+        return JSON.stringify({ updated: true, layerId: id, targetPathId, targetRegion, x, y });
       },
       {
         name: 'add_text',
-        description: 'Add or update an editable team name or player number. Use only the exact SVG text anchor IDs. The renderer obtains the actual anchor position from the template.',
+        description: 'Add or update editable text. targetPathId describes the text purpose only. targetRegion MUST be FRONT_BODY for TEAM_NAME/NUMBER_FRONT or BACK_BODY for PLAYER_NAME/NUMBER_BACK. x and y are normalized center coordinates (0..1) inside that physical body region bounding box. Use get_jersey_boundary to inspect real FRONT_BODY/BACK_BODY bounds before choosing the position; never position text from text-path bounds or the whole canvas.',
         schema: z.object({
           id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
           text: z.string().min(1).max(20),
           targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
+          targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']),
+          x: z.number().min(0).max(1),
+          y: z.number().min(0).max(1),
           fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
           fontFamily: z.enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike']).optional(),
           fontSize: z.number().positive().max(200),
