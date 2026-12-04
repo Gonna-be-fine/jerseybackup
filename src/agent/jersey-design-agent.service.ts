@@ -124,6 +124,10 @@ export class JerseyDesignAgent {
     return boundary.garmentRegions.map((region) => region.id);
   }
 
+  async getTemplateBoundary(productType: string) {
+    return this.boundaryTools.getJerseyBoundary({ productType });
+  }
+
   /**
    * Make one constrained repair attempt when an otherwise valid JSON response
    * violates the editable-design Zod schema. The caller must validate again.
