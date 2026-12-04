@@ -27,7 +27,7 @@ export const JerseyConceptPlanSchema = z.object({
     audience: z.string().min(2).max(100),
     keywords: z.array(z.string().min(1).max(40)).min(2).max(8),
     visualGoals: z.array(z.string().min(1).max(100)).min(2).max(6),
-    requiredTexts: z.array(z.string().min(1).max(40)).max(8),
+    requiredTexts: z.array(z.string().min(1).max(40)).max(8).default([]),
   }),
   concepts: z.array(JerseyConceptSchema).length(1),
 });
