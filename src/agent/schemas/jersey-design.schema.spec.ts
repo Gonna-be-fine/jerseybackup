@@ -10,6 +10,7 @@ describe('JerseyDesignOutputSchema', () => {
       colorsRationale: '黑金配色突出力量感',
       texts: [{
         text: 'KING',
+        targetPathId: 'TEAM_NAME',
         fill: '#D4AF37',
         fontFamily: 'American Captain',
         fontSize: 48,
@@ -20,6 +21,7 @@ describe('JerseyDesignOutputSchema', () => {
       }],
       decals: [{
         role: 'primary_badge',
+        targetSlotId: 'LOGO_TOP_LEFT',
         libraryKeyword: 'lion',
         designIdea: '狮子徽章',
         imagenPrompt: 'A gold lion sports emblem',
@@ -31,7 +33,7 @@ describe('JerseyDesignOutputSchema', () => {
         source: 'generated_svg',
         brief: 'Diagonal flame texture',
         targetMode: 'parts',
-        targetPartIds: ['COLOUR_BASE'],
+        targetPartIds: ['FRONT_BODY'],
         scale: 1,
         angle: 20,
         opacity: 0.3,
