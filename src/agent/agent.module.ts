@@ -5,6 +5,7 @@ import { ImageGenerationModule } from '../image-generation/image-generation.modu
 import { JerseyBoundaryTools } from '../ai/tools/jersey-boundary.tools';
 import { JerseyDesignAgent } from './jersey-design-agent.service';
 import { JerseyDesignStateService } from './jersey-design-state.service';
+import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyDesignTools } from './tools/jersey-design.tools';
 
@@ -16,7 +17,8 @@ import { JerseyDesignTools } from './tools/jersey-design.tools';
     ZhipuChatModelProvider,
     JerseyDesignAgent,
     JerseyDesignStateService,
+    JerseyDesignStateTools,
   ],
-  exports: [JerseyBoundaryTools, JerseyDesignTools, JerseyDesignAgent, JerseyDesignStateService, ZhipuChatModelProvider],
+  exports: [JerseyBoundaryTools, JerseyDesignTools, JerseyDesignAgent, JerseyDesignStateService, JerseyDesignStateTools, ZhipuChatModelProvider],
 })
 export class AgentModule {}
