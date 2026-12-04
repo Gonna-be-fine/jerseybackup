@@ -41,6 +41,12 @@ const PatternSchema = z.object({
   offsetY: z.number().min(-200).max(200).optional(),
   patternColor: HexColorSchema.optional(),
   bgColorMode: z.string().max(64).optional(),
+  // Resolved renderer asset URL/data URL; populated by the backend after planning.
+  url: z.string().optional(),
+  name: z.string().optional(),
+  category: z.string().optional(),
+  generationAttempts: z.number().int().nonnegative().optional(),
+  generationError: z.string().optional(),
 });
 
 const PanelOverlayPointSchema = z.object({
