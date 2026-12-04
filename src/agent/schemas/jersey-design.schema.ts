@@ -40,6 +40,20 @@ const PatternSchema = z.object({
   bgColorMode: z.string().max(64).optional(),
 });
 
+const PanelOverlayPointSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+
+const PanelOverlaySchema = z.object({
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+  regionId: z.enum(['FRONT_BODY', 'BACK_BODY']),
+  fill: HexColorSchema,
+  description: z.string().min(1).max(240),
+  // Points are normalized to the semantic garment-region bounding box.
+  points: z.array(PanelOverlayPointSchema).min(3).max(12),
+});
+
 const RegionLayerSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
   fill: HexColorSchema,
@@ -58,6 +72,7 @@ export const JerseyDesignOutputSchema = z.object({
   decals: z.array(DecalSchema).max(3),
   patterns: z.array(PatternSchema).max(2),
   regionLayers: z.array(RegionLayersSchema).max(1).default([]),
+  panelOverlays: z.array(PanelOverlaySchema).max(6).default([]),
   explanation: z.string().max(2000).optional(),
 });
 
