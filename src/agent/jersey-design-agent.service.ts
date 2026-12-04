@@ -335,7 +335,20 @@ export class JerseyDesignAgent {
       );
     }
 
-    return validation.data;
+    const plan = validation.data;
+    // requiredTexts is optional in the model response, but preserve the
+    // explicit team text supplied by the customer even when the model omits it.
+    if (primaryText?.trim()) {
+      const requiredText = primaryText.trim().slice(0, 40);
+      if (!plan.brief.requiredTexts.includes(requiredText)) {
+        plan.brief.requiredTexts = [
+          requiredText,
+          ...plan.brief.requiredTexts,
+        ].slice(0, 8);
+      }
+    }
+
+    return plan;
   }
 
   private removeTrailingCommas(text: string): string {
