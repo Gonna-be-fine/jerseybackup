@@ -15,7 +15,6 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { AiDesignDto } from './dto/ai-design.dto';
-import { AiDesignVisualReviewDto } from './dto/ai-design-visual-review.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -108,15 +107,6 @@ export class AiController {
   })
   generateDesign(@Request() req, @Body() dto: AiDesignDto) {
     return this.aiService.generateDesign(this.getAuthenticatedUserId(req), dto);
-  }
-
-  @Post('design/visual-review')
-  @ApiOperation({
-    summary: 'AI 球衣设计视觉检查与修正',
-    description: '接收前端真实 Fabric 画布预览图，由视觉模型检查遮挡、对比度、布局与前后呼应，并在必要时通过设计工具修正文档。',
-  })
-  reviewDesignVisual(@Request() req, @Body() dto: AiDesignVisualReviewDto) {
-    return this.aiService.reviewDesignVisual(this.getAuthenticatedUserId(req), dto);
   }
 
   @Post('patterns/generate')
