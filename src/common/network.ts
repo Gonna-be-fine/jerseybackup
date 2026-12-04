@@ -5,13 +5,15 @@ const logger = new Logger('Network');
 
 export function configureGlobalFetchProxy() {
   const proxyUrl =
+    process.env.GEMINI_PROXY_URL ||
+    process.env.gemini_proxy_url ||
     process.env.HTTPS_PROXY ||
     process.env.https_proxy ||
     process.env.HTTP_PROXY ||
     process.env.http_proxy;
 
   if (!proxyUrl) {
-    logger.warn('Global fetch proxy is not configured. Set HTTPS_PROXY or HTTP_PROXY if Gemini is unreachable directly.');
+    logger.warn('Global fetch proxy is not configured. Set GEMINI_PROXY_URL, HTTPS_PROXY, or HTTP_PROXY if Gemini is unreachable directly.');
     return;
   }
 
