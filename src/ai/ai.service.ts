@@ -740,7 +740,7 @@ export class AiService {
     taskId: string,
     requireAgentResult = false,
   ) {
-    let result: any = await this.tryBuildToolDrivenDesignResult(dto, userId, taskId);
+    let result: any = await this.tryBuildToolDrivenDesignResult(dto);
     if (!result) {
       result = await this.tryBuildRealDesignResult(dto, userId, taskId);
     }
@@ -860,17 +860,14 @@ export class AiService {
       result.designDocument = await this.createDesignDocument(result, resolvedProductType);
     }
 
-    return result;}
+    return result;
+  }
 
   /**
    * Default design path: the model edits the canonical document through tools.
    * The old JSON-producing agent remains a fallback while this path is tested.
    */
-  private async tryBuildToolDrivenDesignResult(
-    dto: AiDesignDto,
-    userId: number,
-    taskId: string,
-  ) {
+  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto) {
     if (!this.hasZhipuKey()) return null;
 
     const productType = dto.productType || 'basketball';
@@ -919,18 +916,20 @@ export class AiService {
         undefined,
         allowedColorIds.length ? allowedColorIds : undefined,
       );
+      const mutationToolNames = new Set([
+        'set_region_color',
+        'add_panel_overlay',
+        'set_collar_layers',
+        'add_text',
+        'add_pattern',
+        'add_decal',
+      ]);
+      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name))) {
+        throw new Error('Agent completed without making any design-state changes.');
+      }
       const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));
-      const resolvedPatterns = await this.resolveDesignPatterns(
-        agentResult.designDocument.layers.patterns as DesignPatternPlan[],
-        dto,
-        actualRegionIds,
-      );
       const designDocument = JerseyDesignDocumentSchema.parse({
         ...agentResult.designDocument,
-        layers: {
-          ...agentResult.designDocument.layers,
-          patterns: resolvedPatterns,
-        },
         metadata: {
           ...agentResult.designDocument.metadata,
           explanation: agentResult.designDocument.metadata.explanation || agentResult.text,
