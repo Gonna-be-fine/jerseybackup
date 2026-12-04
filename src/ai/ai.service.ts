@@ -8,6 +8,8 @@ import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
+import { ZhipuChatModelProvider } from '../agent/providers/zhipu-chat-model.provider';
+import { HumanMessage } from '@langchain/core/messages';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
@@ -97,6 +99,7 @@ export class AiService {
     @InjectRepository(AiTask)
     private readonly aiTaskRepository: Repository<AiTask>,
     private readonly jerseyDesignAgent: JerseyDesignAgent,
+    private readonly zhipuChatModelProvider: ZhipuChatModelProvider,
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
   ) {}
@@ -312,21 +315,49 @@ export class AiService {
       'Keep descriptions concrete and concise. Hex colors must be sampled/estimated from the image, not chosen from a new palette.',
     ].join(' ');
 
-    const response = await this.generateGeminiContent(
-      GEMINI_TEXT_MODEL,
-      [
-        { text: prompt },
-        { text: '[Selected concept image: use this image as the visual source of truth]' },
-        { inlineData: image },
-      ],
-      {
-        responseMimeType: 'application/json',
+    const visionModelName =
+      process.env.ZHIPU_VISION_MODEL?.trim() ||
+      'glm-5.3-flash';
+    const visionModel = this.zhipuChatModelProvider
+      .createChatModel(visionModelName)
+      .bind({
         temperature: 0.1,
-        maxOutputTokens: 4096,
-      },
-    );
+        response_format: { type: 'json_object' },
+      });
+    const imageDataUrl = `data:${image.mimeType};base64,${image.data}`;
+    this.logger.log(`Analyzing selected concept image with Zhipu vision model: ${visionModelName}`);
 
-    return this.parseJsonObject(this.extractText(response));
+    const response = await visionModel.invoke([
+      new HumanMessage({
+        content: [
+          { type: 'text', text: prompt },
+          {
+            type: 'text',
+            text: '[Selected concept image: use this image as the visual source of truth]',
+          },
+          {
+            type: 'image_url',
+            image_url: { url: imageDataUrl },
+          },
+        ],
+      }),
+    ]);
+
+    const responseText =
+      typeof response.content === 'string'
+        ? response.content
+        : Array.isArray(response.content)
+          ? response.content
+              .map((part: any) =>
+                typeof part === 'string' ? part : part?.text || '',
+              )
+              .join('')
+          : '';
+    if (!responseText.trim()) {
+      throw new Error('智谱视觉模型未返回有效的视觉分析文本。');
+    }
+
+    return this.parseJsonObject(responseText);
   }
 
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
