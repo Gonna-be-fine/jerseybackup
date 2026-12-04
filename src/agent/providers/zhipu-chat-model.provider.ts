@@ -52,7 +52,7 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
     await this.dispatcher.close();
   }
 
-  createChatModel() {
+  createChatModel(modelOverride?: string) {
     const apiKey = process.env.ZHIPUAI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException(
@@ -60,7 +60,7 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
       );
     }
 
-    const model = process.env.ZHIPU_MODEL?.trim();
+    const model = modelOverride?.trim() || process.env.ZHIPU_MODEL?.trim();
     if (!model) {
       throw new ServiceUnavailableException(
         'ZHIPU_MODEL is not configured. Set it to a model enabled for your Zhipu account.',
