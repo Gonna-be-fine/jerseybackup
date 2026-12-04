@@ -3,7 +3,7 @@ import { BoundaryService } from '../../boundary/boundary.service';
 import { JerseyBoundaryTools } from './jersey-boundary.tools';
 
 describe('JerseyBoundaryTools', () => {
-  let boundaryService: jest.Mocked<Pick<BoundaryService, 'getBoundary' | 'getGarmentRegion' | 'validatePlacement'>>;
+  let boundaryService: jest.Mocked<Pick<BoundaryService, 'getBoundary' | 'getGarmentRegion' | 'validatePlacement' | 'getSupportedProductTypes'>>;
   let tools: JerseyBoundaryTools;
 
   beforeEach(() => {
@@ -11,6 +11,7 @@ describe('JerseyBoundaryTools', () => {
       getBoundary: jest.fn(),
       getGarmentRegion: jest.fn(),
       validatePlacement: jest.fn(),
+      getSupportedProductTypes: jest.fn().mockReturnValue(['basketball']),
     };
     tools = new JerseyBoundaryTools(boundaryService as unknown as BoundaryService);
   });
