@@ -6,6 +6,11 @@ const TextElementSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   text: z.string().min(1).max(20),
   targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
+  // Physical body panel used as the text placement coordinate space.
+  targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']).optional(),
+  // Normalized center point inside targetRegion bounds (0..1).
+  x: z.number().min(0).max(1).optional(),
+  y: z.number().min(0).max(1).optional(),
   fill: HexColorSchema,
   fontFamily: z
     .enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike'])
