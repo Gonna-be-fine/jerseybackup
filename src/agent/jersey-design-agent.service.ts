@@ -260,6 +260,7 @@ export class JerseyDesignAgent {
     userPrompt: string,
     productType: string,
     initialDocument?: JerseyDesignDocument,
+    allowedColorControlIds?: string[],
   ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
     let currentDocument = initialDocument
       ? this.designState.cloneDocument(initialDocument)
@@ -271,6 +272,7 @@ export class JerseyDesignAgent {
       setDocument: (document: JerseyDesignDocument) => {
         currentDocument = this.designState.parseDocument(document);
       },
+      allowedColorControlIds,
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
