@@ -72,9 +72,16 @@ export class JerseyDesignStateService {
     document: JerseyDesignDocument,
     colorControlId: string,
     color: string,
+    allowedColorControlIds?: string[],
   ): JerseyDesignDocument {
     const next = this.cloneDocument(document);
-    if (!Object.prototype.hasOwnProperty.call(COLOR_REGION_METADATA, colorControlId)) {
+    const isKnownControl = Object.prototype.hasOwnProperty.call(
+      COLOR_REGION_METADATA,
+      colorControlId,
+    );
+    const isAvailableControl = !allowedColorControlIds ||
+      allowedColorControlIds.includes(colorControlId);
+    if (!isKnownControl || !isAvailableControl) {
       throw new BadRequestException(
         `Unknown color-control ID "${colorControlId}". Color controls are not physical garment regions.`,
       );
@@ -148,10 +155,10 @@ export class JerseyDesignStateService {
     return this.parseDocument(next);
   }
 
-  assertTemplateMatches(
+  async assertTemplateMatches(
     document: JerseyDesignDocument,
     productType: string,
-  ): void {
+  ): Promise<void> {
     const resolvedProductType = this.boundaryTools.resolveProductType(productType);
     if (document.template.productType !== resolvedProductType) {
       throw new BadRequestException(
@@ -162,6 +169,22 @@ export class JerseyDesignStateService {
     if (document.template.sourceFile !== registeredSource) {
       throw new BadRequestException(
         `Design document source "${document.template.sourceFile}" does not match registered SVG "${registeredSource}".`,
+      );
+    }
+
+    const boundary = await this.boundaryTools.getJerseyBoundary({
+      productType: resolvedProductType,
+    });
+    const expected = boundary.viewBox;
+    const actual = document.template.viewBox;
+    if (
+      actual.x !== expected.x ||
+      actual.y !== expected.y ||
+      actual.width !== expected.width ||
+      actual.height !== expected.height
+    ) {
+      throw new BadRequestException(
+        'Design document viewBox does not match the registered SVG template.',
       );
     }
   }
