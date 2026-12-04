@@ -128,7 +128,7 @@ export class AiService {
       /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
     );
     if (!imageMatch) {
-      throw new BadRequestException('视觉检查图片格式无效，请提供 PNG、JPEG 或 WebP Data URL。');
+      throw new BadRequestException('视觉检查图片格式无效，请提供 PNG 或 JPEG Data URL。');
     }
 
     const mimeType = imageMatch[1];
