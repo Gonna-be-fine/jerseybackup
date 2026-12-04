@@ -327,7 +327,6 @@ export class AiService {
         },
       },
     ], {
-      temperature: 0.1,
       responseMimeType: 'application/json',
     });
 
