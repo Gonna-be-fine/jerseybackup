@@ -115,9 +115,64 @@ export class JerseyDesignAgent {
     return this.graph;
   }
 
+  resolveProductType(productType: string): string {
+    return this.boundaryTools.resolveProductType(productType);
+  }
+
   async getTemplateRegionIds(productType: string): Promise<string[]> {
     const boundary = await this.boundaryTools.getJerseyBoundary({ productType });
     return boundary.garmentRegions.map((region) => region.id);
+  }
+
+  /**
+   * Make one constrained repair attempt when an otherwise valid JSON response
+   * violates the editable-design Zod schema. The caller must validate again.
+   */
+  async repairDesignOutput(rawOutput: string, validationIssues: unknown): Promise<string> {
+    const response = await this.modelProvider.createChatModel().invoke([
+      new SystemMessage([
+        'You are a strict JSON repair assistant for an editable sports jersey design.',
+        'Return one complete JSON object only. Do not use markdown or explanations.',
+        'Preserve the original design intent and all valid fields.',
+        'Fix only the schema violations described by the validation issues.',
+        'The output must contain at most 2 texts, 3 decals, 2 patterns, and 1 regionLayers entry.',
+        'Do not invent physical garment region IDs or color-control IDs.',
+      ].join(' ')),
+      new HumanMessage([
+        'Original JSON:',
+        rawOutput,
+        '',
+        'Zod validation issues:',
+        JSON.stringify(validationIssues),
+        '',
+        'Return the corrected complete JSON object.',
+      ].join('\\n')),
+    ]);
+
+    const content = response.content;
+    const text = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+
+    const jsonText = this.extractFirstJsonObject(text);
+    if (!jsonText) {
+      throw new Error('Design output repair did not return a JSON object.');
+    }
+
+    try {
+      JSON.parse(jsonText);
+      return jsonText;
+    } catch {
+      const repairedJson = this.removeTrailingCommas(jsonText);
+      JSON.parse(repairedJson);
+      return repairedJson;
+    }
   }
 
   async generateDesign(
