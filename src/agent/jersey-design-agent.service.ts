@@ -135,7 +135,7 @@ export class JerseyDesignAgent {
         'Return one complete JSON object only. Do not use markdown or explanations.',
         'Preserve the original design intent and all valid fields.',
         'Fix only the schema violations described by the validation issues.',
-        'The output must contain at most 2 texts, 3 decals, 2 patterns, and 1 regionLayers entry.',
+        'The output may contain up to 12 texts, 3 decals, 2 patterns, and 1 regionLayers entry.',
         'Do not invent physical garment region IDs or color-control IDs.',
       ].join(' ')),
       new HumanMessage([
