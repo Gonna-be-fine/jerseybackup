@@ -683,6 +683,24 @@ export class AiService {
     if (!this.hasZhipuKey()) return null;
 
     const productType = dto.productType || 'sportswear';
+    // Resolve the actual SVG template before asking the LLM. This makes the
+    // template anchors deterministic even if the model skips its boundary tool.
+    const templateBoundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const templateAnchorSummary = {
+      viewBox: templateBoundary.viewBox,
+      garmentRegions: templateBoundary.garmentRegions.map((region) => ({
+        id: region.id,
+        side: region.side,
+        bounds: region.bounds,
+        allowedOperations: region.allowedOperations,
+      })),
+      imageSlots: templateBoundary.imageSlots,
+      textPaths: templateBoundary.textPaths.map((item) => ({
+        pathId: item.pathId,
+        purpose: item.purpose,
+        bounds: item.bounds,
+      })),
+    };
     const patternSummary = (dto.availablePatterns || [])
       .map((pattern) => {
         const keywords = Array.isArray(pattern.keywords) ? pattern.keywords.join('/') : '';
@@ -703,7 +721,7 @@ Do NOT invent typography coordinates. Assign each text element to the matching e
 Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-bike.
 The garment productType is "${productType}".
 Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Color-control IDs such as COLOUR_* are editable fill groups, not physical garment panels; never use them as semantic region geometry.
-Actual SVG boundary information: not yet inspected. You MUST call get_jersey_boundary before finalizing the design. Its textPaths contain exact named text anchors and root-viewBox bounds; its imageSlots contain exact logo slot coordinates. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
+Authoritative SVG template anchors (already parsed from the real boundary file): ${JSON.stringify(templateAnchorSummary)}. Use only these exact text path IDs and logo slot IDs. The backend will calculate final coordinates from their bounds. You may call get_jersey_boundary for additional details. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
 IMPORTANT: jerseyColors is for the frontend's editable SVG color-control IDs, NOT physical garment panel IDs. Use ONLY these exact IDs from availableColorParts: ${colorPartsSummary || 'COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY, COLOUR_HEM'}. These IDs correspond to the SVG color-fill groups and may represent stripes, shoulder areas, sleeves, or other composite artwork. Do not infer physical panel geometry from their names. Use current color values as context: ${JSON.stringify(dto.currentColors || {})}. Never invent a color-control ID.
 Physical garment regions are a separate system. Use only semantic IDs returned by get_jersey_boundary for patterns.targetPartIds and regionLayers. Never put COLOUR_* IDs into targetPartIds.
 
@@ -761,17 +779,10 @@ The JSON shape must be:
       }
 
       const parsedDesign = validation.data;
-      const boundaryResult = agentResult.toolResults.find(
-        (item) => item.name === 'get_jersey_boundary',
+      const boundaryData = templateBoundary;
+      const allowedRegionIds = new Set<string>(
+        (boundaryData.garmentRegions || []).map((region) => region.id),
       );
-      const allowedRegionIds: Set<string> | undefined = boundaryResult
-        ? new Set<string>(
-            ((JSON.parse(boundaryResult.content)?.garmentRegions || []) as Array<{ id: string }>).map(
-              (region) => region.id,
-            ),
-          )
-        : undefined;
-      const boundaryData = boundaryResult ? JSON.parse(boundaryResult.content) : undefined;
       const allowedColorIds = new Set(
         (dto.availableColorParts || []).map((part) => part.id),
       );
