@@ -446,7 +446,7 @@ export class AiService {
       '',
       'Design brief:',
       JSON.stringify(savedResult.brief || {}),
-      'Do not create a different concept. Convert the selected direction into practical editable colors, text, decals, patterns and supported semantic region layers.',
+      'Do not create a different concept. Convert the selected image into practical editable colors, text, decals, non-repeating panelOverlays, repeating patterns and supported semantic region layers. For each majorPanelGraphic with normalizedPoints, create a corresponding panelOverlay for the matching front/back body region and preserve its sampled color and silhouette.',
     ].join('\n');
 
     try {
