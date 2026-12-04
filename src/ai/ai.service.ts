@@ -375,9 +375,7 @@ export class AiService {
     design: Record<string, any>,
     productType: string,
   ) {
-    const boundary = await this.traceStep(traceId, 'read jersey template boundary', () =>
-      this.jerseyDesignAgent.getTemplateBoundary(productType),
-    );
+    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
     if (design.designDocument) {
       return JerseyDesignDocumentSchema.parse(design.designDocument);
     }
@@ -778,9 +776,14 @@ export class AiService {
     taskId: string,
     requireAgentResult = false,
   ) {
-    let result: any = await this.tryBuildToolDrivenDesignResult(dto, taskId);
+    let result: any = await this.traceStep(taskId, 'tool-driven Agent path', () =>
+      this.tryBuildToolDrivenDesignResult(dto, taskId),
+    );
     if (!result) {
-      result = await this.tryBuildRealDesignResult(dto, userId, taskId);
+      this.logger.warn('[AI Design][' + taskId + '] Tool-driven Agent path unavailable/failed; trying legacy Agent path');
+      result = await this.traceStep(taskId, 'legacy Agent fallback path', () =>
+        this.tryBuildRealDesignResult(dto, userId, taskId),
+      );
     }
     if (!result) {
       if (requireAgentResult) {
@@ -788,7 +791,10 @@ export class AiService {
           '最终设计 Agent 未能生成有效结果，请检查智谱模型配置或 Agent 日志后重试。',
         );
       }
-      result = await this.buildFallbackDesignResult(dto);
+      this.logger.warn('[AI Design][' + taskId + '] Both Agent paths unavailable; using deterministic fallback design');
+      result = await this.traceStep(taskId, 'deterministic fallback design', () =>
+        this.buildFallbackDesignResult(dto),
+      );
     }
 
     const generatedAssets = Array.isArray(result._generatedAssets)
@@ -912,10 +918,17 @@ export class AiService {
    * The old JSON-producing agent remains a fallback while this path is tested.
    */
   private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string) {
-    if (!this.hasZhipuKey()) return null;
+    const startedAt = Date.now();
+    this.logger.log('[AI Design][' + traceId + '] START tool-driven Agent path');
+    if (!this.hasZhipuKey()) {
+      this.logger.warn('[AI Design][' + traceId + '] Zhipu key/model missing; skipping tool-driven Agent path');
+      return null;
+    }
 
     const productType = dto.productType || 'basketball';
-    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const boundary = await this.traceStep(traceId, 'read jersey template boundary', () =>
+      this.jerseyDesignAgent.getTemplateBoundary(productType),
+    );
     const allowedColorIds = (dto.availableColorParts || []).map((part) => part.id);
     const availablePatterns = (dto.availablePatterns || []).map((pattern) => ({
       id: pattern.id,
@@ -1012,8 +1025,8 @@ export class AiService {
         _generatedAssets: combinedAgentResult.generatedAssets,
       };
     } catch (error) {
-      this.logger.warn(
-        'Tool-driven jersey design agent failed: ' + this.getErrorMessage(error),
+      this.logger.error(
+        '[AI Design][' + traceId + '] Tool-driven Agent path failed after ' + (Date.now() - startedAt) + 'ms: ' + this.getErrorMessage(error),
       );
       return null;
     }
