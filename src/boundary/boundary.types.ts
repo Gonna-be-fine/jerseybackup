@@ -45,10 +45,16 @@ export interface ImageSlot {
 }
 
 export interface TextPath {
-  groupId: string;
+  /** Stable SVG path ID, e.g. TEAM_NAME or NUMBER_FRONT. */
+  pathId: string;
+  /** Parent legacy group ID when the path is nested in a registered group. */
+  groupId: string | null;
   purpose: string;
-  pathId: string | null;
   path: string;
+  /** Bounds in root SVG viewBox coordinates. */
+  bounds: { x: number; y: number; width: number; height: number };
+  /** Transform from path-local coordinates to root SVG coordinates. */
+  matrix: SvgMatrix;
 }
 
 export type GarmentRegionSide = 'front' | 'back' | 'left' | 'right' | 'shared';
