@@ -149,8 +149,8 @@ export class JerseyDesignStateService {
     const index = next.layers.patterns.findIndex((item) => item.id === pattern.id);
     if (index >= 0) next.layers.patterns[index] = pattern;
     else next.layers.patterns.push(pattern);
-    if (next.layers.patterns.length > 2) {
-      throw new BadRequestException('A jersey design supports at most 2 pattern layers.');
+    if (next.layers.patterns.length > 20) {
+      throw new BadRequestException('A jersey design supports at most 20 pattern layers.');
     }
     return this.parseDocument(next);
   }
@@ -166,8 +166,8 @@ export class JerseyDesignStateService {
     const index = next.layers.decals.findIndex((item) => item.id === decal.id);
     if (index >= 0) next.layers.decals[index] = decal;
     else next.layers.decals.push(decal);
-    if (next.layers.decals.length > 3) {
-      throw new BadRequestException('A jersey design supports at most 3 decal layers.');
+    if (next.layers.decals.length > 20) {
+      throw new BadRequestException('A jersey design supports at most 20 decal layers.');
     }
     return this.parseDocument(next);
   }
