@@ -251,6 +251,38 @@ export class JerseyDesignAgent {
   }
 
   /**
+   * Convert a customer brief into a concise, actionable garment design plan.
+   * This phase is deliberately read-only: it does not mutate the design document.
+   */
+  async generateDesignPlan(systemPrompt: string, userPrompt: string): Promise<string> {
+    const response = await this.modelProvider.createChatModel().invoke([
+      new SystemMessage([
+        'You are a senior sportswear creative director.',
+        'Create an actionable design plan before any garment editing begins.',
+        'Cover front, back, and relevant trim areas separately.',
+        'Specify the visual hierarchy, color roles, typography placement intent, major geometric graphics, and whether a subtle repeat texture or emblem is genuinely useful.',
+        'Respect the customer brief: do not add unrelated motifs or make a deliberately minimal design busy.',
+        'When the brief is simple, enrich it with a small number of purposeful details that improve polish and coherence.',
+        'Do not invent SVG IDs, coordinates, image slots, or geometry. The execution agent will inspect the real template and choose valid tools.',
+        'Return concise Chinese planning notes with concrete priorities and explain which elements are essential versus optional.',
+      ].join(' ')),
+      new HumanMessage(userPrompt),
+    ]);
+    const content = response.content;
+    const text = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+    if (!text) throw new Error('Design planner returned an empty plan.');
+    return text;
+  }
+
+  /**
    * Run a request-scoped design agent that mutates a canonical design document
    * through tools. The document is local to this invocation and returned to the
    * caller for persistence; no mutable session state lives on this singleton.
