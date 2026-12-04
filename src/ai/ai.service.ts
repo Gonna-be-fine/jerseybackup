@@ -927,6 +927,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       texts: [
         {
           text: palette.text,
+          targetPathId: 'TEAM_NAME',
           fill: palette.secondary,
           fontFamily: 'American Captain',
           fontSize: 44,
@@ -937,6 +938,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         },
         {
           text: palette.number,
+          targetPathId: 'NUMBER_FRONT',
           fill: palette.primary,
           fontFamily: 'Athletic',
           fontSize: 66,
@@ -949,6 +951,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       decals: [
         {
           role: 'primary_badge',
+          targetSlotId: 'LOGO_TOP_LEFT',
           libraryKeyword: palette.keyword,
           designIdea: '核心徽章用于强化球队精神符号，建议放在左胸或中心偏上位置。',
           imagenPrompt: `A clean sports emblem featuring ${palette.keyword}`,
@@ -958,6 +961,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         },
         {
           role: 'brand_logo',
+          targetSlotId: 'LOGO_TOP_RIGHT',
           libraryKeyword: 'shield',
           designIdea: '盾牌元素适合作为品牌识别，传递防守、秩序和团队凝聚力。',
           imagenPrompt: 'A minimalist high tech sportswear shield logo',
@@ -967,6 +971,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         },
         {
           role: 'sponsor',
+          targetSlotId: 'LOGO_TEAM',
           libraryKeyword: 'star',
           designIdea: '星形横向标识适合胸前赞助位，增强冠军感和纪念属性。',
           imagenPrompt: 'A clean horizontal sports award motif featuring a tiny star',
