@@ -64,7 +64,7 @@ export class JerseyBoundaryTools {
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. For a single upper garment, pass productType exactly as jersey. Never pass suit (a top-and-pants set) or invent alternate types. The backend maps jersey to the configured basketball jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, image slots, text groups, and bounds. Do not use legacy COLOUR_* IDs as physical panels.',
+          'Read the actual jersey SVG template. For a single upper garment, pass productType exactly as jersey. Never pass suit (a top-and-pants set) or invent alternate types. The backend maps jersey to the configured basketball jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, exact logo image slots, named text paths (TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, NUMBER_BACK), their SVG path geometry, transformed bounds and matrices. Do not use legacy COLOUR_* IDs as physical panels.',
         schema: z.object({ productType: z.string().min(1).max(100) }),
       },
     );
@@ -193,9 +193,13 @@ export class JerseyBoundaryTools {
         height: slot.height,
         bounds: slot.bounds,
       })),
-      textPathGroups: context.textPaths.map((item) => ({
+      textPaths: context.textPaths.map((item) => ({
+        pathId: item.pathId,
         groupId: item.groupId,
         purpose: item.purpose,
+        path: item.path,
+        bounds: item.bounds,
+        matrix: item.matrix,
       })),
       coordinateSystem:
         'All coordinates and bounds are in root SVG viewBox units, not CSS pixels.',
