@@ -144,7 +144,7 @@ export class JerseyDesignAgent {
         'Return one complete JSON object only. Do not use markdown or explanations.',
         'Preserve the original design intent and all valid fields.',
         'Fix only the schema violations described by the validation issues.',
-        'The output may contain up to 24 texts, 20 decals, 20 patterns, 8 regionLayers entries, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation.',
+        'The output may contain up to 24 texts, 20 decals, 20 patterns, 1 regionLayers entry, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation.',
         'Do not invent physical garment region IDs or color-control IDs.',
       ].join(' ')),
       new HumanMessage([
