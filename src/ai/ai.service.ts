@@ -9,6 +9,7 @@ import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
+import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-document.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
@@ -333,6 +334,35 @@ export class AiService {
     return this.parseJsonObject(this.extractText(response));
   }
 
+  private async createDesignDocument(
+    design: Record<string, any>,
+    productType: string,
+  ) {
+    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const document = {
+      schemaVersion: 1 as const,
+      template: {
+        productType,
+        sourceFile: path.basename(boundary.sourceFile),
+        viewBox: boundary.viewBox,
+      },
+      coordinateSpace: 'template-viewBox' as const,
+      layers: {
+        colorControls: design.jerseyColors || {},
+        regionLayers: design.regionLayers || [],
+        panelOverlays: design.panelOverlays || [],
+        patterns: design.patterns || [],
+        decals: design.decals || [],
+        texts: design.texts || [],
+      },
+      metadata: {
+        explanation: design.explanation,
+        colorsRationale: design.colorsRationale,
+      },
+    };
+    return JerseyDesignDocumentSchema.parse(document);
+  }
+
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
     if (!dto.conversationId) {
       throw new BadRequestException(
@@ -375,6 +405,7 @@ export class AiService {
         currentColors?: Record<string, string>;
       };
       finalDesign?: Record<string, any>;
+      designDocument?: Record<string, any>;
     };
 
     const selectedConcept = savedResult.concepts?.find(
@@ -391,6 +422,17 @@ export class AiService {
       savedResult.selectedConceptId === selectedConcept.id &&
       savedResult.finalDesign
     ) {
+      const designDocument = savedResult.designDocument ||
+        await this.createDesignDocument(
+          savedResult.finalDesign,
+          this.jerseyDesignAgent.resolveProductType(
+            dto.productType || savedResult.designContext?.productType || 'basketball',
+          ),
+        );
+      if (!savedResult.designDocument) {
+        sessionTask.result = { ...savedResult, designDocument };
+        await this.aiTaskRepository.save(sessionTask);
+      }
       const balance = await this.pointsService.getBalance(userId);
       return {
         costPoints: 0,
@@ -402,6 +444,7 @@ export class AiService {
           message: '已恢复该概念对应的可编辑设计数据。',
           selectedConcept,
           design: savedResult.finalDesign,
+          designDocument,
         },
       };
     }
@@ -471,12 +514,17 @@ export class AiService {
         true,
       );
 
+      const designDocument = await this.createDesignDocument(
+        design,
+        resolvedProductType,
+      );
       const updatedResult = {
         ...savedResult,
         status: 'design_ready',
         selectedConceptId: selectedConcept.id,
         selectedAt: new Date().toISOString(),
         finalDesign: design,
+        designDocument,
         visualAnalysis,
         message: '已根据所选效果图进行视觉解析，并转换为可编辑的球衣设计数据。',
       };
@@ -495,6 +543,7 @@ export class AiService {
           message: updatedResult.message,
           selectedConcept,
           design,
+          designDocument,
         },
       };
     } catch (error) {
