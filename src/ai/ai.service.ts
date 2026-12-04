@@ -113,12 +113,12 @@ export class AiService {
     const designDocument = JerseyDesignDocumentSchema.parse(dto.designDocument);
     this.logger.log(`Starting visual design review for user ${userId}.`);
 
-    if (!this.hasGeminiKey()) {
+    if (!this.hasZhipuKey()) {
       return {
         result: {
           reviewed: false,
           repaired: false,
-          message: '未配置 GEMINI_API_KEY，跳过视觉模型检查。',
+          message: '未配置 ZHIPUAI_API_KEY，跳过视觉模型检查。',
           designDocument,
         },
       };
@@ -133,8 +133,8 @@ export class AiService {
 
     const mimeType = imageMatch[1];
     const imageData = imageMatch[2];
-    if (Buffer.from(imageData, 'base64').length > 10 * 1024 * 1024) {
-      throw new BadRequestException('视觉检查图片不能超过 10MB。');
+    if (Buffer.from(imageData, 'base64').length > 5 * 1024 * 1024) {
+      throw new BadRequestException('视觉检查图片不能超过 5MB。');
     }
 
     const reviewPrompt = [
@@ -150,15 +150,12 @@ export class AiService {
       'Current editable design document summary: ' + JSON.stringify(designDocument.layers),
     ].join('\n');
 
-    const visionResponse = await this.generateGeminiContent(
-      GEMINI_VISION_MODEL,
-      [
-        { text: reviewPrompt },
-        { inlineData: { data: imageData, mimeType } },
-      ],
-      { responseMimeType: 'application/json' },
+    const visionResponse = await this.generateZhipuVisionReview(
+      reviewPrompt,
+      imageData,
+      mimeType,
     );
-    const review = this.parseJsonObject(this.extractText(visionResponse));
+    const review = this.parseJsonObject(visionResponse);
     const issues = Array.isArray(review.issues) ? review.issues : [];
     const actionableIssues = issues.filter((issue: any) =>
       issue && ['critical', 'major'].includes(issue.severity),
@@ -1913,6 +1910,63 @@ Constraints & Code Requirements:
     if (mimeType === 'image/jpeg') return 'jpg';
     if (mimeType === 'image/webp') return 'webp';
     return 'png';
+  }
+
+  private async generateZhipuVisionReview(
+    prompt: string,
+    imageData: string,
+    mimeType: string,
+  ): Promise<string> {
+    const apiKey = process.env.ZHIPUAI_API_KEY?.trim();
+    if (!apiKey) {
+      throw new BadRequestException('后端未配置 ZHIPUAI_API_KEY');
+    }
+
+    const model = process.env.ZHIPU_VISION_MODEL?.trim() || 'glm-4.6v-flash';
+    const response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        stream: false,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${mimeType};base64,${imageData}`,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        body?.error?.message || body?.message || `Zhipu vision request failed: ${response.status}`,
+      );
+    }
+
+    const content = body?.choices?.[0]?.message?.content;
+    const text = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content.map((part: any) => part?.text || '').join('').trim()
+        : '';
+    if (!text) {
+      throw new Error('智谱视觉模型未返回文本结果');
+    }
+    return text;
   }
 
   private async generateGeminiContent(model: string, parts: GeminiPart[], config: Record<string, unknown> = {}) {
