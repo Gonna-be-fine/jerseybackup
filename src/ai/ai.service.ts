@@ -353,6 +353,7 @@ export class AiService {
         {
           ...dto,
           workflow: 'legacy',
+          conversationId: `${dto.conversationId}-final-${selectedConcept.id}`,
           prompt: designPrompt,
           productType: dto.productType || context.productType || 'basketball',
           primaryText,
@@ -362,6 +363,7 @@ export class AiService {
         },
         userId,
         String(sessionTask.id),
+        true,
       );
 
       const updatedResult = {
@@ -573,9 +575,19 @@ export class AiService {
     await this.aiTaskRepository.save(task);
   }
 
-  private async buildDesignResult(dto: AiDesignDto, userId: number, taskId: string) {
+  private async buildDesignResult(
+    dto: AiDesignDto,
+    userId: number,
+    taskId: string,
+    requireAgentResult = false,
+  ) {
     let result: any = await this.tryBuildRealDesignResult(dto, userId, taskId);
     if (!result) {
+      if (requireAgentResult) {
+        throw new Error(
+          '最终设计 Agent 未能生成有效结果，请检查智谱模型配置或 Agent 日志后重试。',
+        );
+      }
       result = await this.buildFallbackDesignResult(dto);
     }
 
