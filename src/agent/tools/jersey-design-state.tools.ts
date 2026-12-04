@@ -106,6 +106,14 @@ export class JerseyDesignStateTools {
 
     const addText = tool(
       async ({ id, text, targetPathId, targetRegion, x, y, fill, fontFamily, fontSize, isCurved, curveValue }) => {
+        const expectedRegion = ['PLAYER_NAME', 'NUMBER_BACK'].includes(targetPathId)
+          ? 'BACK_BODY'
+          : 'FRONT_BODY';
+        if (targetRegion !== expectedRegion) {
+          throw new Error(
+            `Text anchor ${targetPathId} must be placed relative to ${expectedRegion}, not ${targetRegion}.`,
+          );
+        }
         const next = this.state.upsertText(context.getDocument(), {
           id, text, targetPathId, targetRegion, x, y, fill, fontFamily, fontSize, isCurved, curveValue,
         });
