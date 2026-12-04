@@ -177,6 +177,20 @@ export class JerseyDesignStateTools {
       },
     );
 
-    return [getState, setColor, addOverlay, addCollarLayers, addText, addPattern, addDecal, removeLayer];
+
+    const removeCollarLayer = tool(
+      async ({ layerId }) => {
+        const next = this.state.removeRegionLayer(context.getDocument(), 'COLLAR', layerId);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, regionId: 'COLLAR', layerId });
+      },
+      {
+        name: 'remove_collar_layer',
+        description: 'Remove one nested COLLAR color layer by exact ID. If fewer than two nested layers remain, the nested collar treatment is removed.',
+        schema: z.object({ layerId: z.string().min(1).max(40) }),
+      },
+    );
+
+    return [getState, setColor, addOverlay, addCollarLayers, addText, addPattern, addDecal, removeLayer, removeCollarLayer];
   }
 }
