@@ -45,6 +45,7 @@ export class JerseyDesignStateService {
         colorControls: {},
         regionLayers: [],
         panelOverlays: [],
+        panelImages: [],
         patterns: [],
         decals: [],
         texts: [],
