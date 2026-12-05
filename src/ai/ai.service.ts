@@ -156,7 +156,7 @@ export class AiService {
       );
       this.logger.log(`[AI Design][${traceId}] REQUEST completed total=${Date.now() - requestStartedAt}ms`);
       return {
-        costPoints: AI_COSTS.design,
+        costPoints: AI_COSTS.design + Number(result.additionalCostPoints || 0),
         pointsBalance: balance.pointsBalance,
         result,
       };
@@ -393,6 +393,7 @@ export class AiService {
         colorControls: design.jerseyColors || {},
         regionLayers: design.regionLayers || [],
         panelOverlays: design.panelOverlays || [],
+        panelImages: design.panelImages || [],
         patterns: design.patterns || [],
         decals: design.decals || [],
         texts: design.texts || [],
@@ -1056,6 +1057,7 @@ export class AiService {
           texts: result.texts || [],
           regionLayers: result.regionLayers || [],
           panelOverlays: result.panelOverlays || [],
+          panelImages: result.panelImages || result.designDocument.layers.panelImages || [],
         },
         metadata: {
           ...result.designDocument.metadata,
@@ -1070,6 +1072,71 @@ export class AiService {
       result.designDocument = await this.traceStep(taskId, 'create designDocument', () =>
         this.createDesignDocument(result, resolvedProductType),
       );
+    }
+
+    // Generate independent rectangular artwork assets only after the editable
+    // text/color/decal layers are ready. Geometry remains owned by the SVG template.
+    result.additionalCostPoints = 0;
+    if (this.hasZhipuKey()) {
+      try {
+        const template = await this.traceStep(taskId, 'read panel artwork template regions', () =>
+          this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
+        );
+        const availableRegions = template.garmentRegions.map((region) => ({
+          id: region.id,
+          name: region.name,
+          description: region.description,
+        }));
+        const plannedRegions = await this.traceStep(taskId, 'Agent plan panel artwork', () =>
+          this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions),
+        );
+        const panelImages: Array<Record<string, unknown>> = [];
+        const failedPanelRegions: Array<{ regionId: string; error: string }> = [];
+        for (const region of plannedRegions) {
+          try {
+            const generated = await this.generatePanelImage(userId, {
+              prompt: region.prompt,
+              targetRegion: region.regionId,
+            });
+            panelImages.push({
+              id: 'panel-image-' + region.regionId.toLowerCase(),
+              regionId: region.regionId,
+              assetUrl: generated.result.assetUrl,
+              prompt: region.prompt,
+              aspectRatio: generated.result.aspectRatio,
+              fit: 'cover',
+            });
+          } catch (error) {
+            failedPanelRegions.push({ regionId: region.regionId, error: this.getErrorMessage(error) });
+            this.logger.warn(`[AI Design][${taskId}] panel artwork failed region=${region.regionId}: ${this.getErrorMessage(error)}`);
+          }
+        }
+        result.panelImages = panelImages;
+        result.panelArtwork = {
+          status: panelImages.length ? 'ready' : plannedRegions.length ? 'failed' : 'not_needed',
+          plan: plannedRegions,
+          failedRegions: failedPanelRegions,
+        };
+        result.additionalCostPoints = panelImages.length * AI_COSTS.pattern;
+        result.designDocument = JerseyDesignDocumentSchema.parse({
+          ...result.designDocument,
+          layers: {
+            ...result.designDocument.layers,
+            panelImages,
+          },
+        });
+        this.logger.log(`[AI Design][${taskId}] panel artwork complete generated=${panelImages.length} failed=${failedPanelRegions.length} extraCost=${result.additionalCostPoints}`);
+      } catch (error) {
+        result.panelImages = [];
+        result.panelArtwork = {
+          status: 'planning_failed',
+          error: this.getErrorMessage(error),
+        };
+        this.logger.warn(`[AI Design][${taskId}] panel artwork planning skipped: ${this.getErrorMessage(error)}`);
+      }
+    } else {
+      result.panelImages = [];
+      result.panelArtwork = { status: 'skipped_no_model_key' };
     }
 
     this.logger.log(`[AI Design][${taskId}] Design result assembled`);
