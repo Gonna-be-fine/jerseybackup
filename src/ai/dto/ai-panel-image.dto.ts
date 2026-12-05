@@ -3,9 +3,9 @@ import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class AiPanelImageDto {
   @ApiProperty({
-    description: '要生成的球衣图案素材描述。只生成独立平面图案，不生成球衣、模特、文字或产品效果图。',
+    description: '要生成的球衣图案素材描述。只生成矩形画布内的独立 2D 印花图案；禁止生成球衣、服装板片轮廓、缝线、裁片边框、模特、文字或产品效果图。',
     maxLength: 1000,
-    example: 'electric blue and silver angular speed streaks, premium sportswear graphic, dark navy accents',
+    example: 'flat 2D electric blue and silver angular speed graphics, abstract full-bleed artwork, dark navy accents, no garment shape or panel outline',
   })
   @IsString()
   @MaxLength(1000)
