@@ -20,13 +20,4 @@ export class AiPanelImageDto {
   @IsIn(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'])
   targetRegion: string;
 
-  @ApiPropertyOptional({
-    description: '生成图片宽高比，默认 1:1。',
-    enum: ['1:1', '3:4', '4:3', '16:9', '9:16'],
-    default: '1:1',
-  })
-  @IsOptional()
-  @IsString()
-  @IsIn(['1:1', '3:4', '4:3', '16:9', '9:16'])
-  aspectRatio?: string;
 }
