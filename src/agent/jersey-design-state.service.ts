@@ -179,6 +179,7 @@ export class JerseyDesignStateService {
   ): JerseyDesignDocument {
     const next = this.cloneDocument(document);
     next.layers.panelOverlays = next.layers.panelOverlays.filter((item) => item.id !== layerId);
+    next.layers.panelImages = next.layers.panelImages.filter((item) => item.id !== layerId);
     next.layers.texts = next.layers.texts.filter((item) => item.id !== layerId);
     next.layers.patterns = next.layers.patterns.filter((item) => item.id !== layerId);
     next.layers.decals = next.layers.decals.filter((item) => item.id !== layerId);
