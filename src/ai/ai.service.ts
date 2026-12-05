@@ -16,6 +16,7 @@ import { AiDesignDto } from './dto/ai-design.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
+import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 
@@ -594,7 +595,7 @@ export class AiService {
     }
   }
 
-  private async persistConceptImage(dataUrl: string): Promise<string> {
+  private async persistConceptImage(dataUrl: string, folder = 'concepts'): Promise<string> {
     const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
       dataUrl,
     );
@@ -610,7 +611,10 @@ export class AiService {
     const resourceBaseDir =
       process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py';
     const rootDir = path.resolve(resourceBaseDir);
-    const outputDir = path.resolve(rootDir, 'ai-generated', 'concepts');
+    if (!['concepts', 'panel-images'].includes(folder)) {
+      throw new Error('Invalid generated image folder.');
+    }
+    const outputDir = path.resolve(rootDir, 'ai-generated', folder);
     if (!outputDir.startsWith(rootDir + path.sep)) {
       throw new Error('Invalid concept image output directory.');
     }
@@ -625,7 +629,53 @@ export class AiService {
     const publicBaseUrl = (
       process.env.RESOURCE_BASE_URL || 'http://localhost:3000'
     ).replace(/\/$/, '');
-    return publicBaseUrl + '/resources/ai-generated/concepts/' + fileName;
+    return publicBaseUrl + '/resources/ai-generated/' + folder + '/' + fileName;
+  }
+
+  async generatePanelImage(userId: number, dto: AiPanelImageDto) {
+    const task = await this.createTask(userId, 'ai_panel_image', dto.prompt, AI_COSTS.pattern);
+    let charged = false;
+
+    try {
+      await this.chargeForTask(userId, AI_COSTS.pattern, 'ai_panel_image');
+      charged = true;
+
+      const generationPrompt = [
+        'Create a premium, print-ready sportswear graphic asset for a professional basketball jersey.',
+        'Generate artwork only: no jersey mockup, no garment, no mannequin, no human, no product photography, no words, no letters, no numbers, no logos or trademarks.',
+        'The artwork must fill the canvas edge-to-edge and remain visually coherent when clipped to an irregular garment panel.',
+        'Use crisp graphic shapes, controlled detail, strong contrast, and clean color separation. Avoid lighting, fabric folds, shadows, perspective, and background scenery.',
+        'Design brief:',
+        dto.prompt,
+      ].join(' ');
+
+      const dataUrl = await this.traceStep(String(task.id), 'ComfyUI panel image generation', () =>
+        this.generateImageDataUrl(generationPrompt, dto.aspectRatio || '1:1'),
+      );
+      const assetUrl = await this.persistConceptImage(dataUrl, 'panel-images');
+      const result = {
+        type: 'panel-image' as const,
+        assetUrl,
+        targetRegion: dto.targetRegion,
+        aspectRatio: dto.aspectRatio || '1:1',
+        prompt: dto.prompt,
+        fit: 'cover' as const,
+      };
+
+      await this.completeTask(task, result);
+      const balance = await this.pointsService.getBalance(userId);
+      return {
+        costPoints: AI_COSTS.pattern,
+        pointsBalance: balance.pointsBalance,
+        result,
+      };
+    } catch (error) {
+      if (charged) {
+        await this.refundForFailedTask(userId, AI_COSTS.pattern, 'ai_panel_image');
+      }
+      await this.failTask(task, error);
+      throw error;
+    }
   }
 
   async generatePattern(userId: number, dto: AiPatternGenerateDto) {
