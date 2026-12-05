@@ -641,10 +641,12 @@ export class AiService {
       charged = true;
 
       const generationPrompt = [
-        'Create a premium, print-ready sportswear graphic asset for a professional basketball jersey.',
-        'Generate artwork only: no jersey mockup, no garment, no mannequin, no human, no product photography, no words, no letters, no numbers, no logos or trademarks.',
-        'The artwork must fill the canvas edge-to-edge and remain visually coherent when clipped to an irregular garment panel.',
-        'Use crisp graphic shapes, controlled detail, strong contrast, and clean color separation. Avoid lighting, fabric folds, shadows, perspective, and background scenery.',
+        'Create a premium, flat 2D graphic artwork asset for professional basketball sportswear printing.',
+        'IMPORTANT: this is NOT a clothing design mockup. Do NOT draw or depict any jersey, garment, clothing piece, fabric cutout, sewing pattern, garment panel, panel silhouette, panel boundary, neckline, armhole, hem, seams, stitches, border, mannequin, person, hanger, or product photography.',
+        'Do NOT compose the artwork in the shape of a shirt or any clothing piece. Do NOT add a frame or outline around the artwork.',
+        'Create only the visual graphic itself as a rectangular, edge-to-edge artwork canvas. The artwork will later be placed UNDER an existing SVG clipping mask by software, so the image must contain no clipping boundary and no garment shape.',
+        'Use a deliberate professional sports design language: strong composition, clear directional flow, intentional negative space, controlled geometric shapes, crisp edges, layered color fields, and print-friendly contrast.',
+        'Avoid mockup lighting, fabric folds, wrinkles, perspective, shadows, photographic backgrounds, text, letters, numbers, logos, and trademarks.',
         'Design brief:',
         dto.prompt,
       ].join(' ');
