@@ -577,7 +577,7 @@ export class AiService {
 
       const balance = await this.pointsService.getBalance(userId);
       return {
-        costPoints: 0,
+        costPoints: Number(design.additionalCostPoints || 0),
         pointsBalance: balance.pointsBalance,
         result: {
           status: 'design_ready',
