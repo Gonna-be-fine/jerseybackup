@@ -17,6 +17,7 @@ import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiPanelImageDto } from './dto/ai-panel-image.dto';
+import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
 import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 
@@ -630,6 +631,79 @@ export class AiService {
       process.env.RESOURCE_BASE_URL || 'http://localhost:3000'
     ).replace(/\/$/, '');
     return publicBaseUrl + '/resources/ai-generated/' + folder + '/' + fileName;
+  }
+
+  async generatePanelDesign(userId: number, dto: AiPanelDesignDto) {
+    const task = await this.createTask(userId, 'ai_panel_design', dto.prompt, 0);
+
+    try {
+      const template = await this.traceStep(String(task.id), 'read available garment regions', () =>
+        this.jerseyDesignAgent.getTemplateBoundary('jersey'),
+      );
+      const availableRegions = template.garmentRegions.map((region) => ({
+        id: region.id,
+        name: region.name,
+        description: region.description,
+      }));
+
+      const plannedRegions = await this.traceStep(String(task.id), 'Agent plan artwork regions', () =>
+        this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions),
+      );
+
+      if (!plannedRegions.length) {
+        const result = {
+          status: 'no_panel_artwork_needed' as const,
+          message: 'Agent 判断当前需求不需要生成大面积板片图案；可继续使用颜色、文字、号码或 Logo 工具完成设计。',
+          plan: [],
+          images: [],
+          failedRegions: [],
+        };
+        await this.completeTask(task, result);
+        const balance = await this.pointsService.getBalance(userId);
+        return { costPoints: 0, pointsBalance: balance.pointsBalance, result };
+      }
+
+      const images: Array<Record<string, unknown>> = [];
+      const failedRegions: Array<{ regionId: string; error: string }> = [];
+
+      // Generate sequentially to avoid overwhelming the local ComfyUI queue.
+      for (const region of plannedRegions) {
+        try {
+          const generated = await this.generatePanelImage(userId, {
+            prompt: region.prompt,
+            targetRegion: region.regionId,
+          });
+          images.push({
+            ...generated.result,
+            regionId: region.regionId,
+            designPrompt: region.prompt,
+          });
+        } catch (error) {
+          failedRegions.push({
+            regionId: region.regionId,
+            error: this.getErrorMessage(error),
+          });
+          this.logger.warn(
+            `[AI Panel Design][${task.id}] failed region=${region.regionId}: ${this.getErrorMessage(error)}`,
+          );
+        }
+      }
+
+      const costPoints = images.length * AI_COSTS.pattern;
+      const result = {
+        status: images.length ? 'panel_artwork_ready' as const : 'panel_artwork_failed' as const,
+        plan: plannedRegions,
+        images,
+        failedRegions,
+        costPoints,
+      };
+      await this.completeTask(task, result);
+      const balance = await this.pointsService.getBalance(userId);
+      return { costPoints, pointsBalance: balance.pointsBalance, result };
+    } catch (error) {
+      await this.failTask(task, error);
+      throw error;
+    }
   }
 
   async generatePanelImage(userId: number, dto: AiPanelImageDto) {
