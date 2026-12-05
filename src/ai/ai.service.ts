@@ -640,6 +640,41 @@ export class AiService {
       await this.chargeForTask(userId, AI_COSTS.pattern, 'ai_panel_image');
       charged = true;
 
+      // The backend owns template geometry and generation sizing. The client
+      // only identifies the semantic region; never trust a client-supplied ratio.
+      const template = await this.traceStep(String(task.id), 'read target panel boundary', () =>
+        this.jerseyDesignAgent.getTemplateBoundary('jersey'),
+      );
+      const targetPanel = template.garmentRegions.find(
+        (region) => region.id === dto.targetRegion,
+      );
+      const bounds = targetPanel?.bounds;
+      if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) ||
+          bounds.width <= 0 || bounds.height <= 0) {
+        throw new BadRequestException(
+          `模板中找不到有效的板片边界：${dto.targetRegion}`,
+        );
+      }
+
+      const targetRatio = bounds.width / bounds.height;
+      const supportedRatios = [
+        { value: '1:1', ratio: 1 },
+        { value: '3:4', ratio: 3 / 4 },
+        { value: '4:3', ratio: 4 / 3 },
+        { value: '16:9', ratio: 16 / 9 },
+        { value: '9:16', ratio: 9 / 16 },
+      ];
+      const aspectRatio = supportedRatios.reduce((closest, candidate) => {
+        const distance = Math.abs(Math.log(targetRatio / candidate.ratio));
+        return distance < closest.distance
+          ? { value: candidate.value, distance }
+          : closest;
+      }, { value: '1:1', distance: Number.POSITIVE_INFINITY }).value;
+
+      this.logger.log(
+        `[AI Panel Image][${task.id}] target=${dto.targetRegion} bounds=${bounds.width.toFixed(2)}x${bounds.height.toFixed(2)} ratio=${targetRatio.toFixed(3)} generationAspectRatio=${aspectRatio}`,
+      );
+
       const generationPrompt = [
         'Create a premium, flat 2D graphic artwork asset for professional basketball sportswear printing.',
         'IMPORTANT: this is NOT a clothing design mockup. Do NOT draw or depict any jersey, garment, clothing piece, fabric cutout, sewing pattern, garment panel, panel silhouette, panel boundary, neckline, armhole, hem, seams, stitches, border, mannequin, person, hanger, or product photography.',
@@ -647,19 +682,21 @@ export class AiService {
         'Create only the visual graphic itself as a rectangular, edge-to-edge artwork canvas. The artwork will later be placed UNDER an existing SVG clipping mask by software, so the image must contain no clipping boundary and no garment shape.',
         'Use a deliberate professional sports design language: strong composition, clear directional flow, intentional negative space, controlled geometric shapes, crisp edges, layered color fields, and print-friendly contrast.',
         'Avoid mockup lighting, fabric folds, wrinkles, perspective, shadows, photographic backgrounds, text, letters, numbers, logos, and trademarks.',
+        'Compose the artwork for this target panel aspect ratio: ' + aspectRatio + '. Keep important visual elements away from the outermost 5% so cover fitting and clipping do not cut off the focal composition.',
         'Design brief:',
         dto.prompt,
       ].join(' ');
 
       const dataUrl = await this.traceStep(String(task.id), 'ComfyUI panel image generation', () =>
-        this.generateImageDataUrl(generationPrompt, dto.aspectRatio || '1:1'),
+        this.generateImageDataUrl(generationPrompt, aspectRatio),
       );
       const assetUrl = await this.persistConceptImage(dataUrl, 'panel-images');
       const result = {
         type: 'panel-image' as const,
         assetUrl,
         targetRegion: dto.targetRegion,
-        aspectRatio: dto.aspectRatio || '1:1',
+        aspectRatio,
+        targetBounds: bounds,
         prompt: dto.prompt,
         fit: 'cover' as const,
       };
