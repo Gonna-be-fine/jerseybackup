@@ -18,6 +18,7 @@ import { AiDesignDto } from './dto/ai-design.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
+import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 
 @ApiTags('AI')
 @ApiBearerAuth()
@@ -107,6 +108,11 @@ export class AiController {
   })
   generateDesign(@Request() req, @Body() dto: AiDesignDto) {
     return this.aiService.generateDesign(this.getAuthenticatedUserId(req), dto);
+  }
+
+  @Post('panel-image')
+  generatePanelImage(@Request() req, @Body() dto: AiPanelImageDto) {
+    return this.aiService.generatePanelImage(this.getAuthenticatedUserId(req), dto);
   }
 
   @Post('patterns/generate')
