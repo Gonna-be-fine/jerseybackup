@@ -256,20 +256,26 @@ export class JerseyDesignAgent {
    */
   /**
    * Decide which existing physical garment regions need generated panel artwork.
-   * The model can only select IDs supplied by the real SVG template.
+   * The model can only select supported IDs supplied by the real SVG template.
    */
   async planPanelImageRegions(
     userPrompt: string,
     availableRegions: Array<{ id: string; name?: string; description?: string }>,
   ): Promise<Array<{ regionId: string; prompt: string }>> {
-    const allowedIds = new Set(availableRegions.map((region) => region.id));
+    const supportedIds = new Set([
+      'FRONT_BODY',
+      'BACK_BODY',
+      'LEFT_SLEEVE',
+      'RIGHT_SLEEVE',
+    ]);
+    const allowedRegions = availableRegions.filter((region) => supportedIds.has(region.id));
+    const allowedIds = new Set(allowedRegions.map((region) => region.id));
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear graphic designer planning independent 2D panel artwork assets.',
         'Read the customer brief and decide which existing garment regions actually need generated artwork.',
         'Only select region IDs from the supplied template list. Never invent IDs and never change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
         'Return JSON only in this exact shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
-        'Use only FRONT_BODY, BACK_BODY, LEFT_SLEEVE, RIGHT_SLEEVE when those IDs are present in the supplied template.',
         'Choose only regions explicitly requested or clearly required by the design brief. Do not automatically fill every region.',
         'Maximum four regions. If the request is primarily color, text, number, or logo design and does not need large panel artwork, return an empty regions array.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
@@ -277,7 +283,7 @@ export class JerseyDesignAgent {
       ].join(' ')),
       new HumanMessage([
         'Available physical regions from the actual SVG template:',
-        JSON.stringify(availableRegions),
+        JSON.stringify(allowedRegions),
         '',
         'Customer design brief:',
         userPrompt,
@@ -306,22 +312,27 @@ export class JerseyDesignAgent {
       throw new Error('Panel artwork planner response must contain a regions array.');
     }
 
+    const selected: Array<{ regionId: string; prompt: string }> = [];
     const seen = new Set<string>();
-    return parsed.regions
-      .filter((item: any) =>
-        item &&
-        typeof item.regionId === 'string' &&
-        allowedIds.has(item.regionId) &&
-        typeof item.prompt === 'string' &&
-        item.prompt.trim() &&
-        !seen.has(item.regionId) &&
-        seen.add(item.regionId),
-      )
-      .slice(0, 4)
-      .map((item: any) => ({
+    for (const item of parsed.regions) {
+      if (
+        !item ||
+        typeof item.regionId !== 'string' ||
+        !allowedIds.has(item.regionId) ||
+        typeof item.prompt !== 'string' ||
+        !item.prompt.trim() ||
+        seen.has(item.regionId)
+      ) {
+        continue;
+      }
+      seen.add(item.regionId);
+      selected.push({
         regionId: item.regionId,
         prompt: item.prompt.trim().slice(0, 1000),
-      }));
+      });
+      if (selected.length === 4) break;
+    }
+    return selected;
   }
 
   async generateDesignPlan(userPrompt: string, traceId = 'untracked'): Promise<string> {
