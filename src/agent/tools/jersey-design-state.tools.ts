@@ -79,13 +79,13 @@ export class JerseyDesignStateTools {
       },
       {
         name: 'set_collar_layers',
-        description: 'Set 2-8 independently editable nested color layers inside the COLLAR region. Use only when the brief asks for layered collar trim; scales must decrease inward.',
+        description: 'Set the COLLAR color as ONE continuous full-size overlay on the template’s closed collar path. The collar must remain a connected ring with no isolated center gap or separate patch. Use exactly one layer with scale 1.0; choose a color already in the approved jersey palette.',
         schema: z.object({
           layers: z.array(z.object({
             id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
             fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
-            scale: z.number().min(0.1).max(1),
-          })).min(2).max(8),
+            scale: z.literal(1),
+          })).length(1),
         }),
       },
     );
