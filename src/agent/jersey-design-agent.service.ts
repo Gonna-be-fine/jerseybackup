@@ -279,7 +279,10 @@ export class JerseyDesignAgent {
         'Choose only regions explicitly requested or clearly required by the design brief. Do not automatically fill every region.',
         'Maximum four regions. If the request is primarily color, text, number, or logo design and does not need large panel artwork, return an empty regions array.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
-        'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
+                'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
+        'Sleeve regions are short and narrow: never shrink or repeat the torso composition there. Use only one restrained, bold accent treatment such as a slim stripe, compact angled color block, or subtle edge detail; preserve generous negative space and avoid tiny intricate graphics.',
+        'Sleeve artwork must be visually subordinate to the front and back body. Keep the focal detail centered in the usable sleeve area and away from edges that may be lost to clipping.',
+        'If the brief does not explicitly request a contrasting trim color, do not introduce a new color family for trim. The collar and sleeve trim must reuse the established primary, secondary, or neutral palette.'
       ].join(' ')),
       new HumanMessage([
         'Available physical regions from the actual SVG template:',
@@ -344,6 +347,9 @@ export class JerseyDesignAgent {
         'Create an actionable design plan before any garment editing begins.',
         'Cover front, back, and relevant trim areas separately.',
         'Specify the visual hierarchy, color roles, typography placement intent, major geometric graphics, and whether a subtle repeat texture or emblem is genuinely useful.',
+        'Treat collar, armhole binding, and hem trim as one coordinated trim system. Reuse colors already present in the main palette; do not introduce an unrelated accent color just to decorate the collar.',
+        'Keep the collar restrained and intentional: normally use the main body color or one established accent color, with at most one narrow secondary edge. Avoid a loud isolated collar color that has no visual echo elsewhere on the jersey.',
+        'Treat sleeves as small supporting areas. Their graphics must be simpler and lighter in visual weight than the front and back body artwork.'
         'Respect the customer brief: do not add unrelated motifs or make a deliberately minimal design busy.',
         'When the brief is simple, enrich it with a small number of purposeful details that improve polish and coherence.',
         'Do not invent SVG IDs, coordinates, image slots, or geometry. The execution agent will inspect the real template and choose valid tools.',
