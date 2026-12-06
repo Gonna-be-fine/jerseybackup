@@ -282,7 +282,7 @@ export class JerseyDesignAgent {
                 'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
         'Sleeve regions are short and narrow: never shrink or repeat the torso composition there. Use only one restrained, bold accent treatment such as a slim stripe, compact angled color block, or subtle edge detail; preserve generous negative space and avoid tiny intricate graphics.',
         'Sleeve artwork must be visually subordinate to the front and back body. Keep the focal detail centered in the usable sleeve area and away from edges that may be lost to clipping.',
-        'If the brief does not explicitly request a contrasting trim color, do not introduce a new color family for trim. The collar and sleeve trim must reuse the established primary, secondary, or neutral palette.'
+        'Never introduce an unrequested color family. Sleeve and collar colors must be selected from the exact palette established by the customer; do not output red/pink/orange when the brief specifies black, electric blue, silver and white. The collar must be treated as one continuous closed trim ring, not disconnected pieces.'
       ].join(' ')),
       new HumanMessage([
         'Available physical regions from the actual SVG template:',
