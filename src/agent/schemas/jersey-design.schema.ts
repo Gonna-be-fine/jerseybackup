@@ -71,12 +71,13 @@ const PanelOverlaySchema = z.object({
 const RegionLayerSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
   fill: HexColorSchema,
-  scale: z.number().min(0.1).max(1),
+  // The COLLAR template path is one continuous closed trim shape. Keep its overlay full-size so the ring stays connected.
+  scale: z.literal(1),
 });
 
 const RegionLayersSchema = z.object({
   regionId: z.literal('COLLAR'),
-  layers: z.array(RegionLayerSchema).min(2).max(8),
+  layers: z.array(RegionLayerSchema).length(1),
 });
 
 export const JerseyDesignOutputSchema = z.object({
