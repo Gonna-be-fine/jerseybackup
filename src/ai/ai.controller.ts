@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Post,
   Request,
   UseGuards,
@@ -20,6 +21,7 @@ import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
+import { getTypographyCatalog } from './config/typography.catalog';
 
 @ApiTags('AI')
 @ApiBearerAuth()
@@ -27,6 +29,15 @@ import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
 @Controller('ai')
 export class AiController {
   constructor(private readonly aiService: AiService) {}
+
+  @Get('typography')
+  @ApiOperation({
+    summary: '获取 AI 文字排版能力目录',
+    description: '返回系统支持的字体清单及文字属性约束。前端后续可在初始化时获取并缓存，无需在每次 AI 设计请求中重复传递。',
+  })
+  getTypography() {
+    return getTypographyCatalog();
+  }
 
   @Post('design')
   @ApiOperation({
