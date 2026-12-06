@@ -7,7 +7,7 @@ import { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
 export interface JerseyDesignToolContext {
   getDocument(): JerseyDesignDocument;
   setDocument(document: JerseyDesignDocument): void;
-  allowedColorControlIds?: string[];
+  allowedPhysicalRegionIds: string[];
 }
 
 /**
@@ -30,16 +30,16 @@ export class JerseyDesignStateTools {
     );
 
     const setColor = tool(
-      async ({ colorControlId, color }) => {
-        const next = this.state.setColorControl(context.getDocument(), colorControlId, color, context.allowedColorControlIds);
+      async ({ regionId, color }) => {
+        const next = this.state.setRegionColor(context.getDocument(), regionId, color, context.allowedPhysicalRegionIds);
         context.setDocument(next);
-        return JSON.stringify({ updated: true, colorControlId, color });
+        return JSON.stringify({ updated: true, regionId, color });
       },
       {
         name: 'set_region_color',
-        description: 'Set one existing SVG color-control group such as COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY or COLOUR_HEM. These IDs are color controls, NOT physical garment regions.',
+        description: 'Set the solid base color of one EXISTING physical SVG garment region by its exact region ID returned by get_jersey_boundary, such as FRONT_BODY, BACK_BODY, LEFT_SLEEVE, RIGHT_SLEEVE or COLLAR. This writes an editable region color; never use COLOUR_* IDs here and never generate an image for a solid fill. Do not invent IDs.',
         schema: z.object({
-          colorControlId: z.string().min(1).max(80),
+          regionId: z.string().min(1).max(80),
           color: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
         }),
       },
@@ -198,7 +198,7 @@ export class JerseyDesignStateTools {
       },
       {
         name: 'remove_collar_layer',
-        description: 'Remove one nested COLLAR color layer by exact ID. If fewer than two nested layers remain, the nested collar treatment is removed.',
+        description: 'Remove the single continuous COLLAR region color layer by exact ID. Prefer updating its fill with set_collar_layers rather than removing it.'
         schema: z.object({ layerId: z.string().min(1).max(40) }),
       },
     );
