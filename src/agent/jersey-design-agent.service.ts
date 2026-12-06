@@ -276,12 +276,12 @@ export class JerseyDesignAgent {
         'Read the customer brief and decide which existing garment regions actually need generated artwork.',
         'Only select region IDs from the supplied template list. Never invent IDs and never change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
         'Return JSON only in this exact shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
-        'Choose only regions explicitly requested or clearly required by the design brief. Do not automatically fill every region.',
+        'Choose a region for generated artwork only when it needs a complex visual graphic or image texture. If a region only needs a solid color, do NOT select it for image generation; the main design agent must use the existing editable color-control or region-color layer instead. This rule applies to every region, including BACK_BODY and both sleeves. Never assume the back must be black; follow the exact customer palette.',
         'Maximum four regions. If the request is primarily color, text, number, or logo design and does not need large panel artwork, return an empty regions array.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
                 'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
-        'Sleeve regions are short and narrow: never shrink or repeat the torso composition there. Use only one restrained, bold accent treatment such as a slim stripe, compact angled color block, or subtle edge detail; preserve generous negative space and avoid tiny intricate graphics.',
-        'Sleeve artwork must be visually subordinate to the front and back body. Keep the focal detail centered in the usable sleeve area and away from edges that may be lost to clipping.',
+        'Sleeve regions are short, wide horizontal strips. A requested solid sleeve color must be handled as an editable color fill, not a generated image. Only if a complex graphic is explicitly needed, design it as a horizontal composition that spans the usable width; never shrink or repeat the torso composition there.',
+        'For any generated sleeve graphic, account for its very wide, shallow aspect ratio and clipping bounds. Keep it visually subordinate to the body artwork.',
         'Never introduce an unrequested color family. Sleeve and collar colors must be selected from the exact palette established by the customer; do not output red/pink/orange when the brief specifies black, electric blue, silver and white. The collar must be treated as one continuous closed trim ring, not disconnected pieces.'
       ].join(' ')),
       new HumanMessage([
