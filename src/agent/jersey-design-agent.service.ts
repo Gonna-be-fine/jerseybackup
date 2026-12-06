@@ -382,7 +382,7 @@ export class JerseyDesignAgent {
     userPrompt: string,
     productType: string,
     initialDocument?: JerseyDesignDocument,
-    allowedColorControlIds?: string[],
+    _allowedColorControlIds?: string[],
     traceId = 'untracked',
   ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
     const agentStartedAt = Date.now();
@@ -394,12 +394,13 @@ export class JerseyDesignAgent {
     await this.designState.assertTemplateMatches(currentDocument, productType);
     this.logger.log(`[AI Design][${traceId}] DONE initialize design state (${Date.now() - initStartedAt}ms)`);
 
+    const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
     const context = {
       getDocument: () => currentDocument,
       setDocument: (document: JerseyDesignDocument) => {
         currentDocument = this.designState.parseDocument(document);
       },
-      allowedColorControlIds,
+      allowedPhysicalRegionIds,
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
