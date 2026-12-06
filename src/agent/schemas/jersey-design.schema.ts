@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TYPOGRAPHY_FONTS } from '../../ai/config/typography.catalog';
 
 const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
@@ -13,11 +14,22 @@ const TextElementSchema = z.object({
   y: z.number().min(0).max(1).optional(),
   fill: HexColorSchema,
   fontFamily: z
-    .enum(['American Captain', 'Athletic', 'Komikazoom', 'Hardsign', 'summber-bike'])
+    .string()
+    .refine((font) => TYPOGRAPHY_FONTS.some((item) => item.id === font), {
+      message: 'fontFamily must be one of the fonts in the typography catalog',
+    })
     .optional(),
   fontSize: z.number().positive().max(500),
+  fontWeight: z.number().min(100).max(900).optional(),
+  charSpacing: z.number().min(-500).max(2000).optional(),
+  textAlign: z.enum(['left', 'center', 'right', 'justify']).optional(),
+  lineHeight: z.number().min(0.1).max(5).optional(),
+  fontStyle: z.enum(['normal', 'italic']).optional(),
+  underline: z.boolean().optional(),
+  stroke: z.string().optional(),
+  strokeWidth: z.number().min(0).max(30).optional(),
   isCurved: z.boolean(),
-  curveValue: z.number(),
+  curveValue: z.number().min(-100).max(100),
 });
 
 const DecalSchema = z.object({
