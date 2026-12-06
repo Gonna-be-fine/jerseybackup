@@ -349,7 +349,7 @@ export class JerseyDesignAgent {
         'Specify the visual hierarchy, color roles, typography placement intent, major geometric graphics, and whether a subtle repeat texture or emblem is genuinely useful.',
         'Treat collar, armhole binding, and hem trim as one coordinated trim system. Reuse colors already present in the main palette; do not introduce an unrelated accent color just to decorate the collar.',
         'Keep the collar restrained and intentional: normally use the main body color or one established accent color, with at most one narrow secondary edge. Avoid a loud isolated collar color that has no visual echo elsewhere on the jersey.',
-        'Treat sleeves as small supporting areas. Their graphics must be simpler and lighter in visual weight than the front and back body artwork.'
+        'Treat sleeves as small supporting areas. Their graphics must be simpler and lighter in visual weight than the front and back body artwork.',
         'Respect the customer brief: do not add unrelated motifs or make a deliberately minimal design busy.',
         'When the brief is simple, enrich it with a small number of purposeful details that improve polish and coherence.',
         'Do not invent SVG IDs, coordinates, image slots, or geometry. The execution agent will inspect the real template and choose valid tools.',
