@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TYPOGRAPHY_FONTS } from '../../ai/config/typography.catalog';
+import { TYPOGRAPHY_FONT_IDS } from '../../ai/config/typography.catalog';
 
 const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
@@ -13,12 +13,7 @@ const TextElementSchema = z.object({
   x: z.number().min(0).max(1).optional(),
   y: z.number().min(0).max(1).optional(),
   fill: HexColorSchema,
-  fontFamily: z
-    .string()
-    .refine((font) => TYPOGRAPHY_FONTS.some((item) => item.id === font), {
-      message: 'fontFamily must be one of the fonts in the typography catalog',
-    })
-    .optional(),
+  fontFamily: z.enum(TYPOGRAPHY_FONT_IDS).optional(),
   fontSize: z.number().positive().max(500),
   fontWeight: z.number().min(100).max(900).optional(),
   charSpacing: z.number().min(-500).max(2000).optional(),
