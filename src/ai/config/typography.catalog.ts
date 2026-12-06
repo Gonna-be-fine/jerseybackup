@@ -79,6 +79,8 @@ export const TYPOGRAPHY_FONTS = [
   },
 ] as const;
 
+export const TYPOGRAPHY_FONT_IDS = TYPOGRAPHY_FONTS.map((font) => font.id) as [string, ...string[]];
+
 export const TYPOGRAPHY_PROPERTIES = {
   fontSize: { type: 'number', min: 1, max: 500, default: 40 },
   fontWeight: { type: 'number', min: 100, max: 900, default: 500 },
