@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { JerseyBoundaryTools } from '../ai/tools/jersey-boundary.tools';
-import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
+import { BOUNDARY_TEMPLATE_FILES } from '../boundary/boundary.constants';
 import {
   JerseyDesignDocument,
   JerseyDesignDocumentSchema,
@@ -69,29 +69,24 @@ export class JerseyDesignStateService {
     return this.parseDocument(JSON.parse(JSON.stringify(document)));
   }
 
-  setColorControl(
+  setRegionColor(
     document: JerseyDesignDocument,
-    colorControlId: string,
+    regionId: string,
     color: string,
-    allowedColorControlIds?: string[],
+    allowedPhysicalRegionIds: string[],
   ): JerseyDesignDocument {
     const next = this.cloneDocument(document);
-    const isKnownControl = Object.prototype.hasOwnProperty.call(
-      COLOR_REGION_METADATA,
-      colorControlId,
-    );
-    const isAvailableControl = !allowedColorControlIds ||
-      allowedColorControlIds.includes(colorControlId);
-    if (!isKnownControl || !isAvailableControl) {
+    if (!allowedPhysicalRegionIds.includes(regionId)) {
       throw new BadRequestException(
-        `Unknown color-control ID "${colorControlId}". Color controls are not physical garment regions.`,
+        `Unknown physical garment region ID "${regionId}" for template "${document.template.productType}".`,
       );
     }
     if (!HEX_COLOR.test(color)) {
       throw new BadRequestException(`Invalid hex color "${color}".`);
     }
 
-    next.layers.colorControls[colorControlId] = color;
+    // Physical SVG region IDs are the editable color keys for the current template.
+    next.layers.colorControls[regionId] = color;
     return this.parseDocument(next);
   }
 
