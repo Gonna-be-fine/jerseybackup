@@ -756,6 +756,9 @@ export class AiService {
         'Do NOT compose the artwork in the shape of a shirt or any clothing piece. Do NOT add a frame or outline around the artwork.',
         'Create only the visual graphic itself as a rectangular, edge-to-edge artwork canvas. The artwork will later be placed UNDER an existing SVG clipping mask by software, so the image must contain no clipping boundary and no garment shape.',
         'Use a deliberate professional sports design language: strong composition, clear directional flow, intentional negative space, controlled geometric shapes, crisp edges, layered color fields, and print-friendly contrast.',
+        dto.targetRegion === 'LEFT_SLEEVE' || dto.targetRegion === 'RIGHT_SLEEVE'
+          ? 'SLEEVE-SPECIFIC ART DIRECTION: this is a small, short, narrow supporting area. Create a restrained compact motif only: one clean stripe, a small angled accent block, or a subtle edge detail. Do not create a large focal composition, dense geometry, tiny details, or a scaled-down copy of the torso graphic. Preserve negative space and make the design read clearly at small size.'
+          : 'BODY-PANEL ART DIRECTION: create a confident, well-balanced composition with a clear focal direction and enough quiet space for independently rendered team names, player names, numbers, and logos.',
         'Avoid mockup lighting, fabric folds, wrinkles, perspective, shadows, photographic backgrounds, text, letters, numbers, logos, and trademarks.',
         'Compose the artwork for this target panel aspect ratio: ' + aspectRatio + '. Keep important visual elements away from the outermost 5% so cover fitting and clipping do not cut off the focal composition.',
         'Design brief:',
