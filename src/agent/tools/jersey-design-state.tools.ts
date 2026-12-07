@@ -163,6 +163,7 @@ export class JerseyDesignStateTools {
           designIdea: z.string().max(500),
           imagenPrompt: z.string().min(1).max(1000),
           scale: z.number().positive().max(5),
+          removeBackground: z.boolean().default(false),
         }),
       },
     );
