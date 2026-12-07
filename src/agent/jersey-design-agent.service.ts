@@ -146,7 +146,7 @@ export class JerseyDesignAgent {
         'Return one complete JSON object only. Do not use markdown or explanations.',
         'Preserve the original design intent and all valid fields.',
         'Fix only the schema violations described by the validation issues.',
-        'The output may contain up to 24 texts, 8 decals, 20 patterns, 1 regionLayers entry, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation.',
+        'The output may contain up to 24 texts, 8 decals, 20 patterns, 1 regionLayers entry, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation. Never add a panelOverlay unless the approved blueprint explicitly requires that exact vector shape.',
         'Do not invent physical garment region IDs or color-control IDs.',
       ].join(' ')),
       new HumanMessage([
@@ -369,7 +369,8 @@ export class JerseyDesignAgent {
         'Use only colors requested by the customer or clearly justified shades of those colors. Never invent an unrelated accent color.',
         'Do not invent SVG IDs, coordinates, image slots, or garment geometry. This blueprint describes visual intent only.',
         'Avoid generic phrases such as futuristic, dynamic, premium unless translated into concrete shapes, contrast, spacing, rhythm, and placement decisions.',
-        'Return JSON only in this exact structure: {"concept":"...","style":"...","palette":[{"role":"primary","color":"#10131C","usage":"..."}],"visualLanguage":["..."],"frontComposition":"...","backComposition":"...","sleeveTreatment":"...","trimTreatment":"...","typographyDirection":"...","graphicRules":["..."],"materialRules":["..."],"avoid":["..."]}.',
+        'Return JSON only in this exact structure: {"concept":"...","style":"...","palette":[{"role":"primary","color":"#10131C","usage":"..."}],"visualLanguage":["..."],"frontComposition":"...","backComposition":"...","sleeveTreatment":"...","trimTreatment":"...","typographyDirection":"...","graphicRules":["..."],"panelOverlayRequirements":[],"materialRules":["..."],"avoid":["..."]}.',
+        'panelOverlayRequirements must normally be an empty array. Add an entry only when a specific, simple, precisely shaped vector color block or trim is essential and cannot be represented cleanly by panelImages, patterns, or decals. Do not add entries merely because the style uses geometric, angular, diagonal, or sharp visual language. Each entry must name FRONT_BODY or BACK_BODY and explain the exact shape plus why a vector overlay is needed.',
         'Use 2-6 palette entries, 2-8 visualLanguage items, 2-8 graphicRules, up to 6 materialRules and up to 8 avoid items. All required descriptive fields must be non-empty.',
       ].join(' ')),
       new HumanMessage(userPrompt),
