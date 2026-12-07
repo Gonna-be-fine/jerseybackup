@@ -1306,7 +1306,7 @@ Given a design intent/concept described by a client, formulate a professional "D
 Return strict JSON only. No markdown.
 Do not include double quote characters inside string values unless they are valid JSON escapes.
 Keep every string value short and single-line.
-You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic elements, 0-3 decorative badge decal specifications, and 0-2 pattern specifications.
+You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic elements, 0-8 decorative badge decal specifications when the design calls for them; use only purposeful, non-redundant placements, and 0-2 pattern specifications.
 Do NOT invent typography coordinates. Assign each text element to the matching exact SVG text anchor using targetPathId: TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, or NUMBER_BACK. The backend calculates its canvas position from the SVG path bounds. Do NOT output leftRatio/topRatio.
 Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-bike.
 The garment productType is "${productType}".
@@ -1322,7 +1322,7 @@ Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest gr
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
 When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from semantic garment region IDs returned by get_jersey_boundary.
-Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
+Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale. You may return multiple independent decals (up to 8) when the design benefits from separate team crest, brand mark, sponsor mark, back-neck mark, or other distinct emblems. Give each decal a unique id and a distinct appropriate targetSlotId where possible; do not collapse several requested marks into one decal and do not duplicate the same mark across slots without a design reason. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
 The JSON shape must be:
 {
   "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_SECONDARY":"#hex","COLOUR_PRIMARY":"#hex"},
