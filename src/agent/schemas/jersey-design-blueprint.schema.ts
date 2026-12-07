@@ -19,6 +19,11 @@ export const JerseyDesignBlueprintSchema = z.object({
   trimTreatment: z.string().min(1).max(240),
   typographyDirection: z.string().min(1).max(240),
   graphicRules: z.array(z.string().min(1).max(160)).min(2).max(8),
+  panelOverlayRequirements: z.array(z.object({
+    regionId: z.enum(['FRONT_BODY', 'BACK_BODY']),
+    description: z.string().min(1).max(160),
+    rationale: z.string().min(1).max(160),
+  })).max(6).default([]),
   materialRules: z.array(z.string().min(1).max(160)).max(6).default([]),
   avoid: z.array(z.string().min(1).max(160)).max(8).default([]),
 });
