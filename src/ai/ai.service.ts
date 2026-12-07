@@ -1029,7 +1029,8 @@ export class AiService {
     );
     const decalSlots = decalBoundary.imageSlots || [];
     const decalViewBox = decalBoundary.viewBox;
-    result.decals = await Promise.all((result.decals || []).map(async (decal, index) => {
+    const generatedDecals: Array<Record<string, any>> = [];
+    for (const [index, decal] of (result.decals || []).entries()) {
       const slot = decalSlots.find((item) => item.id === decal.targetSlotId);
       const positionedDecal = {
         ...decal,
@@ -1041,7 +1042,8 @@ export class AiService {
           : decal.topRatio ?? 0.42,
       };
       if (!dto.generateCustomDecal) {
-        return { ...positionedDecal, status: 'not_requested' as const };
+        generatedDecals.push({ ...positionedDecal, status: 'not_requested' });
+        continue;
       }
       try {
         const imagePrompt = [
@@ -1055,21 +1057,22 @@ export class AiService {
           this.generateImageDataUrl(imagePrompt, '1:1'),
         );
         const assetUrl = await this.persistConceptImage(dataUrl, 'decals');
-        return {
+        generatedDecals.push({
           ...positionedDecal,
           assetUrl,
           mimeType: dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png',
-          status: 'completed' as const,
-        };
+          status: 'completed',
+        });
       } catch (error) {
         this.logger.warn(`[AI Design][${taskId}] decal image failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
-        return {
+        generatedDecals.push({
           ...positionedDecal,
-          status: 'failed' as const,
+          status: 'failed',
           generationError: this.getErrorMessage(error),
-        };
+        });
       }
-    }));
+    }
+    result.decals = generatedDecals;
 
     if (result.designDocument) {
       this.logger.log(`[AI Design][${taskId}] Validating returned designDocument`);
