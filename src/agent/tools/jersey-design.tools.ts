@@ -3,7 +3,6 @@ import { randomUUID } from 'crypto';
 import { tool } from 'langchain';
 import { z } from 'zod';
 import { ResourcesService } from '../../resources/resources.service';
-import { ImageGenerationService } from '../../image-generation/image-generation.service';
 
 export interface GeneratedDesignAsset {
   id: string;
@@ -20,7 +19,6 @@ export class JerseyDesignTools {
 
   constructor(
     private readonly resourcesService: ResourcesService,
-    private readonly imageGenerationService: ImageGenerationService,
   ) {}
 
   getLangChainTools() {
