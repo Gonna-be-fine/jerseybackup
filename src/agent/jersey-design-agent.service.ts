@@ -146,7 +146,7 @@ export class JerseyDesignAgent {
         'Return one complete JSON object only. Do not use markdown or explanations.',
         'Preserve the original design intent and all valid fields.',
         'Fix only the schema violations described by the validation issues.',
-        'The output may contain up to 24 texts, 8 decals, 20 patterns, 1 regionLayers entry, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation. Never add a panelOverlay unless the approved blueprint explicitly requires that exact vector shape.',
+        'The output may contain up to 24 texts, at most 2 purposeful decals, 20 patterns, 1 regionLayers entry, and 30 panelOverlays. Each panel overlay may use 3-32 normalized points within FRONT_BODY or BACK_BODY. Prefer purposeful composition over arbitrary layer accumulation. Never add a panelOverlay unless the approved blueprint explicitly requires that exact vector shape.',
         'Do not invent physical garment region IDs or color-control IDs.',
       ].join(' ')),
       new HumanMessage([
@@ -271,19 +271,30 @@ export class JerseyDesignAgent {
       'LEFT_SLEEVE',
       'RIGHT_SLEEVE',
     ]);
-    const allowedRegions = availableRegions.filter((region) => supportedIds.has(region.id));
+    const approvedPanelImageIds = new Set(
+      (blueprint?.regionTreatments || [])
+        .filter((item) => item.primaryTreatment === 'panel-image')
+        .map((item) => item.regionId),
+    );
+    const allowedRegions = availableRegions.filter(
+      (region) => supportedIds.has(region.id) && approvedPanelImageIds.has(region.id),
+    );
+    if (!allowedRegions.length) {
+      this.logger.log('Panel artwork planner skipped: blueprint approved no panel-image regions.');
+      return [];
+    }
     const allowedIds = new Set(allowedRegions.map((region) => region.id));
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear graphic designer planning independent 2D panel artwork assets.',
-        'Read the customer brief and decide which existing garment regions actually need generated artwork.',
-        'Only select region IDs from the supplied template list. Never invent IDs and never change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
+        'The approved blueprint has already decided which regions may use panel images. You are NOT allowed to choose additional regions; only write precise image prompts for the approved regions.',
+        'Only select region IDs from the supplied template list AND explicitly approved for primaryTreatment=panel-image in the blueprint. Never invent IDs or change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
         'Return JSON only in this exact shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
         'Choose a region for generated artwork only when it needs a complex visual graphic or image texture. If a region only needs a solid color, do NOT select it for image generation; the main design agent must use the existing editable color-control or region-color layer instead. This rule applies to every region, including BACK_BODY and both sleeves. Never assume the back must be black; follow the exact customer palette.',
-        'Maximum four regions. If the request is primarily color, text, number, or logo design and does not need large panel artwork, return an empty regions array.',
+        'Maximum two regions. If the blueprint does not approve panel-image treatment for a region, it must not appear. Do not generate images merely to make the jersey look more detailed.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
                 'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
-        'When a shared design blueprint is supplied, it is authoritative for concept, palette, geometry language, contrast, and visual hierarchy. Each region prompt must explicitly inherit the relevant parts of that blueprint; do not invent a new visual style.',
+        'The shared design blueprint is authoritative for concept, palette, geometry language, contrast, visual hierarchy, and each region’s chosen treatment. Each prompt must inherit the approved composition and visual role. Do not invent a new visual style or add elements assigned to typography, decals, or patterns.',
         'Sleeve regions are short, wide horizontal strips. A requested solid sleeve color must be handled as an editable color fill, not a generated image. Only if a complex graphic is explicitly needed, design it as a horizontal composition that spans the usable width; never shrink or repeat the torso composition there.',
         'For any generated sleeve graphic, account for its very wide, shallow aspect ratio and clipping bounds. Keep it visually subordinate to the body artwork.',
         'Never introduce an unrequested color family. Sleeve and collar colors must be selected from the exact palette established by the customer; do not output red/pink/orange when the brief specifies black, electric blue, silver and white. The collar must be treated as one continuous closed trim ring, not disconnected pieces.'
@@ -369,9 +380,9 @@ export class JerseyDesignAgent {
         'Use only colors requested by the customer or clearly justified shades of those colors. Never invent an unrelated accent color.',
         'Do not invent SVG IDs, coordinates, image slots, or garment geometry. This blueprint describes visual intent only.',
         'Avoid generic phrases such as futuristic, dynamic, premium unless translated into concrete shapes, contrast, spacing, rhythm, and placement decisions.',
-        'Return JSON only in this exact structure: {"concept":"...","style":"...","palette":[{"role":"primary","color":"#10131C","usage":"..."}],"visualLanguage":["..."],"frontComposition":"...","backComposition":"...","sleeveTreatment":"...","trimTreatment":"...","typographyDirection":"...","graphicRules":["..."],"panelOverlayRequirements":[],"materialRules":["..."],"avoid":["..."]}.',
+        'Return JSON only in this exact structure: {"concept":"...","style":"...","palette":[{"role":"primary","color":"#10131C","usage":"..."}],"visualLanguage":["..."],"frontComposition":"...","backComposition":"...","sleeveTreatment":"...","trimTreatment":"...","typographyDirection":"...","graphicRules":["..."],"regionTreatments":[{"regionId":"FRONT_BODY","primaryTreatment":"panel-image","rationale":"..."},{"regionId":"BACK_BODY","primaryTreatment":"color-only","rationale":"..."},{"regionId":"LEFT_SLEEVE","primaryTreatment":"color-only","rationale":"..."},{"regionId":"RIGHT_SLEEVE","primaryTreatment":"pattern","rationale":"..."}],"panelOverlayRequirements":[],"materialRules":["..."],"avoid":["..."]}.',
         'panelOverlayRequirements must normally be an empty array. Add an entry only when a specific, simple, precisely shaped vector color block or trim is essential and cannot be represented cleanly by panelImages, patterns, or decals. Do not add entries merely because the style uses geometric, angular, diagonal, or sharp visual language. Each entry must name FRONT_BODY or BACK_BODY and explain the exact shape plus why a vector overlay is needed.',
-        'Use 2-6 palette entries, 2-8 visualLanguage items, 2-8 graphicRules, up to 6 materialRules and up to 8 avoid items. All required descriptive fields must be non-empty.',
+        'For regionTreatments, include exactly one decision for each of FRONT_BODY, BACK_BODY, LEFT_SLEEVE and RIGHT_SLEEVE. Choose exactly one primaryTreatment: color-only for clean solid regions, panel-image for a singular complex focal artwork, or pattern for a genuinely repeating surface motif. Never assign both panel-image and pattern to the same region. Prefer color-only unless decoration materially improves the design. Use 2-6 palette entries, 2-8 visualLanguage items, 2-8 graphicRules, up to 6 materialRules and up to 8 avoid items. All required descriptive fields must be non-empty.',
       ].join(' ')),
       new HumanMessage(userPrompt),
     ]);
