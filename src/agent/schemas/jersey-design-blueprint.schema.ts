@@ -23,7 +23,7 @@ export const JerseyDesignBlueprintSchema = z.object({
     regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
     primaryTreatment: z.enum(['color-only', 'panel-image', 'pattern']),
     rationale: z.string().min(1).max(200),
-  })).length(4),
+  })).max(4).default([]),
   panelOverlayRequirements: z.array(z.object({
     regionId: z.enum(['FRONT_BODY', 'BACK_BODY']),
     description: z.string().min(1).max(160),
