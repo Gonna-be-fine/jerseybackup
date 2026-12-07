@@ -613,7 +613,7 @@ export class AiService {
     const resourceBaseDir =
       process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py';
     const rootDir = path.resolve(resourceBaseDir);
-    if (!['concepts', 'panel-images'].includes(folder)) {
+    if (!['concepts', 'panel-images', 'decals'].includes(folder)) {
       throw new Error('Invalid generated image folder.');
     }
     const outputDir = path.resolve(rootDir, 'ai-generated', folder);
@@ -970,16 +970,6 @@ export class AiService {
     this.logger.log(`[AI Design][${taskId}] Agent output received: texts=${result.texts?.length || 0}, decals=${result.decals?.length || 0}, patterns=${result.patterns?.length || 0}, overlays=${result.panelOverlays?.length || 0}`);
     delete result._generatedAssets;
 
-    const generatedBadge = generatedAssets.find(
-      (asset: { mimeType?: string; dataUrl?: string }) =>
-        typeof asset.dataUrl === 'string' && asset.dataUrl.startsWith('data:image/'),
-    );
-    if (generatedBadge) {
-      result.generatedBadgeImage = generatedBadge.dataUrl;
-      result.generatedBadgeFormat = generatedBadge.mimeType?.includes('svg')
-        ? 'svg'
-        : 'png';
-    }
 
     if (Array.isArray(result.decals)) {
       for (const decal of result.decals) {
@@ -1035,18 +1025,54 @@ export class AiService {
       this.resolveDesignPatterns(result.patterns || [], dto, actualRegionIds, taskId),
     );
 
-    if (dto.generateCustomDecal && !result.generatedBadgeImage) {
-      this.logger.log(`[AI Design][${taskId}] Custom decal image generation requested`);
-      const primaryBadgeDecal =
-        result.decals?.find((decal) => decal.role === 'primary_badge') || result.decals?.[0];
-      if (primaryBadgeDecal?.imagenPrompt) {
-        result.generatedBadgeImage = await this.generateImageDataUrl(
-          `A highly detailed sportswear decal emblem of ${primaryBadgeDecal.imagenPrompt}. Isolated centered artwork, clean silhouette, transparent or plain background, no jersey mockup.`,
-          '1:1',
-        );
-        result.generatedBadgeFormat = 'png';
+    // Generate one independent image for every decal and persist it before
+    // returning the design document. Each decal owns its own assetUrl.
+    const decalBoundary = await this.traceStep(taskId, 'read decal slot positions', () =>
+      this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
+    );
+    const decalSlots = decalBoundary.imageSlots || [];
+    const decalViewBox = decalBoundary.viewBox;
+    result.decals = await Promise.all((result.decals || []).map(async (decal, index) => {
+      const slot = decalSlots.find((item) => item.id === decal.targetSlotId);
+      const positionedDecal = {
+        ...decal,
+        leftRatio: slot && decalViewBox
+          ? this.clampNumber((slot.x + slot.width / 2 - decalViewBox.x) / decalViewBox.width, 0, 1, 0.5)
+          : decal.leftRatio ?? 0.5,
+        topRatio: slot && decalViewBox
+          ? this.clampNumber((slot.y + slot.height / 2 - decalViewBox.y) / decalViewBox.height, 0, 1, 0.42)
+          : decal.topRatio ?? 0.42,
+      };
+      if (!dto.generateCustomDecal) {
+        return { ...positionedDecal, status: 'not_requested' as const };
       }
-    }
+      try {
+        const imagePrompt = [
+          'Create one premium, print-ready sportswear decal graphic as isolated artwork.',
+          'Transparent background if supported; otherwise a clean plain white background.',
+          'No jersey, no garment mockup, no model, no scene, no fabric texture, no extra logos, no watermark.',
+          'The design must be a single standalone mark, centered, with crisp edges and a clear silhouette.',
+          positionedDecal.imagenPrompt,
+        ].join(' ');
+        const dataUrl = await this.traceStep(taskId, `generate decal image ${index + 1}/${(result.decals || []).length} [${decal.id || decal.role}]`, () =>
+          this.generateImageDataUrl(imagePrompt, '1:1'),
+        );
+        const assetUrl = await this.persistConceptImage(dataUrl, 'decals');
+        return {
+          ...positionedDecal,
+          assetUrl,
+          mimeType: dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png',
+          status: 'completed' as const,
+        };
+      } catch (error) {
+        this.logger.warn(`[AI Design][${taskId}] decal image failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
+        return {
+          ...positionedDecal,
+          status: 'failed' as const,
+          generationError: this.getErrorMessage(error),
+        };
+      }
+    }));
 
     if (result.designDocument) {
       this.logger.log(`[AI Design][${taskId}] Validating returned designDocument`);
@@ -1195,7 +1221,7 @@ export class AiService {
       'Use add_panel_overlay for singular large shapes such as diagonal chest bands, chevrons and geometric color blocks. Points are normalized to the selected physical region bounding box from 0 to 1. Do not use patterns for one-off graphics.',
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
-      'Use add_decal for emblems and sponsor marks. Select only a real image slot returned by get_jersey_boundary and call validate_image_placement before placing it.',
+      'Use add_decal for each emblem and sponsor mark. Select a distinct real image slot returned by get_jersey_boundary and call validate_image_placement before placing it. Do not call generate_jersey_badge; the backend generates one image independently for every decal after planning.',
       'Do not use set_collar_layers for nested/inset decoration. If the collar needs recoloring, use exactly one set_collar_layers entry with scale 1.0 so it covers the complete closed COLLAR path as one continuous ring; choose only a color from the customer’s approved palette. Never leave an isolated center gap or black patch.',
       'A solid-color treatment on ANY existing garment area (front body, back body, sleeves, collar, hem or trim) must be implemented with the matching existing editable SVG color-control or region-color layer whenever the template exposes one. The chosen color is determined by the customer’s brief; there is NO fixed black-only rule for the back or any other area. Do not call ComfyUI just to produce a flat solid-color fill.',
       'Treat sleeves as short horizontal strips. If the brief asks for a solid sleeve color, set the corresponding existing sleeve/shoulder color control when available; if it asks for a small graphic, use a simple horizontal trim or restrained artwork adapted to the real sleeve bounds. Do not force sleeves to black or generate an image for a plain color fill.',
