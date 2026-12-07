@@ -964,9 +964,6 @@ export class AiService {
       );
     }
 
-    const generatedAssets = Array.isArray(result._generatedAssets)
-      ? result._generatedAssets
-      : [];
     this.logger.log(`[AI Design][${taskId}] Agent output received: texts=${result.texts?.length || 0}, decals=${result.decals?.length || 0}, patterns=${result.patterns?.length || 0}, overlays=${result.panelOverlays?.length || 0}`);
     delete result._generatedAssets;
 
@@ -1348,7 +1345,7 @@ Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest gr
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
 When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from semantic garment region IDs returned by get_jersey_boundary.
-Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale. For a standard team basketball jersey, normally return 2-4 purposeful independent decals when the template provides suitable slots (for example: team crest, brand mark, sponsor/team badge, and a small back-neck mark); return only one when the customer explicitly requests a minimalist single-mark design. You may return up to 8 independent decals when justified by the brief. Give each decal a unique id and a distinct appropriate targetSlotId where possible; do not collapse several requested marks into one decal and do not duplicate the same mark across slots without a design reason. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom badge generation requested: ${dto.generateCustomDecal ? 'YES - call generate_jersey_badge for the primary badge after deciding its visual direction' : 'NO - do not call generate_jersey_badge'}.
+Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale. For a standard team basketball jersey, normally return 2-4 purposeful independent decals when the template provides suitable slots (for example: team crest, brand mark, sponsor/team badge, and a small back-neck mark); return only one when the customer explicitly requests a minimalist single-mark design. You may return up to 8 independent decals when justified by the brief. Give each decal a unique id and a distinct appropriate targetSlotId where possible; do not collapse several requested marks into one decal and do not duplicate the same mark across slots without a design reason. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom decal image generation: ${dto.generateCustomDecal ? 'ENABLED - backend will generate one independent image for every returned decal after planning' : 'DISABLED - return decal specifications only; do not generate images'}.
 The JSON shape must be:
 {
   "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_SECONDARY":"#hex","COLOUR_PRIMARY":"#hex"},
