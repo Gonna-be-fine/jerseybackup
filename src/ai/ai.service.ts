@@ -1158,9 +1158,11 @@ export class AiService {
           name: region.name,
           description: region.description,
         }));
-        const plannedRegions = await this.traceStep(taskId, 'Agent plan panel artwork', () =>
-          this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions, designBlueprint),
-        );
+        const plannedRegions = designBlueprint?.regionTreatments?.length
+          ? await this.traceStep(taskId, 'Agent plan panel artwork from approved blueprint', () =>
+              this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions, designBlueprint),
+            )
+          : [];
         const panelImages: Array<Record<string, unknown>> = [];
         const failedPanelRegions: Array<{ regionId: string; error: string }> = [];
         for (const region of plannedRegions) {
