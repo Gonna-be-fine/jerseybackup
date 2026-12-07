@@ -10,7 +10,7 @@ import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-document.schema';
-import { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-blueprint.schema';
+import type { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-blueprint.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
