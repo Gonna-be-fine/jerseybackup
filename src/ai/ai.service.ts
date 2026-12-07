@@ -1034,13 +1034,29 @@ export class AiService {
       result.jerseyColors[defaultBaseColorId] = '#f5f5f7';
     }
 
+    const designBlueprint = result.designBlueprint || result.designDocument?.metadata?.designBlueprint;
+    const approvedPatternRegionIds = new Set(
+      (designBlueprint?.regionTreatments || [])
+        .filter((item: any) => item.primaryTreatment === 'pattern')
+        .map((item: any) => item.regionId),
+    );
+    const requestedPatterns = (result.patterns || []).flatMap((pattern: any) => {
+      const targets = pattern.targetMode === 'all'
+        ? Array.from(approvedPatternRegionIds)
+        : (pattern.targetPartIds || []).filter((regionId: string) => approvedPatternRegionIds.has(regionId));
+      if (!targets.length) return [];
+      return [{ ...pattern, targetMode: 'parts' as const, targetPartIds: targets }];
+    });
+    if ((result.patterns || []).length !== requestedPatterns.length) {
+      this.logger.log(`[AI Design][${taskId}] removed patterns that conflict with blueprint region treatments`);
+    }
     result.patterns = await this.traceStep(taskId, 'resolve/generate patterns', () =>
       this.resolveDesignPatterns(
-        result.patterns || [],
+        requestedPatterns,
         dto,
         actualRegionIds,
         taskId,
-        result.designBlueprint || result.designDocument?.metadata?.designBlueprint,
+        designBlueprint,
       ),
     );
 
@@ -1141,7 +1157,7 @@ export class AiService {
           description: region.description,
         }));
         const plannedRegions = await this.traceStep(taskId, 'Agent plan panel artwork', () =>
-          this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions),
+          this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions, designBlueprint),
         );
         const panelImages: Array<Record<string, unknown>> = [];
         const failedPanelRegions: Array<{ regionId: string; error: string }> = [];
@@ -1246,7 +1262,7 @@ export class AiService {
       'Use add_panel_overlay ONLY when the approved blueprint panelOverlayRequirements explicitly lists a required vector shape for that region. Otherwise do not call add_panel_overlay at all; the default is zero panel overlays. Geometric/diagonal/angular style language alone is not permission to create overlays. Use panelImages for complex or large decorative artwork, patterns only for genuinely repeating textures, and decals for independent emblems. Overlay points are normalized to the selected physical region bounding box from 0 to 1.',
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
-      'Use add_decal for each emblem and sponsor mark. Select a distinct real image slot returned by get_jersey_boundary and call validate_image_placement before placing it. Do not call generate_jersey_badge; the backend generates one image independently for every decal after planning.',
+      'Use at most TWO decals for the entire jersey. Usually create one primary team crest; add one secondary brand mark only if the customer explicitly supplied or requested that brand. Never invent sponsor logos, decorative stars, basketball icons, duplicate crests, or number badges just to fill slots. Numbers and names belong exclusively to editable text. Select a real image slot returned by get_jersey_boundary. The backend generates one image for each approved decal.',
       'The COLLAR base color is handled exactly like FRONT_BODY and sleeves through set_region_color({ regionId: "COLLAR", color }). The template boundary validates the physical region ID. Do not create a regionLayers entry for a plain collar recolor.',
       'A solid-color treatment on ANY existing garment area (front body, back body, sleeves, collar, hem or trim) must be implemented with the matching existing editable SVG color-control or region-color layer whenever the template exposes one. The chosen color is determined by the customer’s brief; there is NO fixed black-only rule for the back or any other area. Do not call ComfyUI just to produce a flat solid-color fill.',
       'Treat sleeves as short horizontal strips. If the brief asks for a solid sleeve color, set the corresponding existing sleeve/shoulder color control when available; if it asks for a small graphic, use a simple horizontal trim or restrained artwork adapted to the real sleeve bounds. Do not force sleeves to black or generate an image for a plain color fill.',
@@ -1356,7 +1372,7 @@ Given a design intent/concept described by a client, formulate a professional "D
 Return strict JSON only. No markdown.
 Do not include double quote characters inside string values unless they are valid JSON escapes.
 Keep every string value short and single-line.
-You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic elements, 0-8 decorative badge decal specifications when the design calls for them; use only purposeful, non-redundant placements, and 0-2 pattern specifications.
+You must recommend jersey colors, a Chinese colorsRationale, 0-2 typographic elements, 0-2 purposeful decorative badge decal specifications when genuinely needed; use only purposeful, non-redundant placements, and 0-2 pattern specifications.
 Do NOT invent typography coordinates. Assign each text element to the matching exact SVG text anchor using targetPathId: TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, or NUMBER_BACK. The backend calculates its canvas position from the SVG path bounds. Do NOT output leftRatio/topRatio.
 Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-bike.
 The garment productType is "${productType}".
@@ -1372,7 +1388,7 @@ Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest gr
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
 When targetMode is all, targetPartIds must be an empty array. When targetMode is parts, targetPartIds must be chosen only from semantic garment region IDs returned by get_jersey_boundary.
-Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale, removeBackground. Decide removeBackground per decal: set true only when the artwork should have no visible rectangular/solid backdrop (for example an isolated crest, mascot, emblem, or standalone mark on a plain white/near-white generated background); set false when a designed badge plate, shield fill, colored circle, gradient, texture, or other intentional background is part of the artwork and must be preserved. Do not blindly remove every white area: the frontend algorithm removes edge-connected light backgrounds, so use true only when that treatment is appropriate. Keep decals compact and professional: use scale between 0.25 and 0.55 (normally 0.35-0.45 for chest crests and small marks; only a primary team crest may approach 0.55). Never use scale above 0.65. The frontend already applies a conservative fit-to-canvas size. For a standard team basketball jersey, normally return 2-4 purposeful independent decals when the template provides suitable slots (for example: team crest, brand mark, sponsor/team badge, and a small back-neck mark); return only one when the customer explicitly requests a minimalist single-mark design. You may return up to 8 independent decals when justified by the brief. Give each decal a unique id and a distinct appropriate targetSlotId where possible; do not collapse several requested marks into one decal and do not duplicate the same mark across slots without a design reason. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom decal image generation: ${dto.generateCustomDecal ? 'ENABLED - backend will generate one independent image for every returned decal after planning' : 'DISABLED - return decal specifications only; do not generate images'}.
+Decals must include role, libraryKeyword, designIdea in Chinese, imagenPrompt, targetSlotId, scale, removeBackground. Decide removeBackground per decal: set true only when the artwork should have no visible rectangular/solid backdrop (for example an isolated crest, mascot, emblem, or standalone mark on a plain white/near-white generated background); set false when a designed badge plate, shield fill, colored circle, gradient, texture, or other intentional background is part of the artwork and must be preserved. Do not blindly remove every white area: the frontend algorithm removes edge-connected light backgrounds, so use true only when that treatment is appropriate. Keep decals compact and professional: use scale between 0.25 and 0.55 (normally 0.35-0.45 for chest crests and small marks; only a primary team crest may approach 0.55). Never use scale above 0.65. The frontend already applies a conservative fit-to-canvas size. For a standard team basketball jersey, normally return ONE primary team crest. Add at most ONE secondary mark only when it has a real identity or functional purpose and is supported by the customer brief. Never invent sponsor marks or decorative filler. Numbers and player names are editable typography, never decal artwork. Never exceed 2 decals. Give each decal a unique id and a distinct appropriate targetSlotId where possible; do not collapse several requested marks into one decal and do not duplicate the same mark across slots without a design reason. Choose targetSlotId only from the returned imageSlots IDs (LOGO_TEAM, LOGO_TOP_LEFT, LOGO_TOP_RIGHT, LOGO_BACK, LOGO_BOTTOM). Never invent logo coordinates or use leftRatio/topRatio. You may call search_jersey_assets to find reusable library artwork. Custom decal image generation: ${dto.generateCustomDecal ? 'ENABLED - backend will generate one independent image for every returned decal after planning' : 'DISABLED - return decal specifications only; do not generate images'}.
 The JSON shape must be:
 {
   "jerseyColors": {"COLOUR_BASE":"#hex","COLOUR_SECONDARY":"#hex","COLOUR_PRIMARY":"#hex"},
