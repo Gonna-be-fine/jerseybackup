@@ -277,7 +277,7 @@ export class JerseyDesignAgent {
         .map((item) => item.regionId),
     );
     const allowedRegions = availableRegions.filter(
-      (region) => supportedIds.has(region.id) && approvedPanelImageIds.has(region.id),
+      (region) => supportedIds.has(region.id) && (!blueprint || approvedPanelImageIds.has(region.id)),
     );
     if (!allowedRegions.length) {
       this.logger.log('Panel artwork planner skipped: blueprint approved no panel-image regions.');
