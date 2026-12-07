@@ -40,7 +40,15 @@ export class ComfyUiProvider implements OnModuleDestroy {
       this.logger.error(`[ComfyUI][${traceId}] REQUEST failed after ${Date.now() - startedAt}ms: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     } finally {
-      await this.releaseModelMemory(traceId);
+      // Keep FLUX loaded between requests by default. Unloading after every image
+      // forces the next request to reload model weights and can severely hurt throughput.
+      if (process.env.COMFYUI_UNLOAD_AFTER_GENERATION === 'true') {
+        await this.releaseModelMemory(traceId);
+      } else {
+        this.logger.log(
+          `[ComfyUI][${traceId}] SKIP release model memory (COMFYUI_UNLOAD_AFTER_GENERATION is not true)`,
+        );
+      }
     }
   }
 
