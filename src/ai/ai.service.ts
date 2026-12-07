@@ -1269,7 +1269,6 @@ export class AiService {
       const mutationToolNames = new Set([
         'set_region_color',
         'add_panel_overlay',
-        'set_collar_layers',
         'add_text',
         'add_pattern',
         'add_decal',
@@ -1335,9 +1334,6 @@ export class AiService {
         return `${pattern.id}: ${pattern.name || pattern.id}${pattern.category ? ` [${pattern.category}]` : ''}${keywords ? ` keywords(${keywords})` : ''}`;
       })
       .join('; ');
-    const colorPartsSummary = (dto.availableColorParts || [])
-      .map((part) => `${part.id}${part.name ? ` (${part.name})` : ''}`)
-      .join(', ');
     const physicalRegionIds = (templateBoundary.garmentRegions || []).map((region) => region.id);
 
     const systemInstruction = `You are a high-end athletic sportswear fashion designer.
@@ -1356,7 +1352,7 @@ Physical garment regions are a separate system. Use only semantic IDs returned b
 
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
-Use regionLayers only for additional special visual treatments on a physical region; never use it for a plain solid base-color change. A plain collar color belongs in jerseyColors under COLLAR.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
+Do not emit regionLayers for plain colors. Keep regionLayers reserved for future region-specific special artwork only when a supported asset/layer operation is available; current plain solid fills always belong in jerseyColors.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
 Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest graphics.
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
