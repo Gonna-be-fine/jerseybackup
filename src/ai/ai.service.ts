@@ -1260,7 +1260,7 @@ export class AiService {
         ].join('\n'),
         productType,
         undefined,
-        allowedColorIds.length ? allowedColorIds : undefined,
+        physicalRegionIds.length ? physicalRegionIds : undefined,
         traceId,
         ),
       );
@@ -1672,7 +1672,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     );
     if (
       !Object.keys(jerseyColors).length &&
-      (!allowedColorKeys || allowedColorKeys.has('COLOUR_BASE'))
+      (!allowedColorKeys.size || allowedColorKeys.has('COLOUR_BASE'))
     ) {
       jerseyColors.COLOUR_BASE = '#f5f5f7';
     }
