@@ -546,7 +546,7 @@ export class AiService {
       '',
       'Design brief:',
       JSON.stringify(savedResult.brief || {}),
-      'Do not create a different concept. Convert the selected image into practical editable colors, text, decals, non-repeating panelOverlays, repeating patterns and supported semantic region layers. For each majorPanelGraphic with normalizedPoints, create a corresponding panelOverlay for the matching front/back body region and preserve its sampled color and silhouette.',
+      'Do not create a different concept. Convert the selected image into practical editable colors, text, decals, panelImages, repeating patterns and supported semantic region layers. Use panelImages for large or complex major panel graphics. Use panelOverlays only for a simple, precisely defined vector shape that genuinely needs editable geometry; do not automatically convert every majorPanelGraphic into a panelOverlay. If no such shape is essential, return panelOverlays as an empty array.',
     ].join('\n');
 
     try {
@@ -1243,7 +1243,7 @@ export class AiService {
       'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
       'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
-      'Use add_panel_overlay for singular large shapes such as diagonal chest bands, chevrons and geometric color blocks. Points are normalized to the selected physical region bounding box from 0 to 1. Do not use patterns for one-off graphics.',
+      'Use add_panel_overlay ONLY when the approved blueprint panelOverlayRequirements explicitly lists a required vector shape for that region. Otherwise do not call add_panel_overlay at all; the default is zero panel overlays. Geometric/diagonal/angular style language alone is not permission to create overlays. Use panelImages for complex or large decorative artwork, patterns only for genuinely repeating textures, and decals for independent emblems. Overlay points are normalized to the selected physical region bounding box from 0 to 1.',
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use add_decal for each emblem and sponsor mark. Select a distinct real image slot returned by get_jersey_boundary and call validate_image_placement before placing it. Do not call generate_jersey_badge; the backend generates one image independently for every decal after planning.',
