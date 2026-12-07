@@ -126,6 +126,15 @@ export class AiService {
    * design agent repair concrete visual defects in the editable document.
    */
   async generateDesign(userId: number, dto: AiDesignDto) {
+    this.imageGenerationService.beginDesignRequest();
+    try {
+      return await this.generateDesignInternal(userId, dto);
+    } finally {
+      await this.imageGenerationService.endDesignRequest();
+    }
+  }
+
+  private async generateDesignInternal(userId: number, dto: AiDesignDto) {
     if (dto.workflow === 'concept') {
       return this.generateConceptWorkflow(userId, dto);
     }
