@@ -1666,14 +1666,17 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
             : 0.6,
         };
       }),
-      decals: result.decals.slice(0, 3).map((decal) => {
+      decals: result.decals.slice(0, 8).map((decal, index) => {
         const slot = boundaryData?.imageSlots?.find((item) => item.id === decal.targetSlotId);
         if (!slot) {
           throw new BadRequestException(`SVG logo slot "${decal.targetSlotId}" was not found in the active jersey template.`);
         }
         const viewBox = boundaryData?.viewBox;
+        const role = decal.role || 'primary_badge';
+        const generatedId = `${String(role).toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${index + 1}`;
         return {
-          role: decal.role || 'primary_badge',
+          id: String(decal.id || generatedId).slice(0, 40),
+          role,
           targetSlotId: slot?.id || undefined,
           libraryKeyword: decal.libraryKeyword || 'star',
           designIdea: decal.designIdea || '',
