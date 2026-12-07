@@ -287,8 +287,12 @@ export class JerseyDesignAgent {
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
         'You are a senior sportswear graphic designer planning independent 2D panel artwork assets.',
-        'The approved blueprint has already decided which regions may use panel images. You are NOT allowed to choose additional regions; only write precise image prompts for the approved regions.',
-        'Only select region IDs from the supplied template list AND explicitly approved for primaryTreatment=panel-image in the blueprint. Never invent IDs or change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
+        blueprint
+          ? 'The approved blueprint has already decided which regions may use panel images. You are NOT allowed to choose additional regions; only write precise image prompts for the approved regions.'
+          : 'No approved blueprint is available for this standalone panel-artwork request. Be conservative: choose at most one region only when the user explicitly requests complex panel artwork.',
+        blueprint
+          ? 'Only select region IDs from the supplied template list AND explicitly approved for primaryTreatment=panel-image in the blueprint. Never invent IDs or change garment construction, seams, panel geometry, neckline, armholes, or UV layout.'
+          : 'Only select region IDs from the supplied template list. Never invent IDs or change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
         'Return JSON only in this exact shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
         'Choose a region for generated artwork only when it needs a complex visual graphic or image texture. If a region only needs a solid color, do NOT select it for image generation; the main design agent must use the existing editable color-control or region-color layer instead. This rule applies to every region, including BACK_BODY and both sleeves. Never assume the back must be black; follow the exact customer palette.',
         'Maximum two regions. If the blueprint does not approve panel-image treatment for a region, it must not appear. Do not generate images merely to make the jersey look more detailed.',
