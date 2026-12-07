@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { JerseyDesignOutputSchema } from './jersey-design.schema';
+import { JerseyDesignBlueprintSchema } from './jersey-design-blueprint.schema';
 
 /**
  * Canonical, template-independent design payload.
@@ -40,6 +41,7 @@ export const JerseyDesignDocumentSchema = z.object({
   metadata: z.object({
     explanation: z.string().optional(),
     colorsRationale: z.string().optional(),
+    designBlueprint: JerseyDesignBlueprintSchema.optional(),
   }).default({}),
 });
 
