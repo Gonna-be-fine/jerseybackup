@@ -162,8 +162,8 @@ export class JerseyDesignStateService {
     const index = next.layers.decals.findIndex((item) => item.id === decal.id);
     if (index >= 0) next.layers.decals[index] = decal;
     else next.layers.decals.push(decal);
-    if (next.layers.decals.length > 20) {
-      throw new BadRequestException('A jersey design supports at most 20 decal layers.');
+    if (next.layers.decals.length > 2) {
+      throw new BadRequestException('A jersey design supports at most 2 purposeful decal layers.');
     }
     return this.parseDocument(next);
   }
