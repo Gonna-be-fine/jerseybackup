@@ -271,7 +271,7 @@ export class JerseyDesignAgent {
       'LEFT_SLEEVE',
       'RIGHT_SLEEVE',
     ]);
-    const approvedPanelImageIds = new Set(
+    const approvedPanelImageIds = new Set<string>(
       (blueprint?.regionTreatments || [])
         .filter((item) => item.primaryTreatment === 'panel-image')
         .map((item) => item.regionId),
