@@ -19,6 +19,7 @@ import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
+import { JerseyDesignBlueprintSchema, JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -261,6 +262,7 @@ export class JerseyDesignAgent {
   async planPanelImageRegions(
     userPrompt: string,
     availableRegions: Array<{ id: string; name?: string; description?: string }>,
+    blueprint?: JerseyDesignBlueprint,
   ): Promise<Array<{ regionId: string; prompt: string }>> {
     const supportedIds = new Set([
       'FRONT_BODY',
@@ -280,6 +282,7 @@ export class JerseyDesignAgent {
         'Maximum four regions. If the request is primarily color, text, number, or logo design and does not need large panel artwork, return an empty regions array.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
                 'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
+        'When a shared design blueprint is supplied, it is authoritative for concept, palette, geometry language, contrast, and visual hierarchy. Each region prompt must explicitly inherit the relevant parts of that blueprint; do not invent a new visual style.'
         'Sleeve regions are short, wide horizontal strips. A requested solid sleeve color must be handled as an editable color fill, not a generated image. Only if a complex graphic is explicitly needed, design it as a horizontal composition that spans the usable width; never shrink or repeat the torso composition there.',
         'For any generated sleeve graphic, account for its very wide, shallow aspect ratio and clipping bounds. Keep it visually subordinate to the body artwork.',
         'Never introduce an unrequested color family. Sleeve and collar colors must be selected from the exact palette established by the customer; do not output red/pink/orange when the brief specifies black, electric blue, silver and white. The collar must be treated as one continuous closed trim ring, not disconnected pieces.'
@@ -290,6 +293,9 @@ export class JerseyDesignAgent {
         '',
         'Customer design brief:',
         userPrompt,
+        '',
+        'SHARED DESIGN BLUEPRINT — follow this visual contract for every selected region:',
+        blueprint ? JSON.stringify(blueprint) : 'No structured blueprint supplied; infer conservatively from the customer brief.',
         '',
         'Return JSON only.',
       ].join('\\n')),
@@ -338,22 +344,21 @@ export class JerseyDesignAgent {
     return selected;
   }
 
-  async generateDesignPlan(userPrompt: string, traceId = 'untracked'): Promise<string> {
+  async generateDesignPlan(userPrompt: string, traceId = 'untracked'): Promise<JerseyDesignBlueprint> {
     const planStartedAt = Date.now();
-    this.logger.log(`[AI Design][${traceId}] START Zhipu design planning`);
+    this.logger.log(`[AI Design][${traceId}] START Zhipu structured design blueprint planning`);
     const response = await this.modelProvider.createChatModel().invoke([
       new SystemMessage([
-        'You are a senior sportswear creative director.',
-        'Create an actionable design plan before any garment editing begins.',
-        'Cover front, back, and relevant trim areas separately.',
-        'Specify the visual hierarchy, color roles, typography placement intent, major geometric graphics, and whether a subtle repeat texture or emblem is genuinely useful.',
-        'Treat collar, armhole binding, and hem trim as one coordinated trim system. Reuse colors already present in the main palette; do not introduce an unrelated accent color just to decorate the collar.',
-        'Keep the collar restrained and intentional: normally use the main body color or one established accent color, with at most one narrow secondary edge. Avoid a loud isolated collar color that has no visual echo elsewhere on the jersey.',
-        'Treat sleeves as small supporting areas. Their graphics must be simpler and lighter in visual weight than the front and back body artwork.',
-        'Respect the customer brief: do not add unrelated motifs or make a deliberately minimal design busy.',
-        'When the brief is simple, enrich it with a small number of purposeful details that improve polish and coherence.',
-        'Do not invent SVG IDs, coordinates, image slots, or geometry. The execution agent will inspect the real template and choose valid tools.',
-        'Return concise Chinese planning notes with concrete priorities and explain which elements are essential versus optional.',
+        'You are a senior sportswear creative director creating the single source of truth for a professional basketball jersey design.',
+        'Create a cohesive design blueprint BEFORE any editable garment layers or image assets are generated.',
+        'Make concrete art-direction decisions, not generic mood words. Define a recognizable design concept, restrained palette roles, visual language, front/back composition relationship, supporting sleeve treatment, coordinated collar/trim treatment, typography direction, graphic rules, material/texture rules, and things to avoid.',
+        'Front and back must feel like the same uniform system, not unrelated artworks. State how the main visual motif continues or echoes across both sides.',
+        'Prioritize professional sportswear hierarchy: team identity and numbers remain dominant and readable; secondary graphics support them; sleeves and trim remain subordinate.',
+        'Use only colors requested by the customer or clearly justified shades of those colors. Never invent an unrelated accent color.',
+        'Do not invent SVG IDs, coordinates, image slots, or garment geometry. This blueprint describes visual intent only.',
+        'Avoid generic phrases such as futuristic, dynamic, premium unless translated into concrete shapes, contrast, spacing, rhythm, and placement decisions.',
+        'Return JSON only in this exact structure: {"concept":"...","style":"...","palette":[{"role":"primary","color":"#10131C","usage":"..."}],"visualLanguage":["..."],"frontComposition":"...","backComposition":"...","sleeveTreatment":"...","trimTreatment":"...","typographyDirection":"...","graphicRules":["..."],"materialRules":["..."],"avoid":["..."]}.',
+        'Use 2-6 palette entries, 2-8 visualLanguage items, 2-8 graphicRules, up to 6 materialRules and up to 8 avoid items. All required descriptive fields must be non-empty.',
       ].join(' ')),
       new HumanMessage(userPrompt),
     ]);
@@ -367,9 +372,13 @@ export class JerseyDesignAgent {
             .join('')
             .trim()
         : '';
-    if (!text) throw new Error('Design planner returned an empty plan.');
-    this.logger.log(`[AI Design][${traceId}] DONE Zhipu design planning (${Date.now() - planStartedAt}ms), outputChars=${text.length}`);
-    return text;
+    const jsonText = this.extractFirstJsonObject(text);
+    if (!jsonText) {
+      throw new Error('Design planner did not return a structured JSON blueprint.');
+    }
+    const blueprint = JerseyDesignBlueprintSchema.parse(JSON.parse(jsonText));
+    this.logger.log(`[AI Design][${traceId}] DONE structured design blueprint planning (${Date.now() - planStartedAt}ms), palette=${blueprint.palette.length}, visualRules=${blueprint.graphicRules.length}`);
+    return blueprint;
   }
 
   /**
