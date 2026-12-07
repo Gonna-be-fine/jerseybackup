@@ -295,10 +295,14 @@ export class JerseyDesignAgent {
           : 'Only select region IDs from the supplied template list. Never invent IDs or change garment construction, seams, panel geometry, neckline, armholes, or UV layout.',
         'Return JSON only in this exact shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
         'Choose a region for generated artwork only when it needs a complex visual graphic or image texture. If a region only needs a solid color, do NOT select it for image generation; the main design agent must use the existing editable color-control or region-color layer instead. This rule applies to every region, including BACK_BODY and both sleeves. Never assume the back must be black; follow the exact customer palette.',
-        'Maximum two regions. If the blueprint does not approve panel-image treatment for a region, it must not appear. Do not generate images merely to make the jersey look more detailed.',
+        blueprint
+          ? 'Maximum two regions. If the blueprint does not approve panel-image treatment for a region, it must not appear. Do not generate images merely to make the jersey look more detailed.'
+          : 'Maximum one region for a standalone request. Do not generate images merely to make the jersey look more detailed.',
         'Each prompt must describe a standalone rectangular, edge-to-edge flat 2D artwork asset for that one region. No jersey mockup, garment silhouette, panel outline, text, numbers, logos, seams, or clothing.',
                 'Keep artwork direction and palette consistent across regions. Adapt each prompt to its target region aspect and visual role.',
-        'The shared design blueprint is authoritative for concept, palette, geometry language, contrast, visual hierarchy, and each region’s chosen treatment. Each prompt must inherit the approved composition and visual role. Do not invent a new visual style or add elements assigned to typography, decals, or patterns.',
+        blueprint
+          ? 'The shared design blueprint is authoritative for concept, palette, geometry language, contrast, visual hierarchy, and each region’s chosen treatment. Each prompt must inherit the approved composition and visual role. Do not invent a new visual style or add elements assigned to typography, decals, or patterns.'
+          : 'Keep the standalone artwork consistent with the supplied brief and restrained. Do not add elements assigned to typography, decals, or patterns.',
         'Sleeve regions are short, wide horizontal strips. A requested solid sleeve color must be handled as an editable color fill, not a generated image. Only if a complex graphic is explicitly needed, design it as a horizontal composition that spans the usable width; never shrink or repeat the torso composition there.',
         'For any generated sleeve graphic, account for its very wide, shallow aspect ratio and clipping bounds. Keep it visually subordinate to the body artwork.',
         'Never introduce an unrequested color family. Sleeve and collar colors must be selected from the exact palette established by the customer; do not output red/pink/orange when the brief specifies black, electric blue, silver and white. The collar must be treated as one continuous closed trim ring, not disconnected pieces.'
