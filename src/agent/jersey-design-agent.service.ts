@@ -336,7 +336,37 @@ export class JerseyDesignAgent {
       throw new Error('Panel artwork planner did not return valid JSON.');
     }
 
-    const parsed = JSON.parse(jsonText);
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (parseError) {
+      this.logger.warn('Panel artwork planner returned malformed JSON; requesting one JSON-only repair.');
+      const repairResponse = await this.modelProvider.createChatModel().invoke([
+        new SystemMessage([
+          'You repair malformed JSON for a sportswear panel-artwork planning response.',
+          'Return exactly one valid JSON object and nothing else.',
+          'Required shape: {"regions":[{"regionId":"FRONT_BODY","prompt":"..."}]}.',
+          'Preserve the original region IDs and prompt meaning. Do not add regions, text, typography, letters, numbers, logos, jersey mockups, or garment geometry.',
+          'If the original response cannot be repaired safely, return {"regions":[]}.',
+        ].join(' ')),
+        new HumanMessage(text),
+      ]);
+      const repairContent = repairResponse.content;
+      const repairText = typeof repairContent === 'string'
+        ? repairContent.trim()
+        : Array.isArray(repairContent)
+          ? repairContent
+              .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+              .map((part: any) => part.text)
+              .join('')
+              .trim()
+          : '';
+      const repairedJson = this.extractFirstJsonObject(repairText);
+      if (!repairedJson) {
+        throw new Error('Panel artwork planner JSON repair did not return a JSON object.');
+      }
+      parsed = JSON.parse(repairedJson);
+    }
     if (!Array.isArray(parsed.regions)) {
       throw new Error('Panel artwork planner response must contain a regions array.');
     }
