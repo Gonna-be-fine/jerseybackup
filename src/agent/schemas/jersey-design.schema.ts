@@ -34,7 +34,7 @@ const DecalSchema = z.object({
   libraryKeyword: z.string().max(100).optional(),
   designIdea: z.string().max(500),
   imagenPrompt: z.string().min(1).max(1000),
-  scale: z.number().positive().max(5),
+  scale: z.number().positive().max(1),
   leftRatio: z.number().min(0).max(1).optional(),
   topRatio: z.number().min(0).max(1).optional(),
   assetUrl: z.string().url().optional(),
