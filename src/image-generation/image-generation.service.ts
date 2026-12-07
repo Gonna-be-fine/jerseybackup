@@ -6,11 +6,27 @@ import { GeminiImageProvider } from './providers/gemini-image.provider';
 @Injectable()
 export class ImageGenerationService {
   private readonly logger = new Logger(ImageGenerationService.name);
+  private activeDesignRequests = 0;
 
   constructor(
     private readonly geminiProvider: GeminiImageProvider,
     private readonly comfyUiProvider: ComfyUiProvider,
   ) {}
+
+  beginDesignRequest(): void {
+    this.activeDesignRequests += 1;
+    this.logger.log(`[Image Generation] Active design requests=${this.activeDesignRequests}`);
+  }
+
+  async endDesignRequest(): Promise<void> {
+    this.activeDesignRequests = Math.max(0, this.activeDesignRequests - 1);
+    this.logger.log(`[Image Generation] Design request finished; active=${this.activeDesignRequests}`);
+    if (this.activeDesignRequests > 0) return;
+
+    const provider = (process.env.IMAGE_GENERATION_PROVIDER || 'gemini').toLowerCase();
+    if (provider !== 'comfyui') return;
+    await this.comfyUiProvider.releaseModelMemory();
+  }
 
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
     const traceId = randomUUID().slice(0, 8);
