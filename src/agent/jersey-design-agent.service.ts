@@ -19,7 +19,8 @@ import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
-import { JerseyDesignBlueprintSchema, JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
+import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
+import type { JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -335,9 +336,20 @@ export class JerseyDesignAgent {
         continue;
       }
       seen.add(item.regionId);
+      const blueprintContext = blueprint
+        ? [
+            'Uniform concept: ' + blueprint.concept,
+            'Style: ' + blueprint.style,
+            'Palette: ' + blueprint.palette.map((entry) => entry.role + ' ' + entry.color + ' (' + entry.usage + ')').join('; '),
+            'Visual language: ' + blueprint.visualLanguage.join(', '),
+            'Graphic rules: ' + blueprint.graphicRules.join('; '),
+          ].join('. ')
+        : '';
       selected.push({
         regionId: item.regionId,
-        prompt: item.prompt.trim().slice(0, 1000),
+        // Inject the shared design language deterministically instead of relying
+        // on the panel planner to remember every blueprint detail in its prose.
+        prompt: [blueprintContext, item.prompt.trim()].filter(Boolean).join('. ').slice(0, 1000),
       });
       if (selected.length === 4) break;
     }
