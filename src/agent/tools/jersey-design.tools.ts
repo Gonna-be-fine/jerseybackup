@@ -55,43 +55,7 @@ export class JerseyDesignTools {
       },
     );
 
-    const generateBadge = tool(
-      async ({ prompt, aspectRatio }) => {
-        const safePrompt = [
-          'Create a premium sportswear jersey badge/decal graphic.',
-          'Isolated centered artwork, clean silhouette, strong contrast, print-ready.',
-          'No jersey mockup, no garment, no surrounding scene, no watermark.',
-          prompt,
-        ].join(' ');
-        const dataUrl = await this.imageGenerationService.generateImage(
-          safePrompt,
-          aspectRatio,
-        );
-        const id = randomUUID();
-        const mimeType = dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png';
-        this.generatedAssets.set(id, { id, dataUrl, mimeType, prompt: safePrompt });
-        this.trimGeneratedAssets();
-        this.logger.log(`Generated jersey badge asset ${id}`);
-        return JSON.stringify({
-          assetId: id,
-          mimeType,
-          aspectRatio,
-          status: 'generated',
-          note: 'The image is attached to the design result by the backend. Do not reproduce its binary data.',
-        });
-      },
-      {
-        name: 'generate_jersey_badge',
-        description:
-          'Generate a new raster sportswear badge/decal image using the configured image provider (Gemini or ComfyUI). Only call when the user asks for a custom generated badge/decal or the design request explicitly requires one. Return an asset ID; the backend attaches the actual image to the final result.',
-        schema: z.object({
-          prompt: z.string().min(10).max(1200),
-          aspectRatio: z.enum(['1:1', '3:2', '2:3']).default('1:1'),
-        }),
-      },
-    );
-
-    return [searchAssets, generateBadge];
+    return [searchAssets];
   }
 
   consumeGeneratedAsset(id: string): GeneratedDesignAsset | undefined {
