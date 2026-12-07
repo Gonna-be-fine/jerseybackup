@@ -91,7 +91,7 @@ export const JerseyDesignOutputSchema = z.object({
   jerseyColors: z.record(z.string(), HexColorSchema),
   colorsRationale: z.string().max(1000).optional(),
   texts: z.array(TextElementSchema).max(24),
-  decals: z.array(DecalSchema).max(20),
+  decals: z.array(DecalSchema).max(8),
   patterns: z.array(PatternSchema).max(20),
   regionLayers: z.array(RegionLayersSchema).max(1).default([]),
   panelOverlays: z.array(PanelOverlaySchema).max(30).default([]),
