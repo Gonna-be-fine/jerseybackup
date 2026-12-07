@@ -198,7 +198,7 @@ export class JerseyDesignStateTools {
       },
       {
         name: 'remove_collar_layer',
-        description: 'Remove the single continuous COLLAR region color layer by exact ID. Prefer updating its fill with set_collar_layers rather than removing it.'
+        description: 'Remove the single continuous COLLAR region color layer by exact ID. Prefer updating its fill with set_collar_layers rather than removing it.',
         schema: z.object({ layerId: z.string().min(1).max(40) }),
       },
     );
