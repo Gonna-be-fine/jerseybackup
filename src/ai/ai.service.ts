@@ -1040,13 +1040,15 @@ export class AiService {
         .filter((item: any) => item.primaryTreatment === 'pattern')
         .map((item: any) => item.regionId),
     );
-    const requestedPatterns = (result.patterns || []).flatMap((pattern: any) => {
-      const targets = pattern.targetMode === 'all'
-        ? Array.from(approvedPatternRegionIds)
-        : (pattern.targetPartIds || []).filter((regionId: string) => approvedPatternRegionIds.has(regionId));
-      if (!targets.length) return [];
-      return [{ ...pattern, targetMode: 'parts' as const, targetPartIds: targets }];
-    });
+    const requestedPatterns = designBlueprint?.regionTreatments?.length
+      ? (result.patterns || []).flatMap((pattern: any) => {
+          const targets = pattern.targetMode === 'all'
+            ? Array.from(approvedPatternRegionIds)
+            : (pattern.targetPartIds || []).filter((regionId: string) => approvedPatternRegionIds.has(regionId));
+          if (!targets.length) return [];
+          return [{ ...pattern, targetMode: 'parts' as const, targetPartIds: targets }];
+        })
+      : (result.patterns || []);
     if ((result.patterns || []).length !== requestedPatterns.length) {
       this.logger.log(`[AI Design][${taskId}] removed patterns that conflict with blueprint region treatments`);
     }
@@ -1260,7 +1262,7 @@ export class AiService {
       'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
       'Use add_panel_overlay ONLY when the approved blueprint panelOverlayRequirements explicitly lists a required vector shape for that region. Otherwise do not call add_panel_overlay at all; the default is zero panel overlays. Geometric/diagonal/angular style language alone is not permission to create overlays. Use panelImages for complex or large decorative artwork, patterns only for genuinely repeating textures, and decals for independent emblems. Overlay points are normalized to the selected physical region bounding box from 0 to 1.',
-      'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
+      'The approved blueprint regionTreatments are binding: only regions marked primaryTreatment=pattern may receive patterns; regions marked panel-image or color-only must not receive patterns. Never combine panel-image and pattern on the same region. Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use at most TWO decals for the entire jersey. Usually create one primary team crest; add one secondary brand mark only if the customer explicitly supplied or requested that brand. Never invent sponsor logos, decorative stars, basketball icons, duplicate crests, or number badges just to fill slots. Numbers and names belong exclusively to editable text. Select a real image slot returned by get_jersey_boundary. The backend generates one image for each approved decal.',
       'The COLLAR base color is handled exactly like FRONT_BODY and sleeves through set_region_color({ regionId: "COLLAR", color }). The template boundary validates the physical region ID. Do not create a regionLayers entry for a plain collar recolor.',
