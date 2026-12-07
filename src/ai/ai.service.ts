@@ -777,6 +777,7 @@ export class AiService {
         'Compose the artwork for this target panel aspect ratio: ' + aspectRatio + '. Keep important visual elements away from the outermost 5% so cover fitting and clipping do not cut off the focal composition.',
         'Design brief:',
         dto.prompt,
+        'FINAL NON-NEGOTIABLE OUTPUT RULE: this image is a background graphic layer only. Absolutely no text, words, letters, numbers, initials, monograms, typography, captions, slogans, labels, pseudo-text, watermarks, logos, badges, or symbols that resemble lettering. The frontend renders all team names, player names, numbers and logos as separate editable layers. If the brief requests any wording, omit it from this image and preserve clean negative space for the editable text layer.',
       ].join(' ');
 
       const dataUrl = await this.traceStep(String(task.id), 'ComfyUI panel image generation', () =>
@@ -1091,9 +1092,12 @@ export class AiService {
           'Transparent background if supported; otherwise a clean plain white background.',
           'No jersey, no garment mockup, no model, no scene, no fabric texture, no extra logos, no watermark.',
           'The design must be a single standalone mark, centered, with crisp edges and a clear silhouette.',
+          'CRITICAL TYPOGRAPHY RULE: artwork is graphics-only. Do NOT render any text, words, letters, numbers, initials, monograms, typography, captions, slogans, labels, pseudo-text, or illegible glyph-like marks. All team names, player names, jersey numbers and lettering are rendered separately as editable text by the frontend.',
+          'Do not place any characters inside the emblem, even if the visual concept mentions a team identity or sports branding. Express identity only through abstract symbols, shapes and color.',
           'SHARED JERSEY DESIGN BLUEPRINT: ' + JSON.stringify(result.designBlueprint || result.designDocument?.metadata?.designBlueprint || {}),
-          'Use the exact palette roles, visual language, geometry style, contrast level and typography character from the shared blueprint. The decal must look like it belongs to this exact uniform system, not a generic unrelated sports logo.',
+          'Use the exact palette roles, visual language and geometry style from the shared blueprint. Ignore its typography direction for this image asset; typography is handled by editable text layers.',
           positionedDecal.imagenPrompt,
+          'FINAL NON-NEGOTIABLE OUTPUT RULE: pure graphic symbol only; absolutely no text, letters, numbers, monograms, pseudo-writing, watermark, or logo lettering.',
         ].join(' ');
         const dataUrl = await this.traceStep(taskId, `generate decal image ${index + 1}/${(result.decals || []).length} [${decal.id || decal.role}]`, () =>
           this.generateImageDataUrl(imagePrompt, '1:1'),
