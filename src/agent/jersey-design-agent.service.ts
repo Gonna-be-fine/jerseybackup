@@ -408,7 +408,43 @@ export class JerseyDesignAgent {
     if (!jsonText) {
       throw new Error('Design planner did not return a structured JSON blueprint.');
     }
-    const blueprint = JerseyDesignBlueprintSchema.parse(JSON.parse(jsonText));
+    const rawBlueprint = JSON.parse(jsonText) as Record<string, any>;
+
+    // Zhipu sometimes returns useful art direction but exceeds descriptive
+    // limits or adds incomplete/unsupported overlay suggestions. Normalize
+    // those optional fields instead of discarding the entire blueprint and
+    // silently falling back to the legacy design agent.
+    for (const [field, maxLength] of [
+      ['concept', 160],
+      ['style', 120],
+      ['frontComposition', 400],
+      ['backComposition', 400],
+      ['sleeveTreatment', 240],
+      ['trimTreatment', 240],
+      ['typographyDirection', 240],
+    ] as const) {
+      if (typeof rawBlueprint[field] === 'string') {
+        rawBlueprint[field] = rawBlueprint[field].trim().slice(0, maxLength);
+      }
+    }
+
+    const supportedOverlayRegions = new Set(['FRONT_BODY', 'BACK_BODY']);
+    rawBlueprint.panelOverlayRequirements = Array.isArray(rawBlueprint.panelOverlayRequirements)
+      ? rawBlueprint.panelOverlayRequirements
+          .filter((item: any) => item && supportedOverlayRegions.has(item.regionId))
+          .map((item: any) => ({
+            ...item,
+            description: typeof item.description === 'string' && item.description.trim()
+              ? item.description.trim().slice(0, 160)
+              : 'A restrained, precise vector accent shape',
+            rationale: typeof item.rationale === 'string' && item.rationale.trim()
+              ? item.rationale.trim().slice(0, 160)
+              : 'Required as a precise editable vector detail',
+          }))
+          .slice(0, 6)
+      : [];
+
+    const blueprint = JerseyDesignBlueprintSchema.parse(rawBlueprint);
     this.logger.log(`[AI Design][${traceId}] DONE structured design blueprint planning (${Date.now() - planStartedAt}ms), palette=${blueprint.palette.length}, visualRules=${blueprint.graphicRules.length}`);
     return blueprint;
   }
