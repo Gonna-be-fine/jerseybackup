@@ -68,28 +68,6 @@ export class JerseyDesignStateTools {
       },
     );
 
-    const addCollarLayers = tool(
-      async ({ layers }) => {
-        const next = this.state.upsertRegionLayers(context.getDocument(), {
-          regionId: 'COLLAR',
-          layers,
-        });
-        context.setDocument(next);
-        return JSON.stringify({ updated: true, regionId: 'COLLAR', layerCount: layers.length });
-      },
-      {
-        name: 'set_collar_layers',
-        description: 'Set the COLLAR color as ONE continuous full-size overlay on the template’s closed collar path. The collar must remain a connected ring with no isolated center gap or separate patch. Use exactly one layer with scale 1.0; choose a color already in the approved jersey palette.',
-        schema: z.object({
-          layers: z.array(z.object({
-            id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
-            fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
-            scale: z.literal(1),
-          })).length(1),
-        }),
-      },
-    );
-
     const removeLayer = tool(
       async ({ layerId }) => {
         const next = this.state.removeLayer(context.getDocument(), layerId);
@@ -190,19 +168,6 @@ export class JerseyDesignStateTools {
     );
 
 
-    const removeCollarLayer = tool(
-      async ({ layerId }) => {
-        const next = this.state.removeRegionLayer(context.getDocument(), 'COLLAR', layerId);
-        context.setDocument(next);
-        return JSON.stringify({ updated: true, regionId: 'COLLAR', layerId });
-      },
-      {
-        name: 'remove_collar_layer',
-        description: 'Remove the single continuous COLLAR region color layer by exact ID. Prefer updating its fill with set_collar_layers rather than removing it.',
-        schema: z.object({ layerId: z.string().min(1).max(40) }),
-      },
-    );
-
-    return [getState, setColor, addOverlay, addCollarLayers, addText, addPattern, addDecal, removeLayer, removeCollarLayer];
+    return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
   }
 }
