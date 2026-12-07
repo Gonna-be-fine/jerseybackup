@@ -1010,9 +1010,11 @@ export class AiService {
     const allowedColorIds = new Set(
       (dto.availableColorParts || []).map((part) => part.id),
     );
-    const allowedColorKeys = allowedColorIds.size
-      ? allowedColorIds
-      : new Set([...Object.keys(COLOR_REGION_METADATA), ...actualRegionIds]);
+    const allowedColorKeys = new Set([
+      ...allowedColorIds,
+      ...actualRegionIds,
+      ...Object.keys(COLOR_REGION_METADATA),
+    ]);
     result.jerseyColors = Object.fromEntries(
       Object.entries(result.jerseyColors || {}).filter(([colorId]) =>
         allowedColorKeys.has(colorId),
@@ -1198,6 +1200,7 @@ export class AiService {
       this.jerseyDesignAgent.getTemplateBoundary(productType),
     );
     const allowedColorIds = (dto.availableColorParts || []).map((part) => part.id);
+    const physicalRegionIds = (boundary.garmentRegions || []).map((region) => region.id);
     const availablePatterns = (dto.availablePatterns || []).map((pattern) => ({
       id: pattern.id,
       name: pattern.name || pattern.id,
@@ -1225,19 +1228,19 @@ export class AiService {
       'You MUST make all design changes by calling the provided design-state tools. Never output JSON, SVG, path data, or a proposed document in your final response.',
       'First call get_design_state and get_jersey_boundary. Inspect the real template before editing.',
       'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
-      'Color-control IDs such as COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY and COLOUR_HEM are editable SVG fill groups, NOT physical garment regions. Use set_region_color only with IDs listed here: ' + (allowedColorIds.join(', ') || 'known controls exposed by the tool') + '.',
+      'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
       'Use add_panel_overlay for singular large shapes such as diagonal chest bands, chevrons and geometric color blocks. Points are normalized to the selected physical region bounding box from 0 to 1. Do not use patterns for one-off graphics.',
       'Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use add_decal for each emblem and sponsor mark. Select a distinct real image slot returned by get_jersey_boundary and call validate_image_placement before placing it. Do not call generate_jersey_badge; the backend generates one image independently for every decal after planning.',
-      'Do not use set_collar_layers for nested/inset decoration. If the collar needs recoloring, use exactly one set_collar_layers entry with scale 1.0 so it covers the complete closed COLLAR path as one continuous ring; choose only a color from the customer’s approved palette. Never leave an isolated center gap or black patch.',
+      'The COLLAR base color is handled exactly like FRONT_BODY and sleeves through set_region_color({ regionId: "COLLAR", color }). The template boundary validates the physical region ID. Do not create a regionLayers entry for a plain collar recolor.',
       'A solid-color treatment on ANY existing garment area (front body, back body, sleeves, collar, hem or trim) must be implemented with the matching existing editable SVG color-control or region-color layer whenever the template exposes one. The chosen color is determined by the customer’s brief; there is NO fixed black-only rule for the back or any other area. Do not call ComfyUI just to produce a flat solid-color fill.',
       'Treat sleeves as short horizontal strips. If the brief asks for a solid sleeve color, set the corresponding existing sleeve/shoulder color control when available; if it asks for a small graphic, use a simple horizontal trim or restrained artwork adapted to the real sleeve bounds. Do not force sleeves to black or generate an image for a plain color fill.',
       'Do not generate a panel image for any region merely to create a solid color. Set that region to the exact requested solid color using its existing editable color control/layer. This applies equally to BACK_BODY, FRONT_BODY, LEFT_SLEEVE, RIGHT_SLEEVE, COLLAR and trim. The back is NOT required to be black: follow the customer’s requested color. Generate an image only for complex artwork that cannot be represented as a solid fill, editable geometric overlay or repeat pattern.',
       'Keep all text and numbers visually clear of panel overlays: place text in clean negative space, never let a diagonal sash cross through the team name or jersey number. Use one consistent high-contrast typography palette for front and back.',
       'Respect the exact customer palette. Do not introduce red, pink, orange, gold or any other unrequested color family when the brief specifies black, electric blue, silver and white. Reuse those colors consistently for body, sleeves, collar, text and trim. Current color values: ' + JSON.stringify(dto.currentColors || {}) + '.',
-      'Supported color-control IDs from the frontend: ' + (allowedColorIds.join(', ') || 'not supplied; do not invent IDs') + '.',
+      'Supported physical color region IDs from the actual template: ' + (physicalRegionIds.join(', ') || 'none') + '. Use only these IDs for set_region_color.',
       'Authoritative template summary: ' + JSON.stringify(boundarySummary),
       'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
       'Make a coherent complete design, but avoid unnecessary layers. Use stable lowercase IDs for every text, decal, pattern and overlay. Finish with a concise Chinese explanation of the design decisions.',
@@ -1335,6 +1338,7 @@ export class AiService {
     const colorPartsSummary = (dto.availableColorParts || [])
       .map((part) => `${part.id}${part.name ? ` (${part.name})` : ''}`)
       .join(', ');
+    const physicalRegionIds = (templateBoundary.garmentRegions || []).map((region) => region.id);
 
     const systemInstruction = `You are a high-end athletic sportswear fashion designer.
 Given a design intent/concept described by a client, formulate a professional "Design Catalog Sketch Proposal".
@@ -1347,12 +1351,12 @@ Fonts must be one of: American Captain, Athletic, Komikazoom, Hardsign, summber-
 The garment productType is "${productType}".
 Physical garment regions are defined ONLY by the pure SVG template. You MUST inspect them with get_jersey_boundary. Color-control IDs such as COLOUR_* are editable fill groups, not physical garment panels; never use them as semantic region geometry.
 Authoritative SVG template anchors (already parsed from the real boundary file): ${JSON.stringify(templateAnchorSummary)}. Use only these exact text path IDs and logo slot IDs. The backend will calculate final coordinates from their bounds. You may call get_jersey_boundary for additional details. Use only semantic IDs returned by that tool. When you need the exact outline of a region to plan a detailed overlay or clip, call get_garment_region for that one region; do not request every region's geometry. For any proposed decal placement, call validate_image_placement and revise invalid placements.
-IMPORTANT: jerseyColors is for the frontend's editable SVG color-control IDs, NOT physical garment panel IDs. Use ONLY these exact IDs from availableColorParts: ${colorPartsSummary || 'COLOUR_BASE, COLOUR_SECONDARY, COLOUR_PRIMARY, COLOUR_HEM'}. These IDs correspond to the SVG color-fill groups and may represent stripes, shoulder areas, sleeves, or other composite artwork. Do not infer physical panel geometry from their names. Use current color values as context: ${JSON.stringify(dto.currentColors || {})}. Never invent a color-control ID. Never introduce an unrequested color family; when the customer specifies black, electric blue, silver and white, all garment regions and typography must stay within those colors. Do not let a diagonal overlay cross team names or numbers. Sleeves are short horizontal strips: prefer existing sleeve color controls and horizontal trim; do not generate a torso-style graphic for them. Do not generate a back panel image for a plain solid base color or subtle repeat texture.
+IMPORTANT: jerseyColors stores plain solid base colors keyed by physical region IDs from the actual template. Use ONLY these exact IDs: ${physicalRegionIds.join(', ') || 'none'}. This includes COLLAR when present. Do not use legacy COLOUR_* IDs as physical regions. Use current color values as context: ${JSON.stringify(dto.currentColors || {})}. Never invent a region ID or color family; when the customer specifies black, electric blue, silver and white, all garment regions and typography must stay within those colors. Do not let a diagonal overlay cross team names or numbers. Sleeves are short horizontal strips: set their plain base color with the corresponding physical region ID; do not generate a torso-style graphic for them. Do not generate a back panel image for a plain solid base color or subtle repeat texture.
 Physical garment regions are a separate system. Use only semantic IDs returned by get_jersey_boundary for patterns.targetPartIds and regionLayers. Never put COLOUR_* IDs into targetPartIds.
 
 Primary text already on garment: ${dto.primaryText || 'none'}.
 Available reusable preset patterns: ${patternSummary || 'none, AI may choose generated_svg when a custom repeat pattern is needed'}.
-Use regionLayers only when the collar needs a deliberate recolor. COLLAR is one continuous closed trim path: create exactly ONE full-size layer with scale 1.0, using a color from the customer’s selected palette. Never create nested inset layers or leave a disconnected center patch.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
+Use regionLayers only for additional special visual treatments on a physical region; never use it for a plain solid base-color change. A plain collar color belongs in jerseyColors under COLLAR.\nUse patterns for repeating body textures such as camo, stripes, lightning textures, geometry, mesh, halftone, or subtle all-over motifs.
 Use decals for badges, mascots, crests, emblems, sponsors, and symbolic chest graphics.
 Patterns must include source, patternId when using source preset, libraryKeyword, brief, designIdea in Chinese, targetMode, targetPartIds, scale, angle, opacity, offsetX, offsetY, patternColor, bgColorMode.
 If a custom repeat texture is required and presets are not a good match, use source generated_svg.
@@ -1660,11 +1664,14 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
       throw new BadRequestException('AI 返回的设计结构不完整');
     }
 
-    const allowedColorKeys = allowedColorIds || allowedRegionIds;
+    const allowedColorKeys = new Set([
+      ...(allowedColorIds || []),
+      ...(allowedRegionIds || []),
+    ]);
     const jerseyColors = Object.fromEntries(
       Object.entries(result.jerseyColors).filter(([colorId, color]) =>
         this.isHexColor(String(color)) &&
-        (!allowedColorKeys || allowedColorKeys.has(colorId)),
+        (!allowedColorKeys.size || allowedColorKeys.has(colorId)),
       ),
     );
     if (
