@@ -10,6 +10,7 @@ import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-document.schema';
+import { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-blueprint.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
@@ -657,7 +658,11 @@ export class AiService {
       }));
 
       const plannedRegions = await this.traceStep(String(task.id), 'Agent plan artwork regions', () =>
-        this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions),
+        this.jerseyDesignAgent.planPanelImageRegions(
+            dto.prompt,
+            availableRegions,
+            result.designBlueprint || result.designDocument?.metadata?.designBlueprint,
+          ),
       );
 
       if (!plannedRegions.length) {
@@ -1062,6 +1067,8 @@ export class AiService {
           'Transparent background if supported; otherwise a clean plain white background.',
           'No jersey, no garment mockup, no model, no scene, no fabric texture, no extra logos, no watermark.',
           'The design must be a single standalone mark, centered, with crisp edges and a clear silhouette.',
+          'SHARED JERSEY DESIGN BLUEPRINT: ' + JSON.stringify(result.designBlueprint || result.designDocument?.metadata?.designBlueprint || {}),
+          'Use the exact palette roles, visual language, geometry style, contrast level and typography character from the shared blueprint. The decal must look like it belongs to this exact uniform system, not a generic unrelated sports logo.',
           positionedDecal.imagenPrompt,
         ].join(' ');
         const dataUrl = await this.traceStep(taskId, `generate decal image ${index + 1}/${(result.decals || []).length} [${decal.id || decal.role}]`, () =>
@@ -1248,15 +1255,15 @@ export class AiService {
 
     try {
       const customerRequest = 'Customer design request:\n' + dto.prompt;
-      const designPlan = await this.traceStep(traceId, 'design plan / Zhipu', () => this.jerseyDesignAgent.generateDesignPlan(customerRequest, traceId));
+      const designPlan = await this.traceStep(traceId, 'design blueprint / Zhipu', () => this.jerseyDesignAgent.generateDesignPlan(customerRequest, traceId));
       const agentResult = await this.traceStep(traceId, 'design execution / Agent', () =>
         this.jerseyDesignAgent.generateDesignDocument(
         systemPrompt,
         [
           customerRequest,
           '',
-          'APPROVED DESIGN PLAN — follow this plan while preserving the customer request:',
-          designPlan,
+          'APPROVED STRUCTURED DESIGN BLUEPRINT — this is the shared visual contract. Follow it for every color, text, overlay, pattern and decal decision:',
+          JSON.stringify(designPlan, null, 2),
         ].join('\n'),
         productType,
         undefined,
@@ -1282,6 +1289,7 @@ export class AiService {
         metadata: {
           ...finalDocument.metadata,
           explanation: finalDocument.metadata.explanation || combinedAgentResult.text,
+          designBlueprint: designPlan,
         },
       });
 
@@ -1294,6 +1302,7 @@ export class AiService {
         regionLayers: designDocument.layers.regionLayers,
         panelOverlays: designDocument.layers.panelOverlays,
         explanation: designDocument.metadata.explanation || combinedAgentResult.text,
+        designBlueprint: designPlan,
         designDocument,
         _actualRegionIds: Array.from(actualRegionIds),
         _generatedAssets: combinedAgentResult.generatedAssets,
