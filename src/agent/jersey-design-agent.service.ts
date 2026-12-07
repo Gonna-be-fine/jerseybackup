@@ -522,7 +522,7 @@ export class JerseyDesignAgent {
       }
     }
 
-    this.logger.log(`[AI Design][${traceId}] DONE Agent document execution total=${Date.now() - agentStartedAt}ms modelRounds=${modelRound} toolCalls=${toolResults.length} successfulMutations=${toolResults.filter((item) => item.name && ['set_region_color', 'add_panel_overlay', 'set_collar_layers', 'add_text', 'add_pattern', 'add_decal'].includes(item.name)).length}`);
+    this.logger.log(`[AI Design][${traceId}] DONE Agent document execution total=${Date.now() - agentStartedAt}ms modelRounds=${modelRound} toolCalls=${toolResults.length} successfulMutations=${toolResults.filter((item) => item.name && ['set_region_color', 'add_panel_overlay', 'add_text', 'add_pattern', 'add_decal'].includes(item.name)).length}`);
     return { text, toolResults, generatedAssets, designDocument: currentDocument };
   }
 
