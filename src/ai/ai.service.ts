@@ -1035,7 +1035,13 @@ export class AiService {
     }
 
     result.patterns = await this.traceStep(taskId, 'resolve/generate patterns', () =>
-      this.resolveDesignPatterns(result.patterns || [], dto, actualRegionIds, taskId),
+      this.resolveDesignPatterns(
+        result.patterns || [],
+        dto,
+        actualRegionIds,
+        taskId,
+        result.designBlueprint || result.designDocument?.metadata?.designBlueprint,
+      ),
     );
 
     // Generate one independent image for every decal and persist it before
@@ -1817,6 +1823,7 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
     dto: AiDesignDto,
     inferredPartIds: Set<string> = new Set(),
     traceId = 'untracked',
+    blueprint?: JerseyDesignBlueprint,
   ): Promise<DesignPatternPlan[]> {
     if (!Array.isArray(patterns) || !patterns.length) {
       return [];
@@ -1859,9 +1866,17 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
         try {
           const patternStartedAt = Date.now();
           this.logger.log(`[AI Design][${traceId}] START SVG pattern generation brief="${normalized.brief.slice(0, 80)}"`);
+          const blueprintContext = blueprint
+            ? [
+                'Uniform concept: ' + blueprint.concept,
+                'Style: ' + blueprint.style,
+                'Visual language: ' + blueprint.visualLanguage.join(', '),
+                'Graphic rules: ' + blueprint.graphicRules.join('; '),
+              ].join('. ')
+            : '';
           const generated = await this.svgPatternPipeline.generate({
             brief: normalized.brief,
-            designIdea: normalized.designIdea,
+            designIdea: [blueprintContext, normalized.designIdea].filter(Boolean).join('. '),
             productType: dto.productType || 'sportswear',
             patternColor: normalized.patternColor,
           });
