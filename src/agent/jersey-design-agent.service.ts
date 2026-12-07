@@ -382,7 +382,7 @@ export class JerseyDesignAgent {
     userPrompt: string,
     productType: string,
     initialDocument?: JerseyDesignDocument,
-    _allowedColorControlIds?: string[],
+    _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
   ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
     const agentStartedAt = Date.now();
