@@ -1087,17 +1087,22 @@ export class AiService {
         continue;
       }
       try {
+        const decalBlueprint = result.designBlueprint || result.designDocument?.metadata?.designBlueprint;
+        const decalPalette = decalBlueprint?.palette?.map((entry: any) => ({
+          role: entry.role,
+          color: entry.color,
+        })) || [];
         const imagePrompt = [
-          'Create one premium, print-ready sportswear decal graphic as isolated artwork.',
-          'Transparent background if supported; otherwise a clean plain white background.',
-          'No jersey, no garment mockup, no model, no scene, no fabric texture, no extra logos, no watermark.',
-          'The design must be a single standalone mark, centered, with crisp edges and a clear silhouette.',
-          'TYPOGRAPHY IS ALLOWED IN DECAL CRESTS: intentionally designed lettering may be part of the emblem, including team initials, monograms, short team-name lettering, badge text, and identity numbers when they are part of the requested crest concept. Make any lettering deliberate, clean, and legible as part of the badge composition.',
-          'Do not add unrelated slogans, captions, random words, pseudo-text, illegible glyphs, or watermarks. Do not independently repeat the jersey team name, player name, or jersey number as a separate text element unless the brief explicitly asks for that wording or number to appear inside the crest.',
-          'SHARED JERSEY DESIGN BLUEPRINT: ' + JSON.stringify(result.designBlueprint || result.designDocument?.metadata?.designBlueprint || {}),
-          'Use the exact palette roles, visual language, geometry style, and relevant typography direction from the shared blueprint. Typography may be integrated into the crest when it supports the team identity; keep standalone jersey lettering and player details as separate editable text layers unless explicitly requested inside the crest.',
-          positionedDecal.imagenPrompt,
-          'FINAL OUTPUT RULE: create one cohesive standalone team crest. Intentional, legible crest lettering and monograms are allowed; exclude unrelated text, pseudo-writing, watermarks, and accidental duplicate jersey/player text.',
+          'Create ONE isolated, standalone sportswear emblem/decal asset on a square digital canvas. The output is the decal artwork itself, not a picture of a jersey or a product wearing the decal.',
+          'SUBJECT: ' + (positionedDecal.designIdea || positionedDecal.role || 'team crest'),
+          'Use a centered emblem composition occupying approximately 60-75% of the square canvas, with a clean silhouette and generous empty margin around it.',
+          'The emblem may be a shield, crest, patch, monogram, mascot head, or other single independent team mark when requested. It must remain a self-contained graphic object that could be placed onto a garment as a separate decal.',
+          'ABSOLUTELY DO NOT draw a jersey, shirt, basketball uniform, vest, clothing silhouette, garment outline, torso, sleeves, neckline, armholes, hem, seams, stitches, mannequin, person wearing clothing, folded apparel, apparel mockup, front/back product view, or any complete garment. Do not make the emblem itself shaped like a full shirt.',
+          'Transparent background if supported; otherwise a clean plain white background. No scene, no fabric texture, no product photography, no perspective, no cast shadow, no watermark, and no unrelated second logo.',
+          'Intentional, legible lettering is allowed INSIDE THE EMBLEM when requested: team initials, monograms, short team-name lettering, badge text, and identity numbers. Do not add unrelated slogans, captions, random words, pseudo-text, or illegible glyphs. Do not independently repeat the jersey team name, player name, or jersey number unless the decal brief explicitly requests it inside the emblem.',
+          'Use only this restrained jersey palette when appropriate: ' + JSON.stringify(decalPalette) + '. Do not copy the full garment composition or any panel artwork into the decal.',
+          'Decal-specific design brief: ' + positionedDecal.imagenPrompt,
+          'FINAL OUTPUT RULE: one isolated emblem/decal only, centered on a plain square canvas. No garment, no clothing, no jersey mockup, no person, no full uniform, and no surrounding product scene. The result must be usable as a transparent or white-background image layer placed independently onto an existing jersey template.',
         ].join(' ');
         const dataUrl = await this.traceStep(taskId, `generate decal image ${index + 1}/${(result.decals || []).length} [${decal.id || decal.role}]`, () =>
           this.generateImageDataUrl(imagePrompt, '1:1'),
