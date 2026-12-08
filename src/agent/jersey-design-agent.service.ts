@@ -311,12 +311,14 @@ export class JerseyDesignAgent {
         'Available physical regions from the actual SVG template:',
         JSON.stringify(allowedRegions),
         '',
-        'Customer design brief:',
-        userPrompt,
+        blueprint
+          ? 'Approved abstract art direction (the only design context available to this planner): ' + JSON.stringify({
+              palette: blueprint.palette.map((entry) => ({ role: entry.role, color: entry.color })),
+              visualLanguage: blueprint.visualLanguage.filter((item) => !/(text|letter|number|logo|crest|badge|emblem|icon|mascot|character|symbol|team|jersey|shirt|uniform|player|sponsor|brand)/i.test(item)).slice(0, 6),
+            })
+          : 'Standalone abstract-art request: ' + userPrompt,
         '',
-        'SHARED DESIGN BLUEPRINT — follow this visual contract for every selected region:',
-        blueprint ? JSON.stringify(blueprint) : 'No structured blueprint supplied; infer conservatively from the customer brief.',
-        '',
+        'Do not infer or add any team identity, typography, numbers, logos, badges, icons, mascots, objects, or recognizable symbols.',
         'Return JSON only.',
       ].join('\\n')),
     ]);
@@ -387,18 +389,18 @@ export class JerseyDesignAgent {
       seen.add(item.regionId);
       const blueprintContext = blueprint
         ? [
-            'Uniform concept: ' + blueprint.concept,
-            'Style: ' + blueprint.style,
-            'Palette: ' + blueprint.palette.map((entry) => entry.role + ' ' + entry.color + ' (' + entry.usage + ')').join('; '),
-            'Visual language: ' + blueprint.visualLanguage.join(', '),
-            'Graphic rules: ' + blueprint.graphicRules.join('; '),
-          ].join('. ')
+            'Abstract sportswear background palette: ' + blueprint.palette.map((entry) => entry.role + ' ' + entry.color).join('; '),
+            'Abstract visual language: ' + blueprint.visualLanguage
+              .filter((value) => !/(text|letter|number|logo|crest|badge|emblem|icon|mascot|character|symbol|team|jersey|shirt|uniform|player|sponsor|brand)/i.test(value))
+              .slice(0, 6)
+              .join(', '),
+          ].filter(Boolean).join('. ')
         : '';
       selected.push({
         regionId: item.regionId,
-        // Inject the shared design language deterministically instead of relying
-        // on the panel planner to remember every blueprint detail in its prose.
-        prompt: [blueprintContext, item.prompt.trim()].filter(Boolean).join('. ').slice(0, 1000),
+        // Only pass abstract palette and non-symbolic visual language downstream.
+        // Team identity, typography, decals, and the full garment brief are excluded.
+        prompt: [blueprintContext, item.prompt.trim()].filter(Boolean).join('. ').slice(0, 700),
       });
       if (selected.length === 4) break;
     }
