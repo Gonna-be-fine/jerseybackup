@@ -271,7 +271,12 @@ export class JerseyDesignAgent {
     boundary: any,
   ): unknown {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-    const source = input as Record<string, any>;
+    const root = input as Record<string, any>;
+    // Some planner responses wrap the actual plan in { schemaVersion, designPlan }.
+    // Normalize the inner plan while preserving the wrapper's schema version.
+    const source = root.designPlan && typeof root.designPlan === 'object' && !Array.isArray(root.designPlan)
+      ? { ...root.designPlan, schemaVersion: root.schemaVersion ?? root.designPlan.schemaVersion }
+      : root;
 
     // Keep already canonical plans intact.
     if (source.concept && source.visualSystem && source.productType) return source;
@@ -374,8 +379,17 @@ export class JerseyDesignAgent {
       };
     });
 
-    for (const [index, item] of (Array.isArray(source.identityElements) ? source.identityElements : []).entries()) {
-      if (item?.type === 'text') {
+    const sourceIdentityElements = [
+      ...(Array.isArray(source.identityElements) ? source.identityElements : []),
+      ...source.regions.flatMap((region: any) =>
+        Array.isArray(region?.identityElements)
+          ? region.identityElements.map((item: any) => ({ ...item, __regionId: region.regionId }))
+          : [],
+      ),
+    ];
+
+    for (const [index, item] of sourceIdentityElements.entries()) {
+      if (item?.type === 'text' || item?.kind === 'text') {
         const targetPathId = item.targetPath || item.pathId || item.targetPathId;
         const templatePath = typeof targetPathId === 'string' ? actualTextPaths.get(targetPathId) : undefined;
         if (!templatePath) continue;
@@ -404,24 +418,30 @@ export class JerseyDesignAgent {
           placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
           typographyIntent: (styleDescription || 'Professional athletic display typography.').slice(0, 300),
         });
-      } else if (item?.type === 'image' || item?.type === 'decal') {
+      } else if (item?.type === 'image' || item?.type === 'decal' || item?.kind === 'badge' || item?.kind === 'decal') {
         addDecal(
-          item.targetImageSlot || item.targetSlotId,
-          item.brief || item.content || item.assetDescription,
+          item.targetImageSlot || item.targetSlotId || item.imageSlotId,
+          item.brief || item.description || item.content || item.assetDescription,
           item.placement,
           index + 1,
         );
       }
     }
 
-    const conceptSummary = typeof source.conceptSummary === 'string'
-      ? source.conceptSummary
-      : typeof source.designName === 'string' ? source.designName : '';
+    const conceptSummary = typeof source.designConcept === 'string'
+      ? source.designConcept
+      : typeof source.conceptSummary === 'string'
+        ? source.conceptSummary
+        : typeof source.conceptName === 'string'
+          ? source.conceptName
+          : typeof source.designName === 'string' ? source.designName : '';
     const trimNotes = typeof source.trimSystem?.summary === 'string'
       ? source.trimSystem.summary
-      : typeof source.trimAndFinishing?.notes === 'string'
-        ? source.trimAndFinishing.notes
-        : '';
+      : typeof source.trimAndFinishes === 'string'
+        ? source.trimAndFinishes
+        : typeof source.trimAndFinishing?.notes === 'string'
+          ? source.trimAndFinishing.notes
+          : '';
     const typographyStyles = identityElements
       .filter((item) => item.type === 'text')
       .map((item) => item.typographyIntent)
@@ -431,7 +451,9 @@ export class JerseyDesignAgent {
       schemaVersion: 1,
       productType: boundary.productType,
       concept: {
-        name: typeof source.designName === 'string' ? source.designName : 'Untitled garment design',
+        name: typeof source.conceptName === 'string'
+          ? source.conceptName
+          : typeof source.designName === 'string' ? source.designName : 'Untitled garment design',
         designPhilosophy: conceptSummary || 'A cohesive garment design based on the customer brief.',
       },
       visualSystem: {
