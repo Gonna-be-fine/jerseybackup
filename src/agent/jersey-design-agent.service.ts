@@ -268,142 +268,160 @@ export class JerseyDesignAgent {
    */
   private normalizeGarmentDesignPlanOutput(
     input: unknown,
-    templateProductType: string,
+    boundary: Awaited<ReturnType<JerseyDesignAgent['getTemplateBoundary']>>,
   ): unknown {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
     const source = input as Record<string, any>;
 
-    // Accept the canonical format unchanged when the model follows the contract.
+    // Keep already canonical plans intact.
     if (source.concept && source.visualSystem && source.productType) return source;
+    if (!Array.isArray(source.regions)) return source;
 
-    if (!Array.isArray(source.regions) || !source.colorPalette) return source;
-
-    const paletteSource = source.colorPalette as Record<string, unknown>;
-    const palette = [
-      ['primary', paletteSource.primary, 'Primary garment color'],
-      ['secondary', paletteSource.secondary, 'Secondary graphic color'],
-      ['accent', paletteSource.accent, 'Accent and highlight color'],
-    ]
-      .filter((entry) => typeof entry[1] === 'string')
-      .map(([role, color, usage]) => ({
-        role,
-        color,
-        usage,
+    const paletteSource = source.colorPalette;
+    const rawPalette = Array.isArray(paletteSource?.baseColors)
+      ? paletteSource.baseColors
+      : [
+          { role: 'primary', hex: paletteSource?.primary, name: 'Primary' },
+          { role: 'secondary', hex: paletteSource?.secondary, name: 'Secondary' },
+          { role: 'accent', hex: paletteSource?.accent, name: 'Accent' },
+        ];
+    const palette = rawPalette
+      .filter((entry: any) => entry && typeof (entry.hex || entry.color) === 'string' &&
+        /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(entry.hex || entry.color))
+      .map((entry: any) => ({
+        role: typeof entry.role === 'string' ? entry.role : 'supporting',
+        color: entry.hex || entry.color,
+        usage: [
+          typeof entry.name === 'string' ? entry.name : '',
+          Array.isArray(entry.regions) && entry.regions.length
+            ? 'Used on ' + entry.regions.join(', ')
+            : '',
+        ].filter(Boolean).join('; ') || 'Supporting garment color',
       }));
 
+    const actualTextPaths = new Map<string, any>(
+      boundary.textPaths.map((item: any) => [item.pathId, item]),
+    );
+    const actualImageSlots = new Set<string>(
+      boundary.imageSlots.map((slot: any) => slot.id),
+    );
     const identityElements: Array<Record<string, unknown>> = [];
-    const pathRegions: Record<string, 'FRONT_BODY' | 'BACK_BODY'> = {
-      TEAM_NAME: 'FRONT_BODY',
-      NUMBER_FRONT: 'FRONT_BODY',
-      PLAYER_NAME: 'BACK_BODY',
-      NUMBER_BACK: 'BACK_BODY',
+    const addDecal = (slotId: unknown, description: unknown, placement: unknown, index: number) => {
+      if (typeof slotId !== 'string' || !actualImageSlots.has(slotId)) return;
+      const brief = typeof description === 'string' ? description.trim() : '';
+      if (!brief) return;
+      identityElements.push({
+        type: 'decal',
+        id: ('decal-' + slotId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') + '-' + index).slice(0, 40),
+        role: 'Garment badge',
+        targetSlotId: slotId,
+        designIdea: (brief + (typeof placement === 'string' ? '; placement: ' + placement : '')).slice(0, 500),
+        imagePrompt: brief.slice(0, 1000),
+        removeBackground: false,
+      });
     };
 
-    const regions = source.regions.map((region: any) => {
-      const fills = Array.isArray(region?.fills) ? region.fills : [];
-      const baseFill = fills.find((fill: any) =>
-        fill && typeof fill.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(fill.color),
-      );
-      const surfaceElements = Array.isArray(region?.surfaceElements)
-        ? region.surfaceElements
-        : [];
+    const regions = source.regions.map((region: any, regionIndex: number) => {
+      const rawBaseColor = typeof region?.baseColor === 'string'
+        ? region.baseColor
+        : Array.isArray(region?.fills)
+          ? region.fills.find((fill: any) => typeof fill?.color === 'string')?.color
+          : undefined;
+      const baseColor = typeof rawBaseColor === 'string' &&
+        /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawBaseColor)
+        ? rawBaseColor
+        : undefined;
+      const sourceElements = Array.isArray(region?.surfaceElements) ? region.surfaceElements : [];
+      const elements: Array<Record<string, unknown>> = [];
 
-      const elements = surfaceElements.map((element: any, elementIndex: number) => {
+      for (const [elementIndex, element] of sourceElements.entries()) {
         const type = element?.type;
-        const brief = typeof element?.brief === 'string' ? element.brief : '';
+        const brief = typeof element?.brief === 'string' ? element.brief.trim() : '';
         const placement = (typeof element?.placement === 'string' ? element.placement : 'Placement not specified').slice(0, 240);
+        if (type === 'decal') {
+          addDecal(element.targetImageSlot || element.slotId, brief, placement, identityElements.length + 1);
+          continue;
+        }
+        if (!['overlay', 'pattern', 'panel-image'].includes(type) || !brief) continue;
+        const id = String(element.elementId || (region.regionId + '-' + type + '-' + (elementIndex + 1)))
+          .toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 40);
         const base = {
-          id: String(region.regionId || 'region').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') +
-            '-' + String(type || 'element') + '-' + (elementIndex + 1),
+          id,
           role: type === 'overlay' ? 'Decorative geometry' :
             type === 'pattern' ? 'Repeating surface texture' : 'Abstract panel artwork',
-          designIntent: (brief || placement).slice(0, 240),
-          visualDescription: (brief || placement).slice(0, 500),
+          designIntent: brief.slice(0, 240),
+          visualDescription: brief.slice(0, 500),
           placement,
+          type,
         };
-
         if (type === 'overlay') {
-          return {
-            ...base,
-            type: 'overlay',
-            implementation: { type: 'overlay', shapeDescription: (brief || placement).slice(0, 300) },
-          };
+          elements.push({ ...base, implementation: { type: 'overlay', shapeDescription: brief.slice(0, 300) } });
+        } else if (type === 'pattern') {
+          elements.push({ ...base, implementation: { type: 'pattern', repeatDescription: brief.slice(0, 300) } });
+        } else {
+          elements.push({ ...base, implementation: { type: 'panel-image', imageBrief: brief.slice(0, 500) } });
         }
-        if (type === 'pattern') {
-          return {
-            ...base,
-            type: 'pattern',
-            implementation: { type: 'pattern', repeatDescription: (brief || placement).slice(0, 300) },
-          };
-        }
-        if (type === 'panel-image') {
-          return {
-            ...base,
-            type: 'panel-image',
-            implementation: { type: 'panel-image', imageBrief: (brief || placement).slice(0, 500) },
-          };
-        }
-        return null;
-      }).filter(Boolean);
-
-      for (const decal of Array.isArray(region?.decals) ? region.decals : []) {
-        const slotId = decal?.slotId;
-        const assetDescription = typeof decal?.assetDescription === 'string'
-          ? decal.assetDescription
-          : '';
-        if (!slotId || !assetDescription) continue;
-        identityElements.push({
-          type: 'decal',
-          id: String(slotId).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') +
-            '-' + (identityElements.length + 1),
-          role: 'Team identity badge',
-          targetSlotId: slotId,
-          designIdea: (assetDescription +
-            (typeof decal.placement === 'string' ? '; intended garment placement: ' + decal.placement : '')).slice(0, 500),
-          imagePrompt: assetDescription.slice(0, 1000),
-          // Preserve designed badge backgrounds by default. The planner format
-          // does not expose a background-removal decision.
-          removeBackground: false,
-        });
       }
 
       return {
         regionId: region.regionId,
         designIntent: [
-          baseFill ? 'Base fill ' + baseFill.color + '.' : '',
-          ...elements.map((element: any) => element.designIntent),
+          baseColor ? 'Base color ' + baseColor + '.' : '',
+          ...elements.map((element) => String(element.designIntent)),
         ].filter(Boolean).join(' ').slice(0, 400) || 'Designed as part of the unified garment visual system.',
-        ...(baseFill ? { baseColor: baseFill.color } : {}),
+        ...(baseColor ? { baseColor } : {}),
         elements,
       };
     });
 
     for (const [index, item] of (Array.isArray(source.identityElements) ? source.identityElements : []).entries()) {
-      if (item?.type !== 'text') continue;
-      const targetPathId = item.pathId;
-      const style = item.style && typeof item.style === 'object' ? item.style : {};
-      const styleDescription = [
-        typeof style.fontStyle === 'string' ? style.fontStyle : '',
-        typeof style.color === 'string' ? 'color ' + style.color : '',
-        typeof style.stroke === 'string' ? 'stroke ' + style.stroke : '',
-      ].filter(Boolean).join('; ');
-      identityElements.push({
-        type: 'text',
-        id: 'text-' + String(targetPathId || 'identity').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') + '-' + (index + 1),
-        role: targetPathId === 'TEAM_NAME' ? 'Team name' :
-          targetPathId === 'PLAYER_NAME' ? 'Player name' : 'Player number',
-        text: typeof item.content === 'string' ? item.content : '',
-        targetPathId,
-        targetRegion: pathRegions[targetPathId],
-        placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
-        typographyIntent: (styleDescription || 'Use a professional athletic display typeface.').slice(0, 300),
-      });
+      if (item?.type === 'text') {
+        const targetPathId = item.targetPath || item.pathId || item.targetPathId;
+        const templatePath = typeof targetPathId === 'string' ? actualTextPaths.get(targetPathId) : undefined;
+        if (!templatePath) continue;
+        const targetRegion = targetPathId === 'TEAM_NAME' || targetPathId === 'NUMBER_FRONT'
+          ? 'FRONT_BODY'
+          : targetPathId === 'PLAYER_NAME' || targetPathId === 'NUMBER_BACK'
+            ? 'BACK_BODY'
+            : undefined;
+        const style = item.style && typeof item.style === 'object' ? item.style : {};
+        const styleDescription = [
+          typeof style.fontStyle === 'string' ? style.fontStyle : '',
+          typeof style.fontFamily === 'string' ? 'font ' + style.fontFamily : '',
+          typeof style.fill === 'string' ? 'color ' + style.fill : '',
+          typeof style.color === 'string' ? 'color ' + style.color : '',
+          typeof style.stroke === 'string' ? 'stroke ' + style.stroke : '',
+          typeof style.letterSpacing === 'string' ? 'letter spacing ' + style.letterSpacing : '',
+        ].filter(Boolean).join('; ');
+        identityElements.push({
+          type: 'text',
+          id: ('text-' + targetPathId.toLowerCase() + '-' + (index + 1)).slice(0, 40),
+          role: targetPathId === 'TEAM_NAME' ? 'Team name' :
+            targetPathId === 'PLAYER_NAME' ? 'Player name' : 'Player number',
+          text: typeof item.content === 'string' ? item.content : '',
+          targetPathId,
+          targetRegion,
+          placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
+          typographyIntent: (styleDescription || 'Professional athletic display typography.').slice(0, 300),
+        });
+      } else if (item?.type === 'image' || item?.type === 'decal') {
+        addDecal(
+          item.targetImageSlot || item.targetSlotId,
+          item.brief || item.content || item.assetDescription,
+          item.placement,
+          index + 1,
+        );
+      }
     }
 
-    const conceptSummary = typeof source.conceptSummary === 'string' ? source.conceptSummary : '';
-    const trimNotes = typeof source.trimAndFinishing?.notes === 'string'
-      ? source.trimAndFinishing.notes
-      : undefined;
+    const conceptSummary = typeof source.conceptSummary === 'string'
+      ? source.conceptSummary
+      : typeof source.designName === 'string' ? source.designName : '';
+    const trimNotes = typeof source.trimSystem?.summary === 'string'
+      ? source.trimSystem.summary
+      : typeof source.trimAndFinishing?.notes === 'string'
+        ? source.trimAndFinishing.notes
+        : '';
     const typographyStyles = identityElements
       .filter((item) => item.type === 'text')
       .map((item) => item.typographyIntent)
@@ -411,16 +429,17 @@ export class JerseyDesignAgent {
 
     return {
       schemaVersion: 1,
-      productType: templateProductType,
+      productType: boundary.productType,
       concept: {
         name: typeof source.designName === 'string' ? source.designName : 'Untitled garment design',
         designPhilosophy: conceptSummary || 'A cohesive garment design based on the customer brief.',
       },
       visualSystem: {
         palette,
-        visualLanguage: conceptSummary
-          ? [conceptSummary.slice(0, 160)]
-          : ['Cohesive professional sportswear graphic system'],
+        visualLanguage: [
+          (conceptSummary || 'Cohesive professional sportswear graphic system').slice(0, 160),
+          ...(trimNotes ? [trimNotes.slice(0, 160)] : []),
+        ],
         typographyDirection: typographyStyles.length
           ? [...new Set(typographyStyles)].join('; ').slice(0, 300)
           : 'Professional athletic typography integrated with the garment composition.',
@@ -519,7 +538,7 @@ export class JerseyDesignAgent {
 
     const normalizedJson = this.normalizeGarmentDesignPlanOutput(
       parsedJson,
-      boundary.productType,
+      boundary,
     );
     if (normalizedJson !== parsedJson) {
       this.logger.log('Adapted descriptive garment design output to canonical GarmentDesignPlan.');
