@@ -14,6 +14,7 @@ import type { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-bluep
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
+import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -126,6 +127,18 @@ export class AiService {
    * Inspect the actual Fabric-rendered garment preview, then let the existing
    * design agent repair concrete visual defects in the editable document.
    */
+  /**
+   * Generate and review a structured garment plan only. This endpoint is
+   * intentionally isolated from billing, image generation and design mutation.
+   */
+  async generateGarmentDesignPlan(dto: AiDesignPlanDto) {
+    return this.jerseyDesignAgent.generateGarmentDesignPlan(
+      dto.prompt,
+      dto.productType || 'jersey',
+      dto.requiredTexts || [],
+    );
+  }
+
   async generateDesign(userId: number, dto: AiDesignDto) {
     this.imageGenerationService.beginDesignRequest();
     try {
