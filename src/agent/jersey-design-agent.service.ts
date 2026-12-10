@@ -22,6 +22,7 @@ import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
 import type { JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
 import { GarmentDesignPlanSchema, type GarmentDesignPlan } from './schemas/garment-design-plan.schema';
+import { z } from 'zod';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -262,220 +263,6 @@ export class JerseyDesignAgent {
    * The model can only select supported IDs supplied by the real SVG template.
    */
   /**
-   * Adapt the planner's descriptive design format to the canonical editable
-   * GarmentDesignPlan contract. This is a structural mapping only: it does not
-   * invent new design elements or discard valid region-level composition.
-   */
-  private normalizeGarmentDesignPlanOutput(
-    input: unknown,
-    boundary: any,
-  ): unknown {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-    const root = input as Record<string, any>;
-    // Some planner responses wrap the actual plan in { schemaVersion, designPlan }.
-    // Normalize the inner plan while preserving the wrapper's schema version.
-    const source = root.designPlan && typeof root.designPlan === 'object' && !Array.isArray(root.designPlan)
-      ? { ...root.designPlan, schemaVersion: root.schemaVersion ?? root.designPlan.schemaVersion }
-      : root;
-
-    // Keep already canonical plans intact.
-    if (source.concept && source.visualSystem && source.productType) return source;
-    if (!Array.isArray(source.regions)) return source;
-
-    const paletteSource = source.colorPalette;
-    const rawPalette = Array.isArray(paletteSource?.baseColors)
-      ? paletteSource.baseColors
-      : [
-          { role: 'primary', hex: paletteSource?.primary, name: 'Primary' },
-          { role: 'secondary', hex: paletteSource?.secondary, name: 'Secondary' },
-          { role: 'accent', hex: paletteSource?.accent, name: 'Accent' },
-        ];
-    const palette = rawPalette
-      .filter((entry: any) => entry && typeof (entry.hex || entry.color) === 'string' &&
-        /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(entry.hex || entry.color))
-      .map((entry: any) => ({
-        role: typeof entry.role === 'string' ? entry.role : 'supporting',
-        color: entry.hex || entry.color,
-        usage: [
-          typeof entry.name === 'string' ? entry.name : '',
-          Array.isArray(entry.regions) && entry.regions.length
-            ? 'Used on ' + entry.regions.join(', ')
-            : '',
-        ].filter(Boolean).join('; ') || 'Supporting garment color',
-      }));
-
-    const actualTextPaths = new Map<string, any>(
-      boundary.textPaths.map((item: any): [string, any] => [item.pathId, item]),
-    );
-    const actualImageSlots = new Set<string>(
-      boundary.imageSlots.map((slot: any) => slot.id),
-    );
-    const identityElements: Array<Record<string, unknown>> = [];
-    const addDecal = (slotId: unknown, description: unknown, placement: unknown, index: number) => {
-      if (typeof slotId !== 'string' || !actualImageSlots.has(slotId)) return;
-      const brief = typeof description === 'string' ? description.trim() : '';
-      if (!brief) return;
-      identityElements.push({
-        type: 'decal',
-        id: ('decal-' + slotId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') + '-' + index).slice(0, 40),
-        role: 'Garment badge',
-        targetSlotId: slotId,
-        designIdea: (brief + (typeof placement === 'string' ? '; placement: ' + placement : '')).slice(0, 500),
-        imagePrompt: brief.slice(0, 1000),
-        removeBackground: false,
-      });
-    };
-
-    const regions = source.regions.map((region: any, regionIndex: number) => {
-      const rawBaseColor = typeof region?.baseColor === 'string'
-        ? region.baseColor
-        : Array.isArray(region?.fills)
-          ? region.fills.find((fill: any) => typeof fill?.color === 'string')?.color
-          : undefined;
-      const baseColor = typeof rawBaseColor === 'string' &&
-        /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawBaseColor)
-        ? rawBaseColor
-        : undefined;
-      const sourceElements = Array.isArray(region?.surfaceElements) ? region.surfaceElements : [];
-      const elements: Array<Record<string, unknown>> = [];
-
-      for (const [elementIndex, element] of sourceElements.entries()) {
-        const type = element?.type;
-        const brief = typeof element?.brief === 'string' ? element.brief.trim() : '';
-        const placement = (typeof element?.placement === 'string' ? element.placement : 'Placement not specified').slice(0, 240);
-        if (type === 'decal') {
-          addDecal(element.targetImageSlot || element.slotId, brief, placement, identityElements.length + 1);
-          continue;
-        }
-        if (!['overlay', 'pattern', 'panel-image'].includes(type) || !brief) continue;
-        const id = String(element.elementId || (region.regionId + '-' + type + '-' + (elementIndex + 1)))
-          .toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 40);
-        const base = {
-          id,
-          role: type === 'overlay' ? 'Decorative geometry' :
-            type === 'pattern' ? 'Repeating surface texture' : 'Abstract panel artwork',
-          designIntent: brief.slice(0, 240),
-          visualDescription: brief.slice(0, 500),
-          placement,
-          type,
-        };
-        if (type === 'overlay') {
-          elements.push({ ...base, implementation: { type: 'overlay', shapeDescription: brief.slice(0, 300) } });
-        } else if (type === 'pattern') {
-          elements.push({ ...base, implementation: { type: 'pattern', repeatDescription: brief.slice(0, 300) } });
-        } else {
-          elements.push({ ...base, implementation: { type: 'panel-image', imageBrief: brief.slice(0, 500) } });
-        }
-      }
-
-      return {
-        regionId: region.regionId,
-        designIntent: [
-          baseColor ? 'Base color ' + baseColor + '.' : '',
-          ...elements.map((element) => String(element.designIntent)),
-        ].filter(Boolean).join(' ').slice(0, 400) || 'Designed as part of the unified garment visual system.',
-        ...(baseColor ? { baseColor } : {}),
-        elements,
-      };
-    });
-
-    const sourceIdentityElements = [
-      ...(Array.isArray(source.identityElements) ? source.identityElements : []),
-      ...source.regions.flatMap((region: any) =>
-        Array.isArray(region?.identityElements)
-          ? region.identityElements.map((item: any) => ({ ...item, __regionId: region.regionId }))
-          : [],
-      ),
-    ];
-
-    for (const [index, item] of sourceIdentityElements.entries()) {
-      if (item?.type === 'text' || item?.kind === 'text') {
-        const targetPathId = item.targetPath || item.pathId || item.targetPathId;
-        const templatePath = typeof targetPathId === 'string' ? actualTextPaths.get(targetPathId) : undefined;
-        if (!templatePath) continue;
-        const targetRegion = targetPathId === 'TEAM_NAME' || targetPathId === 'NUMBER_FRONT'
-          ? 'FRONT_BODY'
-          : targetPathId === 'PLAYER_NAME' || targetPathId === 'NUMBER_BACK'
-            ? 'BACK_BODY'
-            : undefined;
-        const style = item.style && typeof item.style === 'object' ? item.style : {};
-        const styleDescription = [
-          typeof item.style === 'string' ? item.style : '',
-          typeof item.color === 'string' ? 'color ' + item.color : '',
-          typeof style.fontStyle === 'string' ? style.fontStyle : '',
-          typeof style.fontFamily === 'string' ? 'font ' + style.fontFamily : '',
-          typeof style.fill === 'string' ? 'color ' + style.fill : '',
-          typeof style.color === 'string' ? 'color ' + style.color : '',
-          typeof style.stroke === 'string' ? 'stroke ' + style.stroke : '',
-          typeof style.letterSpacing === 'string' ? 'letter spacing ' + style.letterSpacing : '',
-        ].filter(Boolean).join('; ');
-        identityElements.push({
-          type: 'text',
-          id: ('text-' + targetPathId.toLowerCase() + '-' + (index + 1)).slice(0, 40),
-          role: targetPathId === 'TEAM_NAME' ? 'Team name' :
-            targetPathId === 'PLAYER_NAME' ? 'Player name' : 'Player number',
-          text: typeof item.content === 'string' ? item.content : '',
-          targetPathId,
-          targetRegion,
-          placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
-          typographyIntent: (styleDescription || 'Professional athletic display typography.').slice(0, 300),
-        });
-      } else if (item?.type === 'image' || item?.type === 'decal' || item?.kind === 'badge' || item?.kind === 'decal') {
-        addDecal(
-          item.targetImageSlot || item.targetSlotId || item.imageSlotId,
-          item.brief || item.description || item.content || item.assetDescription,
-          item.placement,
-          index + 1,
-        );
-      }
-    }
-
-    const conceptSummary = typeof source.designConcept === 'string'
-      ? source.designConcept
-      : typeof source.conceptSummary === 'string'
-        ? source.conceptSummary
-        : typeof source.conceptName === 'string'
-          ? source.conceptName
-          : typeof source.designName === 'string' ? source.designName : '';
-    const trimNotes = typeof source.trimSystem?.summary === 'string'
-      ? source.trimSystem.summary
-      : typeof source.trimAndFinishes === 'string'
-        ? source.trimAndFinishes
-        : typeof source.trimAndFinishing?.notes === 'string'
-          ? source.trimAndFinishing.notes
-          : '';
-    const typographyStyles = identityElements
-      .filter((item) => item.type === 'text')
-      .map((item) => item.typographyIntent)
-      .filter((value): value is string => typeof value === 'string');
-
-    return {
-      schemaVersion: 1,
-      productType: boundary.productType,
-      concept: {
-        name: typeof source.conceptName === 'string'
-          ? source.conceptName
-          : typeof source.designName === 'string' ? source.designName : 'Untitled garment design',
-        designPhilosophy: conceptSummary || 'A cohesive garment design based on the customer brief.',
-      },
-      visualSystem: {
-        palette,
-        visualLanguage: [
-          (conceptSummary || 'Cohesive professional sportswear graphic system').slice(0, 160),
-          ...(trimNotes ? [trimNotes.slice(0, 160)] : []),
-        ],
-        typographyDirection: typographyStyles.length
-          ? [...new Set(typographyStyles)].join('; ').slice(0, 300)
-          : 'Professional athletic typography integrated with the garment composition.',
-        ...(trimNotes ? { materialDirection: trimNotes.slice(0, 300) } : {}),
-      },
-      regions,
-      identityElements,
-      relationships: [],
-    };
-  }
-
-  /**
    * Create a composable, template-aware garment design plan without invoking
    * production tools or generating any image assets.
    */
@@ -510,21 +297,34 @@ export class JerseyDesignAgent {
       })),
     };
 
-    const response = await this.modelProvider.createChatModel().invoke([
-      new SystemMessage([
-        'You are a senior professional sportswear creative director and garment graphic designer.',
-        'Create a complete structured design plan for the existing physical garment template.',
-        'Think independently like a designer. Do not follow a fixed visual recipe or force any recurring motif.',
-        'The design may use any combination of base colors and multiple surface elements on the same physical region.',
-        'Surface elements must be one of overlay, panel-image, or pattern. Keep team names, player names, numbers and badges exclusively in identityElements.',
-        'Panel-image briefs describe only abstract surface artwork; never put typography, team identity, logos, badges or numbers in panel artwork.',
-        'Decals are independent badge/logo assets and must target one of the supplied image slots.',
-        'Never invent, rename, merge, split or alter physical garment regions, SVG geometry, seams, neckline, armholes or UV layout.',
-        'Use only region IDs and text/image slot IDs supplied in the template context.',
-        'The placement field is a concise natural-language relative placement description, not fabricated numeric coordinates.',
-        'Front and back should share a coherent visual system without simply duplicating the same composition. Sleeves and trim should feel intentionally related; asymmetry is allowed when justified.',
-        'Return valid JSON only, matching schemaVersion=1. Do not wrap the JSON in markdown.',
-      ].join(' ')),
+    // Zhipu supports JSON Object mode, not strict JSON Schema response_format.
+    // We therefore provide the exact generated schema in the prompt and still
+    // validate locally. No free-form format normalization is used here.
+    const outputSchema = z.toJSONSchema(GarmentDesignPlanSchema);
+    const schemaText = JSON.stringify(outputSchema);
+    const jsonModel = this.modelProvider.createChatModel(undefined, {
+      response_format: { type: 'json_object' },
+    });
+    const plannerSystemPrompt = [
+      'You are a senior professional sportswear creative director and garment graphic designer.',
+      'Create one complete design plan for the existing immutable physical garment template.',
+      'Think independently like a professional designer. Do not follow a fixed visual recipe or force recurring motifs.',
+      'A region may combine a base color with multiple overlay, panel-image, and pattern surface elements.',
+      'Keep team names, player names, numbers, and badges exclusively in identityElements.',
+      'Panel-image briefs describe abstract surface artwork only; never include typography, team identity, logos, badges, or numbers.',
+      'Decals are independent badge/logo assets and must target a supplied image slot.',
+      'Never invent or alter physical garment regions, SVG geometry, seams, neckline, armholes, UV layout, text paths, or image slots.',
+      'Use only IDs supplied in the template context.',
+      'Placement is a concise natural-language relative description, not fabricated numeric coordinates.',
+      'Front and back must share a coherent visual system without simply duplicating the same composition. Sleeves and trim should feel intentionally related; asymmetry is allowed when justified.',
+      'Output one JSON object matching this JSON Schema exactly. Do not add wrapper keys, alternate field names, markdown, or commentary.',
+      'If optional information is unknown, use an allowed empty array or omit only fields explicitly marked optional. Never replace required arrays or objects with another shape.',
+      'JSON Schema:',
+      schemaText,
+    ].join('\n');
+
+    const plannerMessages = [
+      new SystemMessage(plannerSystemPrompt),
       new HumanMessage([
         'Customer brief:',
         userPrompt,
@@ -535,44 +335,84 @@ export class JerseyDesignAgent {
         'Actual immutable template context:',
         JSON.stringify(templateContext),
         '',
-        'Return one complete GarmentDesignPlan JSON object. Do not include generated URLs or claim that any assets have already been generated.',
+        'Return the GarmentDesignPlan JSON object directly. Do not include generated URLs or claim assets have already been generated.',
       ].join('\n')),
-    ]);
+    ];
 
-    const raw = typeof response.content === 'string'
-      ? response.content.trim()
-      : Array.isArray(response.content)
-        ? response.content
-            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
-            .map((part: any) => part.text)
-            .join('')
-            .trim()
-        : '';
-    const match = this.extractFirstJsonObject(raw);
-    if (!match) {
-      throw new Error('Garment design planner did not return a JSON object.');
+    const getMessageText = (message: any): string => {
+      const value = message?.content;
+      return typeof value === 'string'
+        ? value.trim()
+        : Array.isArray(value)
+          ? value
+              .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+              .map((part: any) => part.text)
+              .join('')
+              .trim()
+          : '';
+    };
+
+    let candidateText = getMessageText(await jsonModel.invoke(plannerMessages));
+    let lastIssues: unknown[] = [];
+    let parsedPlan: GarmentDesignPlan | undefined;
+    let lastCandidateObject: unknown;
+
+    // JSON mode guarantees JSON syntax, not schema conformance. Give the model
+    // at most two targeted repairs; never translate arbitrary formats locally.
+    for (let attempt = 0; attempt <= 2; attempt += 1) {
+      const jsonText = this.extractFirstJsonObject(candidateText);
+      if (!jsonText) {
+        lastIssues = [{ code: 'missing_json_object', message: 'Response did not contain a JSON object.' }];
+      } else {
+        try {
+          lastCandidateObject = JSON.parse(jsonText);
+          const validation = GarmentDesignPlanSchema.safeParse(lastCandidateObject);
+          if (validation.success) {
+            parsedPlan = validation.data;
+            break;
+          }
+          lastIssues = validation.error.issues;
+        } catch (error) {
+          lastIssues = [{
+            code: 'invalid_json',
+            message: error instanceof Error ? error.message : String(error),
+          }];
+        }
+      }
+
+      if (attempt === 2) break;
+
+      this.logger.warn(
+        `Garment design plan output failed validation; requesting targeted repair ${attempt + 1}/2. ` +
+        JSON.stringify(lastIssues),
+      );
+      const repairResponse = await jsonModel.invoke([
+        new SystemMessage([
+          'You are a strict JSON Schema repair function.',
+          'Return exactly one complete JSON object and nothing else.',
+          'Repair only the listed structural/schema violations.',
+          'Preserve all valid design decisions, region content, colors, text, decals, and visual intent.',
+          'Do not redesign, simplify, rename fields, wrap the object, or invent template IDs.',
+          'The required JSON Schema is:',
+          schemaText,
+        ].join('\n')),
+        new HumanMessage([
+          'Invalid model output:',
+          candidateText,
+          '',
+          'Validation errors:',
+          JSON.stringify(lastIssues),
+          '',
+          'Return the corrected JSON object.',
+        ].join('\n')),
+      ]);
+      candidateText = getMessageText(repairResponse);
     }
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(match);
-    } catch {
-      throw new Error('Garment design planner returned invalid JSON.');
-    }
-
-    const normalizedJson = this.normalizeGarmentDesignPlanOutput(
-      parsedJson,
-      boundary,
-    );
-    if (normalizedJson !== parsedJson) {
-      this.logger.log('Adapted descriptive garment design output to canonical GarmentDesignPlan.');
-    }
-
-    const parsed = GarmentDesignPlanSchema.safeParse(normalizedJson);
-    if (!parsed.success) {
+    if (!parsedPlan) {
       const planObject =
-        typeof parsedJson === 'object' && parsedJson !== null && !Array.isArray(parsedJson)
-          ? parsedJson as Record<string, unknown>
+        typeof lastCandidateObject === 'object' && lastCandidateObject !== null && !Array.isArray(lastCandidateObject)
+          ? lastCandidateObject as Record<string, any>
           : null;
       const regionFieldSummary = Array.isArray(planObject?.regions)
         ? planObject.regions.slice(0, 12).map((region: any, index: number) => ({
@@ -585,23 +425,21 @@ export class JerseyDesignAgent {
         : [];
 
       this.logger.error(
-        'Garment design plan schema validation failed. ' +
+        'Garment design plan schema validation failed after two repair attempts. ' +
         JSON.stringify({
           topLevelFields: planObject ? Object.keys(planObject) : [],
           regionFieldSummary,
-          issues: parsed.error.issues,
-          normalizedTopLevelFields: normalizedJson && typeof normalizedJson === 'object' ? Object.keys(normalizedJson as Record<string, unknown>) : [],
-          rawResponsePreview: raw.slice(0, 6000),
+          issues: lastIssues,
+          rawResponsePreview: candidateText.slice(0, 6000),
         }),
       );
-
       throw new Error(
-        'Garment design plan schema validation failed: ' +
-        JSON.stringify(parsed.error.issues),
+        'Garment design plan did not satisfy the canonical schema after two repair attempts: ' +
+        JSON.stringify(lastIssues),
       );
     }
 
-    const invalidRegions = parsed.data.regions
+    const invalidRegions = parsedPlan.regions
       .map((region) => region.regionId)
       .filter((regionId) => !allowedRegionIds.has(regionId));
     if (invalidRegions.length) {
@@ -610,7 +448,7 @@ export class JerseyDesignAgent {
       );
     }
 
-    const invalidTextSlots = parsed.data.identityElements
+    const invalidTextSlots = parsedPlan.identityElements
       .filter((item) => item.type === 'text')
       .map((item) => item.targetPathId)
       .filter((id) => !boundary.textPaths.some((item: any) => item.pathId === id));
@@ -620,7 +458,7 @@ export class JerseyDesignAgent {
       );
     }
 
-    const invalidImageSlots = parsed.data.identityElements
+    const invalidImageSlots = parsedPlan.identityElements
       .filter((item) => item.type === 'decal')
       .map((item) => item.targetSlotId)
       .filter((id) => !boundary.imageSlots.some((slot: any) => slot.id === id));
@@ -630,30 +468,23 @@ export class JerseyDesignAgent {
       );
     }
 
-    const reviewResponse = await this.modelProvider.createChatModel().invoke([
+    const reviewResponse = await jsonModel.invoke([
       new SystemMessage([
         'You are an independent senior sportswear design critic.',
-        'Evaluate the supplied garment design plan as a commercial professional uniform design.',
+        'Evaluate this plan as a commercial professional team uniform.',
         'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
         'Do not impose a fixed motif or demand symmetry. Identify concrete weaknesses only.',
-        'Return JSON only with score (0-10), strengths (string array), issues (string array), revisionRequired (boolean).',
+        'Return one JSON object with exactly: score (0-10), strengths (string array), issues (string array), revisionRequired (boolean).',
+        'Do not wrap the result or add commentary.',
       ].join(' ')),
       new HumanMessage(JSON.stringify({
         customerBrief: userPrompt,
         templateContext,
-        designPlan: parsed.data,
+        designPlan: parsedPlan,
       })),
     ]);
 
-    const reviewRaw = typeof reviewResponse.content === 'string'
-      ? reviewResponse.content.trim()
-      : Array.isArray(reviewResponse.content)
-        ? reviewResponse.content
-            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
-            .map((part: any) => part.text)
-            .join('')
-            .trim()
-        : '';
+    const reviewRaw = getMessageText(reviewResponse);
     const reviewMatch = this.extractFirstJsonObject(reviewRaw);
     if (!reviewMatch) {
       throw new Error('Garment design critic did not return a JSON object.');
@@ -676,7 +507,7 @@ export class JerseyDesignAgent {
     }
 
     return GarmentDesignPlanSchema.parse({
-      ...parsed.data,
+      ...parsedPlan,
       review: review.data,
     });
   }
