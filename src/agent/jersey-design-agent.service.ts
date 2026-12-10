@@ -767,11 +767,45 @@ export class JerseyDesignAgent {
       throw new Error('设计图层转换遗漏了指定文字：' + missingTexts.map((item) => item.text).join(', '));
     }
 
+    const expectedOverlayKeys = new Set(
+      plan.regions.flatMap((region) =>
+        region.elements
+          .filter((element) => element.type === 'overlay')
+          .map((element) => region.regionId + '/' + element.id),
+      ),
+    );
+    const actualOverlayKeys = output.panelOverlays.map((overlay) => overlay.regionId + '/' + overlay.id);
+    const missingOverlayKeys = [...expectedOverlayKeys].filter((key) => !actualOverlayKeys.includes(key));
+    const unexpectedOverlayKeys = actualOverlayKeys.filter((key) => !expectedOverlayKeys.has(key));
+    if (missingOverlayKeys.length || unexpectedOverlayKeys.length) {
+      throw new Error('Overlay mapping mismatch. Missing: ' + missingOverlayKeys.join(', ') +
+        '; unexpected: ' + unexpectedOverlayKeys.join(', '));
+    }
+
     const invalidOverlayRegions = output.panelOverlays
       .map((overlay) => overlay.regionId)
       .filter((id) => !regionIds.has(id));
     if (invalidOverlayRegions.length) {
       throw new Error('Compiler returned unsupported overlay regions: ' + invalidOverlayRegions.join(', '));
+    }
+
+    const expectedPatternIds = new Set(
+      plan.regions.flatMap((region) =>
+        region.elements
+          .filter((element) => element.type === 'pattern')
+          .map((element) => element.id),
+      ),
+    );
+    const actualPatternIds = output.patterns.map((pattern) => pattern.id).filter(Boolean) as string[];
+    const missingPatternIds = [...expectedPatternIds].filter((id) => !actualPatternIds.includes(id));
+    if (missingPatternIds.length) {
+      throw new Error('Pattern mapping omitted approved elements: ' + missingPatternIds.join(', '));
+    }
+    const invalidPatternTargets = output.patterns.flatMap((pattern) =>
+      pattern.targetPartIds.filter((id) => !regionIds.has(id)),
+    );
+    if (invalidPatternTargets.length) {
+      throw new Error('Compiler returned unsupported pattern targets: ' + [...new Set(invalidPatternTargets)].join(', '));
     }
 
     const invalidTextPaths = output.texts
@@ -812,12 +846,9 @@ export class JerseyDesignAgent {
       ...output,
       jerseyColors: { ...output.jerseyColors, ...baseColors },
       decals: planDecals,
-      panelImages: [
-        ...pendingPanelImages,
-        ...output.panelImages.filter((item) =>
-          !pendingPanelImages.some((pending) => pending.id === item.id),
-        ),
-      ],
+      // Only approved plan elements may create panel-image layers.
+      // They remain pending until a separate image-generation step supplies assetUrl.
+      panelImages: pendingPanelImages,
     };
   }
 
