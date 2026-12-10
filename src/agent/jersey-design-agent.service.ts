@@ -486,7 +486,7 @@ export class JerseyDesignAgent {
         'Return one JSON object matching this schema exactly. Do not wrap it or add commentary.',
         'JSON Schema:',
         reviewSchemaText,
-      ].join('\\n');
+      ].join('\n');
 
       let raw = getMessageText(await jsonModel.invoke([
         new SystemMessage(systemPrompt),
@@ -523,14 +523,14 @@ export class JerseyDesignAgent {
             'Return one JSON object only.',
             'JSON Schema:',
             reviewSchemaText,
-          ].join('\\n')),
+          ].join('\n')),
           new HumanMessage([
             'Invalid review JSON:',
             raw,
             '',
             'Validation errors:',
             JSON.stringify(issues),
-          ].join('\\n')),
+          ].join('\n')),
         ]));
       }
 
@@ -587,7 +587,7 @@ export class JerseyDesignAgent {
           'Return one complete JSON object matching this schema exactly. Do not wrap it or add commentary.',
           'JSON Schema:',
           schemaText,
-        ].join('\\n')),
+        ].join('\n')),
         new HumanMessage([
           'Customer brief:',
           userPrompt,
@@ -602,7 +602,7 @@ export class JerseyDesignAgent {
           JSON.stringify(finalReview),
           '',
           'Return the revised complete GarmentDesignPlan.',
-        ].join('\\n')),
+        ].join('\n')),
       ]);
 
       let revisionText = getMessageText(revisionResponse);
@@ -649,14 +649,14 @@ export class JerseyDesignAgent {
             '',
             'Allowed template context:',
             JSON.stringify(templateContext),
-          ].join('\\n')),
+          ].join('\n')),
           new HumanMessage([
             'Invalid revised plan:',
             revisionText,
             '',
             'Validation errors:',
             JSON.stringify(revisionIssues),
-          ].join('\\n')),
+          ].join('\n')),
         ]));
       }
 
