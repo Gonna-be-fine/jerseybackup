@@ -187,6 +187,9 @@ export class AiService {
         decals: designDocument.layers.decals
           .filter((item) => !item.assetUrl)
           .map((item) => ({ id: item.id, targetSlotId: item.targetSlotId, prompt: item.imagenPrompt })),
+        patterns: designDocument.layers.patterns
+          .filter((item) => !item.url)
+          .map((item) => ({ id: item.id, targetPartIds: item.targetPartIds, brief: item.brief })),
       },
     };
   }
