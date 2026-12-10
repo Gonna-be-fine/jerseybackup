@@ -400,6 +400,8 @@ export class JerseyDesignAgent {
             : undefined;
         const style = item.style && typeof item.style === 'object' ? item.style : {};
         const styleDescription = [
+          typeof item.style === 'string' ? item.style : '',
+          typeof item.color === 'string' ? 'color ' + item.color : '',
           typeof style.fontStyle === 'string' ? style.fontStyle : '',
           typeof style.fontFamily === 'string' ? 'font ' + style.fontFamily : '',
           typeof style.fill === 'string' ? 'color ' + style.fill : '',
