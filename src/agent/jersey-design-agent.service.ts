@@ -334,7 +334,7 @@ export class JerseyDesignAgent {
             .join('')
             .trim()
         : '';
-    const match = raw.match(/\{[\s\S]*\}/);
+    const match = this.extractFirstJsonObject(raw);
     if (!match) {
       throw new Error('Garment design planner did not return a JSON object.');
     }
@@ -407,7 +407,7 @@ export class JerseyDesignAgent {
             .join('')
             .trim()
         : '';
-    const reviewMatch = reviewRaw.match(/\{[\s\S]*\}/);
+    const reviewMatch = this.extractFirstJsonObject(reviewRaw);
     if (!reviewMatch) {
       throw new Error('Garment design critic did not return a JSON object.');
     }
