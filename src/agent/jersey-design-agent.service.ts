@@ -341,7 +341,7 @@ export class JerseyDesignAgent {
 
     let parsedJson: unknown;
     try {
-      parsedJson = JSON.parse(match[0]);
+      parsedJson = JSON.parse(match);
     } catch {
       throw new Error('Garment design planner returned invalid JSON.');
     }
@@ -414,7 +414,7 @@ export class JerseyDesignAgent {
 
     let reviewJson: any;
     try {
-      reviewJson = JSON.parse(reviewMatch[0]);
+      reviewJson = JSON.parse(reviewMatch);
     } catch {
       throw new Error('Garment design critic returned invalid JSON.');
     }
