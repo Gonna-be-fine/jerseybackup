@@ -79,7 +79,7 @@ describe('GarmentDesignPlanSchema', () => {
   });
 
   it('rejects an unsupported surface implementation type', () => {
-    const invalid = structuredClone(validPlan);
+    const invalid: any = structuredClone(validPlan);
     invalid.regions[0].elements[0].type = 'decal';
 
     expect(GarmentDesignPlanSchema.safeParse(invalid).success).toBe(false);
