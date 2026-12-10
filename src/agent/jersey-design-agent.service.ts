@@ -468,47 +468,83 @@ export class JerseyDesignAgent {
       );
     }
 
-    const reviewResponse = await jsonModel.invoke([
-      new SystemMessage([
-        'You are an independent senior sportswear design critic.',
-        'Evaluate this plan as a commercial professional team uniform.',
-        'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
-        'Do not impose a fixed motif or demand symmetry. Identify concrete weaknesses only.',
-        'Return one JSON object with exactly: score (0-10), strengths (string array), issues (string array), revisionRequired (boolean).',
-        'Do not wrap the result or add commentary.',
-      ].join(' ')),
+    const reviewSchema = z.object({
+      score: z.number().min(0).max(10),
+      strengths: z.array(z.string().min(1).max(200)).max(6),
+      issues: z.array(z.string().min(1).max(200)).max(8),
+      revisionRequired: z.boolean(),
+    });
+    const reviewSchemaText = JSON.stringify(z.toJSONSchema(reviewSchema));
+    const reviewSystemPrompt = [
+      'You are an independent senior sportswear design critic.',
+      'Evaluate this plan as a commercial professional team uniform.',
+      'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
+      'Do not impose a fixed motif or demand symmetry. Identify concrete weaknesses only.',
+      'Return one JSON object matching this schema exactly. Do not wrap it or add commentary.',
+      'JSON Schema:',
+      reviewSchemaText,
+    ].join('\\n');
+    let reviewRaw = getMessageText(await jsonModel.invoke([
+      new SystemMessage(reviewSystemPrompt),
       new HumanMessage(JSON.stringify({
         customerBrief: userPrompt,
         templateContext,
         designPlan: parsedPlan,
       })),
-    ]);
+    ]));
+    let reviewData: z.infer<typeof reviewSchema> | undefined;
+    let reviewIssues: unknown[] = [];
 
-    const reviewRaw = getMessageText(reviewResponse);
-    const reviewMatch = this.extractFirstJsonObject(reviewRaw);
-    if (!reviewMatch) {
-      throw new Error('Garment design critic did not return a JSON object.');
+    for (let attempt = 0; attempt <= 2; attempt += 1) {
+      const reviewMatch = this.extractFirstJsonObject(reviewRaw);
+      if (!reviewMatch) {
+        reviewIssues = [{ code: 'missing_json_object', message: 'Review response did not contain a JSON object.' }];
+      } else {
+        try {
+          const reviewJson = JSON.parse(reviewMatch);
+          const review = reviewSchema.safeParse(reviewJson);
+          if (review.success) {
+            reviewData = review.data;
+            break;
+          }
+          reviewIssues = review.error.issues;
+        } catch (error) {
+          reviewIssues = [{
+            code: 'invalid_json',
+            message: error instanceof Error ? error.message : String(error),
+          }];
+        }
+      }
+
+      if (attempt === 2) break;
+      reviewRaw = getMessageText(await jsonModel.invoke([
+        new SystemMessage([
+          'Repair this design review JSON to match the supplied JSON Schema exactly.',
+          'Preserve the original evaluation. Do not change the design plan or invent new critique.',
+          'Return one JSON object only.',
+          'JSON Schema:',
+          reviewSchemaText,
+        ].join('\\n')),
+        new HumanMessage([
+          'Invalid review JSON:',
+          reviewRaw,
+          '',
+          'Validation errors:',
+          JSON.stringify(reviewIssues),
+        ].join('\\n')),
+      ]));
     }
 
-    let reviewJson: any;
-    try {
-      reviewJson = JSON.parse(reviewMatch);
-    } catch {
-      throw new Error('Garment design critic returned invalid JSON.');
-    }
-
-    const reviewSchema = GarmentDesignPlanSchema.shape.review;
-    const review = reviewSchema.safeParse(reviewJson);
-    if (!review.success) {
+    if (!reviewData) {
       throw new Error(
-        'Garment design review validation failed: ' +
-        JSON.stringify(review.error.issues),
+        'Garment design review did not satisfy its schema after two repair attempts: ' +
+        JSON.stringify(reviewIssues),
       );
     }
 
     return GarmentDesignPlanSchema.parse({
       ...parsedPlan,
-      review: review.data,
+      review: reviewData,
     });
   }
 
