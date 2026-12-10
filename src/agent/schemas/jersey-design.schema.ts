@@ -76,7 +76,7 @@ const PanelOverlayPointSchema = z.object({
 
 const PanelOverlaySchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
-  regionId: z.enum(['FRONT_BODY', 'BACK_BODY']),
+  regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'COLLAR', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
   fill: HexColorSchema,
   description: z.string().min(1).max(240),
   // Points are normalized to the semantic garment-region bounding box.
