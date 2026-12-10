@@ -15,6 +15,7 @@ import { ImageGenerationService } from '../image-generation/image-generation.ser
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
 import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
+import { AiCompileDesignPlanDto } from './dto/ai-compile-design-plan.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -137,6 +138,57 @@ export class AiService {
       dto.productType || 'jersey',
       dto.requiredTexts || [],
     );
+  }
+
+  /**
+   * Convert an approved creative plan into the existing versioned design document.
+   * No billing or image generation occurs here; unresolved assets remain pending.
+   */
+  async compileGarmentDesignPlan(dto: AiCompileDesignPlanDto) {
+    const productType = this.jerseyDesignAgent.resolveProductType(
+      dto.productType || dto.plan?.productType || 'jersey',
+    );
+    const layers = await this.jerseyDesignAgent.compileGarmentDesignPlan(
+      dto.plan,
+      productType,
+    );
+    const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
+    const designDocument = JerseyDesignDocumentSchema.parse({
+      schemaVersion: 1,
+      template: {
+        productType,
+        sourceFile: BOUNDARY_TEMPLATE_FILES[productType],
+        viewBox: boundary.viewBox,
+      },
+      coordinateSpace: 'template-viewBox',
+      layers: {
+        colorControls: layers.jerseyColors || {},
+        regionLayers: layers.regionLayers || [],
+        panelOverlays: layers.panelOverlays || [],
+        panelImages: layers.panelImages || [],
+        patterns: layers.patterns || [],
+        decals: layers.decals || [],
+        texts: layers.texts || [],
+      },
+      metadata: {
+        explanation: 'Compiled from GarmentDesignPlan: ' + dto.plan.concept.name,
+        colorsRationale: dto.plan.visualSystem.palette
+          .map((item) => item.role + ': ' + item.usage)
+          .join('; '),
+      },
+    });
+
+    return {
+      designDocument,
+      pendingAssets: {
+        panelImages: designDocument.layers.panelImages
+          .filter((item) => !item.assetUrl)
+          .map((item) => ({ id: item.id, regionId: item.regionId, prompt: item.prompt })),
+        decals: designDocument.layers.decals
+          .filter((item) => !item.assetUrl)
+          .map((item) => ({ id: item.id, targetSlotId: item.targetSlotId, prompt: item.imagenPrompt })),
+      },
+    };
   }
 
   async generateDesign(userId: number, dto: AiDesignDto) {
