@@ -21,6 +21,7 @@ import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
 import type { JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
+import { GarmentDesignPlanSchema, type GarmentDesignPlan } from './schemas/garment-design-plan.schema';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -260,6 +261,179 @@ export class JerseyDesignAgent {
    * Decide which existing physical garment regions need generated panel artwork.
    * The model can only select supported IDs supplied by the real SVG template.
    */
+  /**
+   * Create a composable, template-aware garment design plan without invoking
+   * production tools or generating any image assets.
+   */
+  async generateGarmentDesignPlan(
+    userPrompt: string,
+    productType: string,
+    requiredTexts: string[] = [],
+  ): Promise<GarmentDesignPlan> {
+    const boundary = await this.getTemplateBoundary(productType);
+    const allowedRegionIds = new Set(
+      boundary.garmentRegions.map((region: { id: string }) => region.id),
+    );
+    const templateContext = {
+      productType: boundary.productType,
+      viewBox: boundary.viewBox,
+      garmentRegions: boundary.garmentRegions.map((region: any) => ({
+        id: region.id,
+        name: region.name,
+        description: region.description,
+        side: region.side,
+        bounds: region.bounds,
+        allowedOperations: region.allowedOperations,
+      })),
+      imageSlots: boundary.imageSlots.map((slot: any) => ({
+        id: slot.id,
+        bounds: slot.bounds,
+      })),
+      textPaths: boundary.textPaths.map((item: any) => ({
+        pathId: item.pathId,
+        purpose: item.purpose,
+        bounds: item.bounds,
+      })),
+    };
+
+    const response = await this.modelProvider.createChatModel().invoke([
+      new SystemMessage([
+        'You are a senior professional sportswear creative director and garment graphic designer.',
+        'Create a complete structured design plan for the existing physical garment template.',
+        'Think independently like a designer. Do not follow a fixed visual recipe or force any recurring motif.',
+        'The design may use any combination of base colors and multiple surface elements on the same physical region.',
+        'Surface elements must be one of overlay, panel-image, or pattern. Keep team names, player names, numbers and badges exclusively in identityElements.',
+        'Panel-image briefs describe only abstract surface artwork; never put typography, team identity, logos, badges or numbers in panel artwork.',
+        'Decals are independent badge/logo assets and must target one of the supplied image slots.',
+        'Never invent, rename, merge, split or alter physical garment regions, SVG geometry, seams, neckline, armholes or UV layout.',
+        'Use only region IDs and text/image slot IDs supplied in the template context.',
+        'The placement field is a concise natural-language relative placement description, not fabricated numeric coordinates.',
+        'Front and back should share a coherent visual system without simply duplicating the same composition. Sleeves and trim should feel intentionally related; asymmetry is allowed when justified.',
+        'Return valid JSON only, matching schemaVersion=1. Do not wrap the JSON in markdown.',
+      ].join(' ')),
+      new HumanMessage([
+        'Customer brief:',
+        userPrompt,
+        '',
+        'Required text content (include each item as a text identity element when a matching template text path exists):',
+        JSON.stringify(requiredTexts),
+        '',
+        'Actual immutable template context:',
+        JSON.stringify(templateContext),
+        '',
+        'Return one complete GarmentDesignPlan JSON object. Do not include generated URLs or claim that any assets have already been generated.',
+      ].join('\n')),
+    ]);
+
+    const raw = typeof response.content === 'string'
+      ? response.content.trim()
+      : Array.isArray(response.content)
+        ? response.content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) {
+      throw new Error('Garment design planner did not return a JSON object.');
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(match[0]);
+    } catch {
+      throw new Error('Garment design planner returned invalid JSON.');
+    }
+
+    const parsed = GarmentDesignPlanSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      throw new Error(
+        'Garment design plan schema validation failed: ' +
+        JSON.stringify(parsed.error.issues),
+      );
+    }
+
+    const invalidRegions = parsed.data.regions
+      .map((region) => region.regionId)
+      .filter((regionId) => !allowedRegionIds.has(regionId));
+    if (invalidRegions.length) {
+      throw new Error(
+        `Garment design plan contains unsupported template regions: ${invalidRegions.join(', ')}`,
+      );
+    }
+
+    const invalidTextSlots = parsed.data.identityElements
+      .filter((item) => item.type === 'text')
+      .map((item) => item.targetPathId)
+      .filter((id) => !boundary.textPaths.some((item: any) => item.pathId === id));
+    if (invalidTextSlots.length) {
+      throw new Error(
+        `Garment design plan contains unsupported text paths: ${invalidTextSlots.join(', ')}`,
+      );
+    }
+
+    const invalidImageSlots = parsed.data.identityElements
+      .filter((item) => item.type === 'decal')
+      .map((item) => item.targetSlotId)
+      .filter((id) => !boundary.imageSlots.some((slot: any) => slot.id === id));
+    if (invalidImageSlots.length) {
+      throw new Error(
+        `Garment design plan contains unsupported image slots: ${invalidImageSlots.join(', ')}`,
+      );
+    }
+
+    const reviewResponse = await this.modelProvider.createChatModel().invoke([
+      new SystemMessage([
+        'You are an independent senior sportswear design critic.',
+        'Evaluate the supplied garment design plan as a commercial professional uniform design.',
+        'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
+        'Do not impose a fixed motif or demand symmetry. Identify concrete weaknesses only.',
+        'Return JSON only with score (0-10), strengths (string array), issues (string array), revisionRequired (boolean).',
+      ].join(' ')),
+      new HumanMessage(JSON.stringify({
+        customerBrief: userPrompt,
+        templateContext,
+        designPlan: parsed.data,
+      })),
+    ]);
+
+    const reviewRaw = typeof reviewResponse.content === 'string'
+      ? reviewResponse.content.trim()
+      : Array.isArray(reviewResponse.content)
+        ? reviewResponse.content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+    const reviewMatch = reviewRaw.match(/\{[\s\S]*\}/);
+    if (!reviewMatch) {
+      throw new Error('Garment design critic did not return a JSON object.');
+    }
+
+    let reviewJson: any;
+    try {
+      reviewJson = JSON.parse(reviewMatch[0]);
+    } catch {
+      throw new Error('Garment design critic returned invalid JSON.');
+    }
+
+    const reviewSchema = GarmentDesignPlanSchema.shape.review;
+    const review = reviewSchema.safeParse(reviewJson);
+    if (!review.success) {
+      throw new Error(
+        'Garment design review validation failed: ' +
+        JSON.stringify(review.error.issues),
+      );
+    }
+
+    return GarmentDesignPlanSchema.parse({
+      ...parsed.data,
+      review: review.data,
+    });
+  }
+
   async planPanelImageRegions(
     userPrompt: string,
     availableRegions: Array<{ id: string; name?: string; description?: string }>,
