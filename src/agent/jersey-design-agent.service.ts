@@ -17,6 +17,7 @@ import { JerseyDesignTools, GeneratedDesignAsset } from './tools/jersey-design.t
 import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
+import { JerseyDesignOutputSchema } from './schemas/jersey-design.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
@@ -630,6 +631,185 @@ export class JerseyDesignAgent {
     const outputPlan = { ...finalPlan } as GarmentDesignPlan & { review?: unknown };
     delete outputPlan.review;
     return GarmentDesignPlanSchema.parse(outputPlan);
+  }
+
+  /**
+   * Compile the creative plan into the existing editable-design layer contract.
+   * This deliberately reuses JerseyDesignOutput/JerseyDesignDocument rather than
+   * introducing a parallel render schema.
+   */
+  async compileGarmentDesignPlan(
+    inputPlan: GarmentDesignPlan,
+    productType: string,
+  ) {
+    const plan = GarmentDesignPlanSchema.parse(inputPlan);
+    const boundary = await this.getTemplateBoundary(productType);
+    const regionIds = new Set(boundary.garmentRegions.map((item: any) => item.id));
+    const imageSlots = new Map(boundary.imageSlots.map((item: any) => [item.id, item]));
+    const invalidRegions = plan.regions.filter((item) => !regionIds.has(item.regionId));
+    if (invalidRegions.length) {
+      throw new Error('Design plan contains regions outside the selected template: ' +
+        invalidRegions.map((item) => item.regionId).join(', '));
+    }
+
+    const pendingPanelImages = plan.regions.flatMap((region) =>
+      region.elements
+        .filter((element) => element.type === 'panel-image')
+        .map((element) => ({
+          id: element.id,
+          regionId: region.regionId,
+          prompt: element.implementation.imageBrief,
+          fit: 'cover' as const,
+        })),
+    );
+    const regionGeometry = boundary.garmentRegions.map((region: any) => ({
+      id: region.id,
+      name: region.name,
+      side: region.side,
+      bounds: region.bounds,
+    }));
+    const outputSchema = JerseyDesignOutputSchema.extend({
+      panelImages: z.array(z.object({
+        id: z.string().min(1).max(40),
+        regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
+        prompt: z.string().min(1).max(700),
+        fit: z.enum(['cover', 'contain']).default('cover'),
+      })).max(24).default([]),
+    });
+    const schemaText = JSON.stringify(z.toJSONSchema(outputSchema));
+    const model = this.modelProvider.createChatModel(undefined, {
+      response_format: { type: 'json_object' },
+    });
+
+    const response = await model.invoke([
+      new SystemMessage([
+        'You are a senior sportswear production designer. Convert the supplied approved GarmentDesignPlan into the EXISTING JerseyDesignOutput layer format.',
+        'Do not redesign the concept. Preserve its visual decisions and translate them into precise editable layer parameters.',
+        'Use only the physical region IDs and template bounds supplied. Never modify garment geometry or UVs.',
+        'For every overlay element, create a panelOverlays polygon with 3-32 points normalized to that exact region bounding box (0..1). Points must describe a coherent closed polygon; use multiple polygons for multiple distinct shapes. Keep all points within 0..1.',
+        'For each region baseColor, set jerseyColors[regionId] to that exact color. Do not substitute legacy COLOUR_* IDs.',
+        'Convert every text identity element to texts, preserving its exact text, targetPathId and targetRegion. Choose a fontFamily from the schema enum, set readable fill/stroke, fontSize and normalized x/y within the target body region. Use the typography intent and visual-system direction.',
+        'Convert decals only from the supplied decal identity elements. Do not invent extra logos or text. Set their target slots exactly as supplied, create an image prompt from imagePrompt/designIdea, and keep status not_requested because this step does not generate image files.',
+        'Convert pattern surface elements into patterns using a concise brief and supported targetPartIds. Do not invent URLs or preset IDs. Use source generated_svg when no known preset ID is supplied.',
+        'Panel-image elements are supplied separately in panelImages. Keep their prompt abstract surface artwork only, with no lettering, numbers, team names, logos or badges. Do not create a jersey mockup.',
+        'A region can have several overlays and patterns. Do not collapse multiple elements into one treatment.',
+        'Return only JSON matching this schema exactly:',
+        schemaText,
+      ].join('\n')),
+      new HumanMessage([
+        'Approved design plan:',
+        JSON.stringify(plan),
+        '',
+        'Actual template coordinate context (bounds are root SVG viewBox units):',
+        JSON.stringify({
+          productType: boundary.productType,
+          viewBox: boundary.viewBox,
+          regions: regionGeometry,
+          imageSlots: boundary.imageSlots,
+          textPaths: boundary.textPaths,
+        }),
+        '',
+        'Pending panel-image prompts derived from the approved plan:',
+        JSON.stringify(pendingPanelImages),
+        '',
+        'Return JerseyDesignOutput-compatible layers. Do not return template/sourceFile wrapper fields.',
+      ].join('\n')),
+    ]);
+
+    const content = response.content;
+    const responseText = typeof content === 'string'
+      ? content.trim()
+      : Array.isArray(content)
+        ? content
+            .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+            .map((part: any) => part.text)
+            .join('')
+            .trim()
+        : '';
+    const jsonText = this.extractFirstJsonObject(responseText);
+    if (!jsonText) {
+      throw new Error('Garment design compiler did not return a JSON object.');
+    }
+
+    let rawOutput: unknown;
+    try {
+      rawOutput = JSON.parse(jsonText);
+    } catch {
+      rawOutput = JSON.parse(this.removeTrailingCommas(jsonText));
+    }
+    const validation = outputSchema.safeParse(rawOutput);
+    if (!validation.success) {
+      this.logger.error('Garment design compiler output failed schema validation: ' +
+        JSON.stringify(validation.error.issues));
+      throw new Error('设计方案转换为可编辑图层失败：' +
+        validation.error.issues.map((issue) => issue.path.join('.') + ' ' + issue.message).join('; '));
+    }
+
+    const output = validation.data;
+    const textIdentities = plan.identityElements.filter((item) => item.type === 'text');
+    const missingTexts = textIdentities.filter((identity) =>
+      !output.texts.some((text) =>
+        text.text === identity.text &&
+        text.targetPathId === identity.targetPathId &&
+        text.targetRegion === identity.targetRegion,
+      ),
+    );
+    if (missingTexts.length) {
+      throw new Error('设计图层转换遗漏了指定文字：' + missingTexts.map((item) => item.text).join(', '));
+    }
+
+    const invalidOverlayRegions = output.panelOverlays
+      .map((overlay) => overlay.regionId)
+      .filter((id) => !regionIds.has(id));
+    if (invalidOverlayRegions.length) {
+      throw new Error('Compiler returned unsupported overlay regions: ' + invalidOverlayRegions.join(', '));
+    }
+
+    const invalidTextPaths = output.texts
+      .map((item) => item.targetPathId)
+      .filter((id) => !boundary.textPaths.some((item: any) => item.pathId === id));
+    if (invalidTextPaths.length) {
+      throw new Error('Compiler returned unsupported text paths: ' + invalidTextPaths.join(', '));
+    }
+
+    const planDecals = plan.identityElements
+      .filter((item) => item.type === 'decal')
+      .map((item) => {
+        const slot: any = imageSlots.get(item.targetSlotId);
+        if (!slot?.bounds) {
+          throw new Error('Missing bounds for decal slot ' + item.targetSlotId);
+        }
+        return {
+          id: item.id,
+          role: item.role,
+          targetSlotId: item.targetSlotId,
+          designIdea: item.designIdea,
+          imagenPrompt: item.imagePrompt,
+          scale: 0.6,
+          removeBackground: item.removeBackground,
+          leftRatio: (slot.bounds.x + slot.bounds.width / 2) / boundary.viewBox.width,
+          topRatio: (slot.bounds.y + slot.bounds.height / 2) / boundary.viewBox.height,
+          status: 'not_requested' as const,
+        };
+      });
+
+    const baseColors = Object.fromEntries(
+      plan.regions
+        .filter((region) => region.baseColor)
+        .map((region) => [region.regionId, region.baseColor!]),
+    );
+
+    return {
+      ...output,
+      jerseyColors: { ...output.jerseyColors, ...baseColors },
+      decals: planDecals,
+      panelImages: [
+        ...pendingPanelImages,
+        ...output.panelImages.filter((item) =>
+          !pendingPanelImages.some((pending) => pending.id === item.id),
+        ),
+      ],
+    };
   }
 
   async planPanelImageRegions(
