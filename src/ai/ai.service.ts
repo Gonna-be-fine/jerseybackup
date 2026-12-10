@@ -1790,14 +1790,14 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
             .filter((overlay) =>
               overlay &&
               /^[a-z0-9_-]{1,40}$/.test(String(overlay.id || '')) &&
-              ['FRONT_BODY', 'BACK_BODY'].includes(overlay.regionId) &&
+              ['FRONT_BODY', 'BACK_BODY', 'COLLAR', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'].includes(overlay.regionId) &&
               (!allowedRegionIds || allowedRegionIds.has(overlay.regionId)) &&
               this.isHexColor(overlay.fill) &&
               Array.isArray(overlay.points) &&
               overlay.points.length >= 3 &&
               overlay.points.length <= 12,
             )
-            .slice(0, 6)
+            .slice(0, 30)
             .map((overlay) => ({
               id: String(overlay.id),
               regionId: overlay.regionId,
