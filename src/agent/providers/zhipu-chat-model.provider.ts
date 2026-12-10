@@ -52,7 +52,10 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
     await this.dispatcher.close();
   }
 
-  createChatModel(modelOverride?: string) {
+  createChatModel(
+    modelOverride?: string,
+    additionalModelKwargs: Record<string, unknown> = {},
+  ) {
     const apiKey = process.env.ZHIPUAI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException(
@@ -82,7 +85,9 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
       // Do not retry a long SVG generation request automatically.
       maxRetries: 0,
       maxTokens: MAX_OUTPUT_TOKENS,
-      ...(modelKwargs ? { modelKwargs } : {}),
+      ...((modelKwargs || Object.keys(additionalModelKwargs).length > 0)
+        ? { modelKwargs: { ...(modelKwargs ?? {}), ...additionalModelKwargs } }
+        : {}),
       configuration: {
         baseURL:
           process.env.ZHIPU_BASE_URL?.trim() ||
