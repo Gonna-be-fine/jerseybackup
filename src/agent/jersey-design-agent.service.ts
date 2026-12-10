@@ -652,12 +652,21 @@ export class JerseyDesignAgent {
         invalidRegions.map((item) => item.regionId).join(', '));
     }
 
+    const panelImageRegionIds = new Set(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']);
+    const unsupportedPanelImages = plan.regions.flatMap((region) =>
+      region.elements
+        .filter((element) => element.type === 'panel-image' && !panelImageRegionIds.has(region.regionId))
+        .map((element) => region.regionId + '/' + element.id),
+    );
+    if (unsupportedPanelImages.length) {
+      throw new Error('Panel-image assets are not supported on these template regions: ' + unsupportedPanelImages.join(', '));
+    }
     const pendingPanelImages = plan.regions.flatMap((region) =>
       region.elements
         .filter((element) => element.type === 'panel-image')
         .map((element) => ({
           id: element.id,
-          regionId: region.regionId,
+          regionId: region.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
           prompt: element.implementation.imageBrief,
           fit: 'cover' as const,
         })),
