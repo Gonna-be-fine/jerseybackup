@@ -29,7 +29,7 @@ export const JerseyDesignDocumentSchema = z.object({
     panelImages: z.array(z.object({
       id: z.string().min(1),
       regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
-      assetUrl: z.string().min(1),
+      assetUrl: z.string().min(1).optional(),
       prompt: z.string().optional(),
       aspectRatio: z.string().optional(),
       fit: z.enum(['cover', 'contain']).default('cover'),
