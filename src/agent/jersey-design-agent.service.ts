@@ -262,6 +262,177 @@ export class JerseyDesignAgent {
    * The model can only select supported IDs supplied by the real SVG template.
    */
   /**
+   * Adapt the planner's descriptive design format to the canonical editable
+   * GarmentDesignPlan contract. This is a structural mapping only: it does not
+   * invent new design elements or discard valid region-level composition.
+   */
+  private normalizeGarmentDesignPlanOutput(
+    input: unknown,
+    templateProductType: string,
+  ): unknown {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+    const source = input as Record<string, any>;
+
+    // Accept the canonical format unchanged when the model follows the contract.
+    if (source.concept && source.visualSystem && source.productType) return source;
+
+    if (!Array.isArray(source.regions) || !source.colorPalette) return source;
+
+    const paletteSource = source.colorPalette as Record<string, unknown>;
+    const palette = [
+      ['primary', paletteSource.primary, 'Primary garment color'],
+      ['secondary', paletteSource.secondary, 'Secondary graphic color'],
+      ['accent', paletteSource.accent, 'Accent and highlight color'],
+    ]
+      .filter((entry) => typeof entry[1] === 'string')
+      .map(([role, color, usage]) => ({
+        role,
+        color,
+        usage,
+      }));
+
+    const identityElements: Array<Record<string, unknown>> = [];
+    const pathRegions: Record<string, 'FRONT_BODY' | 'BACK_BODY'> = {
+      TEAM_NAME: 'FRONT_BODY',
+      NUMBER_FRONT: 'FRONT_BODY',
+      PLAYER_NAME: 'BACK_BODY',
+      NUMBER_BACK: 'BACK_BODY',
+    };
+
+    const regions = source.regions.map((region: any, regionIndex: number) => {
+      const fills = Array.isArray(region?.fills) ? region.fills : [];
+      const baseFill = fills.find((fill: any) =>
+        fill && typeof fill.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(fill.color),
+      );
+      const surfaceElements = Array.isArray(region?.surfaceElements)
+        ? region.surfaceElements
+        : [];
+
+      const elements = surfaceElements.map((element: any, elementIndex: number) => {
+        const type = element?.type;
+        const brief = typeof element?.brief === 'string' ? element.brief : '';
+        const placement = typeof element?.placement === 'string' ? element.placement : 'Placement not specified';
+        const base = {
+          id: String(region.regionId || 'region').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') +
+            '-' + String(type || 'element') + '-' + (elementIndex + 1),
+          role: type === 'overlay' ? 'Decorative geometry' :
+            type === 'pattern' ? 'Repeating surface texture' : 'Abstract panel artwork',
+          designIntent: brief || placement,
+          visualDescription: brief || placement,
+          placement,
+        };
+
+        if (type === 'overlay') {
+          return {
+            ...base,
+            type: 'overlay',
+            implementation: { type: 'overlay', shapeDescription: brief || placement },
+          };
+        }
+        if (type === 'pattern') {
+          return {
+            ...base,
+            type: 'pattern',
+            implementation: { type: 'pattern', repeatDescription: brief || placement },
+          };
+        }
+        if (type === 'panel-image') {
+          return {
+            ...base,
+            type: 'panel-image',
+            implementation: { type: 'panel-image', imageBrief: brief || placement },
+          };
+        }
+        return null;
+      }).filter(Boolean);
+
+      for (const decal of Array.isArray(region?.decals) ? region.decals : []) {
+        const slotId = decal?.slotId;
+        const assetDescription = typeof decal?.assetDescription === 'string'
+          ? decal.assetDescription
+          : '';
+        if (!slotId || !assetDescription) continue;
+        identityElements.push({
+          type: 'decal',
+          id: String(slotId).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') +
+            '-' + (identityElements.length + 1),
+          role: 'Team identity badge',
+          targetSlotId: slotId,
+          designIdea: assetDescription +
+            (typeof decal.placement === 'string' ? '; intended garment placement: ' + decal.placement : ''),
+          imagePrompt: assetDescription,
+          // Preserve designed badge backgrounds by default. The planner format
+          // does not expose a background-removal decision.
+          removeBackground: false,
+        });
+      }
+
+      return {
+        regionId: region.regionId,
+        designIntent: [
+          baseFill ? 'Base fill ' + baseFill.color + '.' : '',
+          ...elements.map((element: any) => element.designIntent),
+        ].filter(Boolean).join(' ').slice(0, 400) || 'Designed as part of the unified garment visual system.',
+        ...(baseFill ? { baseColor: baseFill.color } : {}),
+        elements,
+      };
+    });
+
+    for (const [index, item] of (Array.isArray(source.identityElements) ? source.identityElements : []).entries()) {
+      if (item?.type !== 'text') continue;
+      const targetPathId = item.pathId;
+      const style = item.style && typeof item.style === 'object' ? item.style : {};
+      const styleDescription = [
+        typeof style.fontStyle === 'string' ? style.fontStyle : '',
+        typeof style.color === 'string' ? 'color ' + style.color : '',
+        typeof style.stroke === 'string' ? 'stroke ' + style.stroke : '',
+      ].filter(Boolean).join('; ');
+      identityElements.push({
+        type: 'text',
+        id: 'text-' + String(targetPathId || 'identity').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') + '-' + (index + 1),
+        role: targetPathId === 'TEAM_NAME' ? 'Team name' :
+          targetPathId === 'PLAYER_NAME' ? 'Player name' : 'Player number',
+        text: typeof item.content === 'string' ? item.content : '',
+        targetPathId,
+        targetRegion: pathRegions[targetPathId],
+        placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
+        typographyIntent: styleDescription || 'Use a professional athletic display typeface.',
+      });
+    }
+
+    const conceptSummary = typeof source.conceptSummary === 'string' ? source.conceptSummary : '';
+    const trimNotes = typeof source.trimAndFinishing?.notes === 'string'
+      ? source.trimAndFinishing.notes
+      : undefined;
+    const typographyStyles = identityElements
+      .filter((item) => item.type === 'text')
+      .map((item) => item.typographyIntent)
+      .filter((value): value is string => typeof value === 'string');
+
+    return {
+      schemaVersion: 1,
+      productType: templateProductType,
+      concept: {
+        name: typeof source.designName === 'string' ? source.designName : 'Untitled garment design',
+        designPhilosophy: conceptSummary || 'A cohesive garment design based on the customer brief.',
+      },
+      visualSystem: {
+        palette,
+        visualLanguage: conceptSummary
+          ? [conceptSummary.slice(0, 160)]
+          : ['Cohesive professional sportswear graphic system'],
+        typographyDirection: typographyStyles.length
+          ? [...new Set(typographyStyles)].join('; ').slice(0, 300)
+          : 'Professional athletic typography integrated with the garment composition.',
+        ...(trimNotes ? { materialDirection: trimNotes.slice(0, 300) } : {}),
+      },
+      regions,
+      identityElements,
+      relationships: [],
+    };
+  }
+
+  /**
    * Create a composable, template-aware garment design plan without invoking
    * production tools or generating any image assets.
    */
@@ -346,7 +517,15 @@ export class JerseyDesignAgent {
       throw new Error('Garment design planner returned invalid JSON.');
     }
 
-    const parsed = GarmentDesignPlanSchema.safeParse(parsedJson);
+    const normalizedJson = this.normalizeGarmentDesignPlanOutput(
+      parsedJson,
+      boundary.productType,
+    );
+    if (normalizedJson !== parsedJson) {
+      this.logger.log('Adapted descriptive garment design output to canonical GarmentDesignPlan.');
+    }
+
+    const parsed = GarmentDesignPlanSchema.safeParse(normalizedJson);
     if (!parsed.success) {
       const planObject =
         typeof parsedJson === 'object' && parsedJson !== null && !Array.isArray(parsedJson)
@@ -368,6 +547,7 @@ export class JerseyDesignAgent {
           topLevelFields: planObject ? Object.keys(planObject) : [],
           regionFieldSummary,
           issues: parsed.error.issues,
+          normalizedTopLevelFields: normalizedJson && typeof normalizedJson === 'object' ? Object.keys(normalizedJson as Record<string, unknown>) : [],
           rawResponsePreview: raw.slice(0, 6000),
         }),
       );
