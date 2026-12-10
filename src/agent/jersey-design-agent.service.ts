@@ -299,7 +299,7 @@ export class JerseyDesignAgent {
       NUMBER_BACK: 'BACK_BODY',
     };
 
-    const regions = source.regions.map((region: any, regionIndex: number) => {
+    const regions = source.regions.map((region: any) => {
       const fills = Array.isArray(region?.fills) ? region.fills : [];
       const baseFill = fills.find((fill: any) =>
         fill && typeof fill.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(fill.color),
@@ -311,14 +311,14 @@ export class JerseyDesignAgent {
       const elements = surfaceElements.map((element: any, elementIndex: number) => {
         const type = element?.type;
         const brief = typeof element?.brief === 'string' ? element.brief : '';
-        const placement = typeof element?.placement === 'string' ? element.placement : 'Placement not specified';
+        const placement = (typeof element?.placement === 'string' ? element.placement : 'Placement not specified').slice(0, 240);
         const base = {
           id: String(region.regionId || 'region').toLowerCase().replace(/[^a-z0-9_-]+/g, '-') +
             '-' + String(type || 'element') + '-' + (elementIndex + 1),
           role: type === 'overlay' ? 'Decorative geometry' :
             type === 'pattern' ? 'Repeating surface texture' : 'Abstract panel artwork',
-          designIntent: brief || placement,
-          visualDescription: brief || placement,
+          designIntent: (brief || placement).slice(0, 240),
+          visualDescription: (brief || placement).slice(0, 500),
           placement,
         };
 
@@ -326,21 +326,21 @@ export class JerseyDesignAgent {
           return {
             ...base,
             type: 'overlay',
-            implementation: { type: 'overlay', shapeDescription: brief || placement },
+            implementation: { type: 'overlay', shapeDescription: (brief || placement).slice(0, 300) },
           };
         }
         if (type === 'pattern') {
           return {
             ...base,
             type: 'pattern',
-            implementation: { type: 'pattern', repeatDescription: brief || placement },
+            implementation: { type: 'pattern', repeatDescription: (brief || placement).slice(0, 300) },
           };
         }
         if (type === 'panel-image') {
           return {
             ...base,
             type: 'panel-image',
-            implementation: { type: 'panel-image', imageBrief: brief || placement },
+            implementation: { type: 'panel-image', imageBrief: (brief || placement).slice(0, 500) },
           };
         }
         return null;
@@ -358,9 +358,9 @@ export class JerseyDesignAgent {
             '-' + (identityElements.length + 1),
           role: 'Team identity badge',
           targetSlotId: slotId,
-          designIdea: assetDescription +
-            (typeof decal.placement === 'string' ? '; intended garment placement: ' + decal.placement : ''),
-          imagePrompt: assetDescription,
+          designIdea: (assetDescription +
+            (typeof decal.placement === 'string' ? '; intended garment placement: ' + decal.placement : '')).slice(0, 500),
+          imagePrompt: assetDescription.slice(0, 1000),
           // Preserve designed badge backgrounds by default. The planner format
           // does not expose a background-removal decision.
           removeBackground: false,
@@ -396,7 +396,7 @@ export class JerseyDesignAgent {
         targetPathId,
         targetRegion: pathRegions[targetPathId],
         placement: typeof item.placement === 'string' ? item.placement : 'Use the exact template text path placement.',
-        typographyIntent: styleDescription || 'Use a professional athletic display typeface.',
+        typographyIntent: (styleDescription || 'Use a professional athletic display typeface.').slice(0, 300),
       });
     }
 
