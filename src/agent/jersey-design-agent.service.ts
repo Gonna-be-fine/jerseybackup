@@ -475,76 +475,218 @@ export class JerseyDesignAgent {
       revisionRequired: z.boolean(),
     });
     const reviewSchemaText = JSON.stringify(z.toJSONSchema(reviewSchema));
-    const reviewSystemPrompt = [
-      'You are an independent senior sportswear design critic.',
-      'Evaluate this plan as a commercial professional team uniform.',
-      'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
-      'Do not impose a fixed motif or demand symmetry. Identify concrete weaknesses only.',
-      'Return one JSON object matching this schema exactly. Do not wrap it or add commentary.',
-      'JSON Schema:',
-      reviewSchemaText,
-    ].join('\n');
-    let reviewRaw = getMessageText(await jsonModel.invoke([
-      new SystemMessage(reviewSystemPrompt),
-      new HumanMessage(JSON.stringify({
-        customerBrief: userPrompt,
-        templateContext,
-        designPlan: parsedPlan,
-      })),
-    ]));
-    let reviewData: z.infer<typeof reviewSchema> | undefined;
-    let reviewIssues: unknown[] = [];
 
-    for (let attempt = 0; attempt <= 2; attempt += 1) {
-      const reviewMatch = this.extractFirstJsonObject(reviewRaw);
-      if (!reviewMatch) {
-        reviewIssues = [{ code: 'missing_json_object', message: 'Review response did not contain a JSON object.' }];
-      } else {
-        try {
-          const reviewJson = JSON.parse(reviewMatch);
-          const review = reviewSchema.safeParse(reviewJson);
-          if (review.success) {
-            reviewData = review.data;
-            break;
+    const evaluatePlan = async (plan: GarmentDesignPlan) => {
+      const systemPrompt = [
+        'You are an independent senior sportswear design critic.',
+        'Evaluate this plan as a commercial professional team uniform.',
+        'Assess visual hierarchy, composition, front/back relationship, sleeve and trim coordination, palette discipline, identity placement, and production clarity.',
+        'Do not impose a fixed motif or demand symmetry. Identify concrete, actionable weaknesses only.',
+        'Set revisionRequired=true only when at least one material design conflict or production ambiguity must be fixed. Minor subjective preferences do not require revision.',
+        'Return one JSON object matching this schema exactly. Do not wrap it or add commentary.',
+        'JSON Schema:',
+        reviewSchemaText,
+      ].join('\\n');
+
+      let raw = getMessageText(await jsonModel.invoke([
+        new SystemMessage(systemPrompt),
+        new HumanMessage(JSON.stringify({
+          customerBrief: userPrompt,
+          templateContext,
+          designPlan: plan,
+        })),
+      ]));
+      let issues: unknown[] = [];
+
+      for (let attempt = 0; attempt <= 2; attempt += 1) {
+        const match = this.extractFirstJsonObject(raw);
+        if (match) {
+          try {
+            const validation = reviewSchema.safeParse(JSON.parse(match));
+            if (validation.success) return validation.data;
+            issues = validation.error.issues;
+          } catch (error) {
+            issues = [{
+              code: 'invalid_json',
+              message: error instanceof Error ? error.message : String(error),
+            }];
           }
-          reviewIssues = review.error.issues;
-        } catch (error) {
-          reviewIssues = [{
-            code: 'invalid_json',
-            message: error instanceof Error ? error.message : String(error),
-          }];
+        } else {
+          issues = [{ code: 'missing_json_object', message: 'Review response did not contain a JSON object.' }];
         }
+
+        if (attempt === 2) break;
+        raw = getMessageText(await jsonModel.invoke([
+          new SystemMessage([
+            'Repair this design review JSON to match the supplied JSON Schema exactly.',
+            'Preserve the original evaluation. Do not change the design plan.',
+            'Return one JSON object only.',
+            'JSON Schema:',
+            reviewSchemaText,
+          ].join('\\n')),
+          new HumanMessage([
+            'Invalid review JSON:',
+            raw,
+            '',
+            'Validation errors:',
+            JSON.stringify(issues),
+          ].join('\\n')),
+        ]));
       }
 
-      if (attempt === 2) break;
-      reviewRaw = getMessageText(await jsonModel.invoke([
-        new SystemMessage([
-          'Repair this design review JSON to match the supplied JSON Schema exactly.',
-          'Preserve the original evaluation. Do not change the design plan or invent new critique.',
-          'Return one JSON object only.',
-          'JSON Schema:',
-          reviewSchemaText,
-        ].join('\n')),
-        new HumanMessage([
-          'Invalid review JSON:',
-          reviewRaw,
-          '',
-          'Validation errors:',
-          JSON.stringify(reviewIssues),
-        ].join('\n')),
-      ]));
-    }
-
-    if (!reviewData) {
       throw new Error(
         'Garment design review did not satisfy its schema after two repair attempts: ' +
-        JSON.stringify(reviewIssues),
+        JSON.stringify(issues),
+      );
+    };
+
+    const assertTemplateReferences = (plan: GarmentDesignPlan) => {
+      const invalidRegions = plan.regions
+        .map((region) => region.regionId)
+        .filter((regionId) => !allowedRegionIds.has(regionId));
+      const invalidTextSlots = plan.identityElements
+        .filter((item) => item.type === 'text')
+        .map((item) => item.targetPathId)
+        .filter((id) => !boundary.textPaths.some((item: any) => item.pathId === id));
+      const invalidImageSlots = plan.identityElements
+        .filter((item) => item.type === 'decal')
+        .map((item) => item.targetSlotId)
+        .filter((id) => !boundary.imageSlots.some((slot: any) => slot.id === id));
+
+      if (invalidRegions.length || invalidTextSlots.length || invalidImageSlots.length) {
+        throw new Error(
+          'Garment design plan contains unsupported template references: ' +
+          JSON.stringify({
+            regions: invalidRegions,
+            textPaths: invalidTextSlots,
+            imageSlots: invalidImageSlots,
+          }),
+        );
+      }
+    };
+
+    // Validate the initial plan against the immutable template before critique.
+    assertTemplateReferences(parsedPlan);
+
+    let finalPlan = parsedPlan;
+    let finalReview = await evaluatePlan(finalPlan);
+
+    if (finalReview.revisionRequired) {
+      this.logger.log(
+        `Garment design critic requested one targeted revision. score=${finalReview.score}, issues=${finalReview.issues.length}`,
+      );
+
+      const revisionResponse = await jsonModel.invoke([
+        new SystemMessage([
+          'You are the original senior sportswear creative director revising your own garment design plan.',
+          'You will receive your current valid plan and an independent critic review.',
+          'Revise the plan only to resolve the critic\'s concrete issues.',
+          'Preserve all successful design decisions, customer requirements, palette identity, valid region IDs, text content, and image-slot assignments unless an issue specifically requires changing them.',
+          'Do not blindly accept subjective preferences. Resolve actual visual conflicts and production ambiguities with the smallest coherent changes.',
+          'Do not add new motifs merely to make the design more elaborate.',
+          'Return one complete JSON object matching this schema exactly. Do not wrap it or add commentary.',
+          'JSON Schema:',
+          schemaText,
+        ].join('\\n')),
+        new HumanMessage([
+          'Customer brief:',
+          userPrompt,
+          '',
+          'Immutable template context:',
+          JSON.stringify(templateContext),
+          '',
+          'Current valid design plan:',
+          JSON.stringify(finalPlan),
+          '',
+          'Critic review:',
+          JSON.stringify(finalReview),
+          '',
+          'Return the revised complete GarmentDesignPlan.',
+        ].join('\\n')),
+      ]);
+
+      let revisionText = getMessageText(revisionResponse);
+      let revisionIssues: unknown[] = [];
+      let revisedPlan: GarmentDesignPlan | undefined;
+
+      for (let attempt = 0; attempt <= 2; attempt += 1) {
+        const match = this.extractFirstJsonObject(revisionText);
+        if (match) {
+          try {
+            const validation = GarmentDesignPlanSchema.safeParse(JSON.parse(match));
+            if (validation.success) {
+              try {
+                assertTemplateReferences(validation.data);
+                revisedPlan = validation.data;
+                break;
+              } catch (error) {
+                revisionIssues = [{
+                  code: 'invalid_template_reference',
+                  message: error instanceof Error ? error.message : String(error),
+                }];
+              }
+            } else {
+              revisionIssues = validation.error.issues;
+            }
+          } catch (error) {
+            revisionIssues = [{
+              code: 'invalid_json',
+              message: error instanceof Error ? error.message : String(error),
+            }];
+          }
+        } else {
+          revisionIssues = [{ code: 'missing_json_object', message: 'Revision did not contain a JSON object.' }];
+        }
+
+        if (attempt === 2) break;
+        revisionText = getMessageText(await jsonModel.invoke([
+          new SystemMessage([
+            'Repair this revised garment design plan to match the supplied JSON Schema and immutable template references.',
+            'Preserve the revised design decisions. Fix only the listed validation errors.',
+            'Return one complete JSON object only.',
+            'JSON Schema:',
+            schemaText,
+            '',
+            'Allowed template context:',
+            JSON.stringify(templateContext),
+          ].join('\\n')),
+          new HumanMessage([
+            'Invalid revised plan:',
+            revisionText,
+            '',
+            'Validation errors:',
+            JSON.stringify(revisionIssues),
+          ].join('\\n')),
+        ]));
+      }
+
+      if (revisedPlan) {
+        finalPlan = revisedPlan;
+        finalReview = await evaluatePlan(finalPlan);
+        if (finalReview.revisionRequired) {
+          this.logger.warn(
+            `Design plan still has critic issues after the single allowed revision. score=${finalReview.score}, issues=${finalReview.issues.length}`,
+          );
+        } else {
+          this.logger.log(
+            `Design plan revision passed critic review. score=${finalReview.score}`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          'Design plan revision failed schema/template validation; returning the original valid plan with its initial review. ' +
+          JSON.stringify(revisionIssues),
+        );
+      }
+    } else {
+      this.logger.log(
+        `Design plan passed critic review without revision. score=${finalReview.score}`,
       );
     }
 
     return GarmentDesignPlanSchema.parse({
-      ...parsedPlan,
-      review: reviewData,
+      ...finalPlan,
+      review: finalReview,
     });
   }
 
