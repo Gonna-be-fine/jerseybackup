@@ -16,6 +16,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { AiDesignDto } from './dto/ai-design.dto';
+import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -37,6 +38,15 @@ export class AiController {
   })
   getTypography() {
     return getTypographyCatalog();
+  }
+
+  @Post('design-plan')
+  @ApiOperation({
+    summary: '生成结构化服装设计方案（仅规划）',
+    description: '只调用智谱生成设计方案并进行独立设计评审，不生成图片、不调用设计修改工具、不扣除积分，也不修改现有 /design 工作流。',
+  })
+  generateGarmentDesignPlan(@Body() dto: AiDesignPlanDto) {
+    return this.aiService.generateGarmentDesignPlan(dto);
   }
 
   @Post('design')
