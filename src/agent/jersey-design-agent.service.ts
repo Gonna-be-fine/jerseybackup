@@ -348,6 +348,30 @@ export class JerseyDesignAgent {
 
     const parsed = GarmentDesignPlanSchema.safeParse(parsedJson);
     if (!parsed.success) {
+      const planObject =
+        typeof parsedJson === 'object' && parsedJson !== null && !Array.isArray(parsedJson)
+          ? parsedJson as Record<string, unknown>
+          : null;
+      const regionFieldSummary = Array.isArray(planObject?.regions)
+        ? planObject.regions.slice(0, 12).map((region: any, index: number) => ({
+            index,
+            regionId: region?.regionId,
+            fields: region && typeof region === 'object' && !Array.isArray(region)
+              ? Object.keys(region)
+              : [],
+          }))
+        : [];
+
+      this.logger.error(
+        'Garment design plan schema validation failed. ' +
+        JSON.stringify({
+          topLevelFields: planObject ? Object.keys(planObject) : [],
+          regionFieldSummary,
+          issues: parsed.error.issues,
+          rawResponsePreview: raw.slice(0, 6000),
+        }),
+      );
+
       throw new Error(
         'Garment design plan schema validation failed: ' +
         JSON.stringify(parsed.error.issues),
