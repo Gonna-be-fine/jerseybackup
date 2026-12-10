@@ -645,7 +645,7 @@ export class JerseyDesignAgent {
     const plan = GarmentDesignPlanSchema.parse(inputPlan);
     const boundary = await this.getTemplateBoundary(productType);
     const regionIds = new Set(boundary.garmentRegions.map((item: any) => item.id));
-    const imageSlots = new Map(boundary.imageSlots.map((item: any) => [item.id, item]));
+    const imageSlots = new Map<string, any>(boundary.imageSlots.map((item: any) => [item.id, item] as [string, any]));
     const invalidRegions = plan.regions.filter((item) => !regionIds.has(item.regionId));
     if (invalidRegions.length) {
       throw new Error('Design plan contains regions outside the selected template: ' +
@@ -756,15 +756,21 @@ export class JerseyDesignAgent {
 
     const output = validation.data;
     const textIdentities = plan.identityElements.filter((item) => item.type === 'text');
-    const missingTexts = textIdentities.filter((identity) =>
-      !output.texts.some((text) =>
-        text.text === identity.text &&
-        text.targetPathId === identity.targetPathId &&
-        text.targetRegion === identity.targetRegion,
-      ),
-    );
-    if (missingTexts.length) {
-      throw new Error('设计图层转换遗漏了指定文字：' + missingTexts.map((item) => item.text).join(', '));
+    const textKey = (item: { text: string; targetPathId: string; targetRegion?: string }) =>
+      [item.text, item.targetPathId, item.targetRegion || ''].join('|');
+    const expectedTextKeys = new Set(textIdentities.map(textKey));
+    const actualTextKeys = new Set(output.texts.map(textKey));
+    const missingTexts = [...expectedTextKeys].filter((key) => !actualTextKeys.has(key));
+    const unexpectedTexts = [...actualTextKeys].filter((key) => !expectedTextKeys.has(key));
+    if (missingTexts.length || unexpectedTexts.length) {
+      throw new Error('Text identity mapping mismatch. Missing: ' + missingTexts.join(', ') +
+        '; unexpected: ' + unexpectedTexts.join(', '));
+    }
+
+    const invalidColorTargets = Object.keys(output.jerseyColors)
+      .filter((id) => !regionIds.has(id));
+    if (invalidColorTargets.length) {
+      throw new Error('Compiler returned non-physical color targets: ' + invalidColorTargets.join(', '));
     }
 
     const expectedOverlayKeys = new Set(
@@ -798,8 +804,10 @@ export class JerseyDesignAgent {
     );
     const actualPatternIds = output.patterns.map((pattern) => pattern.id).filter(Boolean) as string[];
     const missingPatternIds = [...expectedPatternIds].filter((id) => !actualPatternIds.includes(id));
-    if (missingPatternIds.length) {
-      throw new Error('Pattern mapping omitted approved elements: ' + missingPatternIds.join(', '));
+    const unexpectedPatternIds = actualPatternIds.filter((id) => !expectedPatternIds.has(id));
+    if (missingPatternIds.length || unexpectedPatternIds.length) {
+      throw new Error('Pattern mapping mismatch. Missing: ' + missingPatternIds.join(', ') +
+        '; unexpected: ' + unexpectedPatternIds.join(', '));
     }
     const invalidPatternTargets = output.patterns.flatMap((pattern) =>
       pattern.targetPartIds.filter((id) => !regionIds.has(id)),
