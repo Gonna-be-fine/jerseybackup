@@ -159,7 +159,7 @@ export class JerseyDesignAgent {
         JSON.stringify(validationIssues),
         '',
         'Return the corrected complete JSON object.',
-      ].join('\\n')),
+      ].join('\n')),
     ]);
 
     const content = response.content;
@@ -483,7 +483,7 @@ export class JerseyDesignAgent {
       'Return one JSON object matching this schema exactly. Do not wrap it or add commentary.',
       'JSON Schema:',
       reviewSchemaText,
-    ].join('\\n');
+    ].join('\n');
     let reviewRaw = getMessageText(await jsonModel.invoke([
       new SystemMessage(reviewSystemPrompt),
       new HumanMessage(JSON.stringify({
@@ -524,14 +524,14 @@ export class JerseyDesignAgent {
           'Return one JSON object only.',
           'JSON Schema:',
           reviewSchemaText,
-        ].join('\\n')),
+        ].join('\n')),
         new HumanMessage([
           'Invalid review JSON:',
           reviewRaw,
           '',
           'Validation errors:',
           JSON.stringify(reviewIssues),
-        ].join('\\n')),
+        ].join('\n')),
       ]));
     }
 
@@ -608,7 +608,7 @@ export class JerseyDesignAgent {
         '',
         'Do not infer or add any team identity, typography, numbers, logos, badges, icons, mascots, objects, or recognizable symbols.',
         'Return JSON only.',
-      ].join('\\n')),
+      ].join('\n')),
     ]);
 
     const content = response.content;
