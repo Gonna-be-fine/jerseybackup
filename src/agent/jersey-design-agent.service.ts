@@ -439,6 +439,37 @@ export class JerseyDesignAgent {
       );
     }
 
+    const assertTemplateReferences = (plan: GarmentDesignPlan): void => {
+      const invalidRegions = plan.regions
+        .map((region) => region.regionId)
+        .filter((regionId) => !allowedRegionIds.has(regionId));
+      if (invalidRegions.length) {
+        throw new Error(
+          `Garment design plan contains unsupported template regions: ${invalidRegions.join(', ')}`,
+        );
+      }
+
+      const invalidTextSlots = plan.identityElements
+        .filter((item) => item.type === 'text')
+        .map((item) => item.targetPathId)
+        .filter((id) => !boundary.textPaths.some((item: any) => item.pathId === id));
+      if (invalidTextSlots.length) {
+        throw new Error(
+          `Garment design plan contains unsupported text paths: ${invalidTextSlots.join(', ')}`,
+        );
+      }
+
+      const invalidImageSlots = plan.identityElements
+        .filter((item) => item.type === 'decal')
+        .map((item) => item.targetSlotId)
+        .filter((id) => !boundary.imageSlots.some((slot: any) => slot.id === id));
+      if (invalidImageSlots.length) {
+        throw new Error(
+          `Garment design plan contains unsupported image slots: ${invalidImageSlots.join(', ')}`,
+        );
+      }
+    };
+
     const invalidRegions = parsedPlan.regions
       .map((region) => region.regionId)
       .filter((regionId) => !allowedRegionIds.has(regionId));
