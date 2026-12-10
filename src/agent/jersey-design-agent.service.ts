@@ -268,7 +268,7 @@ export class JerseyDesignAgent {
    */
   private normalizeGarmentDesignPlanOutput(
     input: unknown,
-    boundary: Awaited<ReturnType<JerseyDesignAgent['getTemplateBoundary']>>,
+    boundary: any,
   ): unknown {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
     const source = input as Record<string, any>;
@@ -300,7 +300,7 @@ export class JerseyDesignAgent {
       }));
 
     const actualTextPaths = new Map<string, any>(
-      boundary.textPaths.map((item: any) => [item.pathId, item]),
+      boundary.textPaths.map((item: any): [string, any] => [item.pathId, item]),
     );
     const actualImageSlots = new Set<string>(
       boundary.imageSlots.map((slot: any) => slot.id),
