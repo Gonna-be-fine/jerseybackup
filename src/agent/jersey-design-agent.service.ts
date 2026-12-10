@@ -781,11 +781,13 @@ export class JerseyDesignAgent {
       ),
     );
     const actualOverlayKeys = output.panelOverlays.map((overlay) => overlay.regionId + '/' + overlay.id);
+    const duplicateOverlayKeys = actualOverlayKeys.filter((key, index) => actualOverlayKeys.indexOf(key) !== index);
     const missingOverlayKeys = [...expectedOverlayKeys].filter((key) => !actualOverlayKeys.includes(key));
     const unexpectedOverlayKeys = actualOverlayKeys.filter((key) => !expectedOverlayKeys.has(key));
-    if (missingOverlayKeys.length || unexpectedOverlayKeys.length) {
+    if (missingOverlayKeys.length || unexpectedOverlayKeys.length || duplicateOverlayKeys.length) {
       throw new Error('Overlay mapping mismatch. Missing: ' + missingOverlayKeys.join(', ') +
-        '; unexpected: ' + unexpectedOverlayKeys.join(', '));
+        '; unexpected: ' + unexpectedOverlayKeys.join(', ') +
+        '; duplicate: ' + duplicateOverlayKeys.join(', '));
     }
 
     const invalidOverlayRegions = output.panelOverlays
@@ -803,11 +805,13 @@ export class JerseyDesignAgent {
       ),
     );
     const actualPatternIds = output.patterns.map((pattern) => pattern.id).filter(Boolean) as string[];
+    const duplicatePatternIds = actualPatternIds.filter((id, index) => actualPatternIds.indexOf(id) !== index);
     const missingPatternIds = [...expectedPatternIds].filter((id) => !actualPatternIds.includes(id));
     const unexpectedPatternIds = actualPatternIds.filter((id) => !expectedPatternIds.has(id));
-    if (missingPatternIds.length || unexpectedPatternIds.length) {
+    if (missingPatternIds.length || unexpectedPatternIds.length || duplicatePatternIds.length) {
       throw new Error('Pattern mapping mismatch. Missing: ' + missingPatternIds.join(', ') +
-        '; unexpected: ' + unexpectedPatternIds.join(', '));
+        '; unexpected: ' + unexpectedPatternIds.join(', ') +
+        '; duplicate: ' + duplicatePatternIds.join(', '));
     }
     const invalidPatternTargets = output.patterns.flatMap((pattern) =>
       pattern.targetPartIds.filter((id) => !regionIds.has(id)),
