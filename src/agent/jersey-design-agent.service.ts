@@ -358,8 +358,8 @@ export class JerseyDesignAgent {
     let lastCandidateObject: unknown;
 
     // JSON mode guarantees JSON syntax, not schema conformance. Give the model
-    // at most two targeted repairs; never translate arbitrary formats locally.
-    for (let attempt = 0; attempt <= 2; attempt += 1) {
+    // at most one targeted repair; never translate arbitrary formats locally.
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
       const jsonText = this.extractFirstJsonObject(candidateText);
       if (!jsonText) {
         lastIssues = [{ code: 'missing_json_object', message: 'Response did not contain a JSON object.' }];
@@ -380,10 +380,10 @@ export class JerseyDesignAgent {
         }
       }
 
-      if (attempt === 2) break;
+      if (attempt === 1) break;
 
       this.logger.warn(
-        `Garment design plan output failed validation; requesting targeted repair ${attempt + 1}/2. ` +
+        `Garment design plan output failed validation; requesting targeted repair ${attempt + 1}/1. ` +
         JSON.stringify(lastIssues),
       );
       const repairResponse = await jsonModel.invoke([
@@ -425,7 +425,7 @@ export class JerseyDesignAgent {
         : [];
 
       this.logger.error(
-        'Garment design plan schema validation failed after two repair attempts. ' +
+        'Garment design plan schema validation failed after one repair attempt. ' +
         JSON.stringify({
           topLevelFields: planObject ? Object.keys(planObject) : [],
           regionFieldSummary,
