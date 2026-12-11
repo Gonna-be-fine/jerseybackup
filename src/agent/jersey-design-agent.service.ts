@@ -944,7 +944,7 @@ export class JerseyDesignAgent {
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name} (${Date.now() - toolStartedAt}ms): ${message}`);
-          throw new Error(`V2 tool "${call.name}" failed; request aborted: ${message}`, { cause: error });
+          throw new Error(`V2 tool "${call.name}" failed; request aborted: ${message}`);
         }
       }
       return { messages: results };
