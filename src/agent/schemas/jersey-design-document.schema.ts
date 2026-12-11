@@ -32,7 +32,7 @@ export const JerseyDesignDocumentSchema = z.object({
       assetUrl: z.string().min(1).optional(),
       prompt: z.string().optional(),
       aspectRatio: z.string().optional(),
-      fit: z.enum(['cover', 'contain']).default('cover'),
+      fit: z.enum(['cover', 'contain', 'stretch']).default('cover'),
       position: z.object({
         x: z.number().min(0).max(1),
         y: z.number().min(0).max(1),
