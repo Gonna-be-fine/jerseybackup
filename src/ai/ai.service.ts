@@ -156,6 +156,7 @@ export class AiService {
     const palette = plan.visualSystem.palette;
     const baseColor = palette[0]?.color || '#10131C';
     const accentColor = palette[1]?.color || '#FFFFFF';
+    const completedAssetIds = new Set(dto.completedAssetIds || []);
     const generatedAssets: Array<Record<string, unknown>> = [];
     const failedAssets: Array<{ id: string; type: string; error: string }> = [];
     let costPoints = 0;
@@ -169,7 +170,12 @@ export class AiService {
       try {
         const response = await generate();
         costPoints += Number(response?.costPoints || 0);
-        generatedAssets.push({ id, type, ...mapResult(response) });
+        const mappedAsset = mapResult(response);
+        const assetReference = type === 'pattern' ? mappedAsset.url : mappedAsset.assetUrl;
+        if (typeof assetReference !== 'string' || !assetReference) {
+          throw new Error('素材生成接口未返回有效的素材地址。');
+        }
+        generatedAssets.push({ id, type, ...mappedAsset });
       } catch (error) {
         const message = this.getErrorMessage(error);
         failedAssets.push({ id, type, error: message });
@@ -181,6 +187,7 @@ export class AiService {
 
     for (const region of plan.regions) {
       for (const element of region.elements) {
+        if (completedAssetIds.has(element.id)) continue;
         if (element.type === 'panel-image') {
           await runAsset(
             element.id,
@@ -231,7 +238,7 @@ export class AiService {
     }
 
     for (const identity of plan.identityElements) {
-      if (identity.type !== 'decal') continue;
+      if (identity.type !== 'decal' || completedAssetIds.has(identity.id)) continue;
       const slot = boundary.imageSlots.find((item: any) => item.id === identity.targetSlotId);
       const slotBounds = slot?.bounds || slot;
       const viewBox = boundary.viewBox;
