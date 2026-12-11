@@ -15,7 +15,8 @@ import { ImageGenerationService } from '../image-generation/image-generation.ser
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
 import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
-import { AiCompileDesignPlanDto } from './dto/ai-compile-design-plan.dto';
+import { AiGenerateDesignPlanAssetsDto } from './dto/ai-generate-design-plan-assets.dto';
+import { GarmentDesignPlanSchema } from '../agent/schemas/garment-design-plan.schema';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -140,57 +141,150 @@ export class AiService {
     );
   }
 
+
   /**
-   * Convert an approved creative plan into the existing versioned design document.
-   * No billing or image generation occurs here; unresolved assets remain pending.
+   * Generate only the assets explicitly described by a validated GarmentDesignPlan.
+   * The plan remains the source of truth; no second LLM translates it into a legacy document.
+   * Calls are sequential because local ComfyUI generation is VRAM-constrained.
    */
-  async compileGarmentDesignPlan(dto: AiCompileDesignPlanDto) {
+  async generateGarmentDesignPlanAssets(userId: number, dto: AiGenerateDesignPlanAssetsDto) {
+    const plan = GarmentDesignPlanSchema.parse(dto.plan);
     const productType = this.jerseyDesignAgent.resolveProductType(
-      dto.productType || dto.plan?.productType || 'jersey',
-    );
-    const layers = await this.jerseyDesignAgent.compileGarmentDesignPlan(
-      dto.plan,
-      productType,
+      dto.productType || plan.productType || 'jersey',
     );
     const boundary = await this.jerseyDesignAgent.getTemplateBoundary(productType);
-    const designDocument = JerseyDesignDocumentSchema.parse({
-      schemaVersion: 1,
-      template: {
-        productType,
-        sourceFile: BOUNDARY_TEMPLATE_FILES[productType],
-        viewBox: boundary.viewBox,
-      },
-      coordinateSpace: 'template-viewBox',
-      layers: {
-        colorControls: layers.jerseyColors || {},
-        regionLayers: layers.regionLayers || [],
-        panelOverlays: layers.panelOverlays || [],
-        panelImages: layers.panelImages || [],
-        patterns: layers.patterns || [],
-        decals: layers.decals || [],
-        texts: layers.texts || [],
-      },
-      metadata: {
-        explanation: 'Compiled from GarmentDesignPlan: ' + dto.plan.concept.name,
-        colorsRationale: dto.plan.visualSystem.palette
-          .map((item) => item.role + ': ' + item.usage)
-          .join('; '),
-      },
-    });
+    const palette = plan.visualSystem.palette;
+    const baseColor = palette[0]?.color || '#10131C';
+    const accentColor = palette[1]?.color || '#FFFFFF';
+    const generatedAssets: Array<Record<string, unknown>> = [];
+    const failedAssets: Array<{ id: string; type: string; error: string }> = [];
+    let costPoints = 0;
 
+    const runAsset = async (
+      id: string,
+      type: string,
+      generate: () => Promise<any>,
+      mapResult: (response: any) => Record<string, unknown>,
+    ) => {
+      try {
+        const response = await generate();
+        costPoints += Number(response?.costPoints || 0);
+        generatedAssets.push({ id, type, ...mapResult(response) });
+      } catch (error) {
+        const message = this.getErrorMessage(error);
+        failedAssets.push({ id, type, error: message });
+        this.logger.warn(
+          `[Garment Design Assets] generation failed type=${type} id=${id}: ${message}`,
+        );
+      }
+    };
+
+    for (const region of plan.regions) {
+      for (const element of region.elements) {
+        if (element.type === 'panel-image') {
+          await runAsset(
+            element.id,
+            'panel-image',
+            () => this.generatePanelImage(userId, {
+              prompt: element.implementation.imageBrief,
+              targetRegion: region.regionId,
+              productType,
+            }),
+            (response) => ({
+              regionId: region.regionId,
+              assetUrl: response.result?.assetUrl,
+              aspectRatio: response.result?.aspectRatio,
+              fit: response.result?.fit || 'cover',
+              targetBounds: response.result?.targetBounds,
+            }),
+          );
+        } else if (element.type === 'pattern') {
+          await runAsset(
+            element.id,
+            'pattern',
+            () => this.generatePattern(userId, {
+              brief: element.implementation.repeatDescription.slice(0, 120),
+              designIdea: [
+                element.designIntent,
+                element.visualDescription,
+                element.placement,
+              ].filter(Boolean).join('. ').slice(0, 500),
+              productType,
+              patternColor: accentColor,
+            }),
+            (response) => ({
+              regionId: region.regionId,
+              targetMode: 'parts',
+              targetPartIds: [region.regionId],
+              url: response.result?.url,
+              source: response.result?.source || 'generated_svg',
+              generationAttempts: response.result?.generationAttempts,
+              validation: response.result?.validation,
+              scale: 1,
+              angle: 0,
+              opacity: 0.3,
+              patternColor: accentColor,
+            }),
+          );
+        }
+      }
+    }
+
+    for (const identity of plan.identityElements) {
+      if (identity.type !== 'decal') continue;
+      const slot = boundary.imageSlots.find((item: any) => item.id === identity.targetSlotId);
+      const slotBounds = slot?.bounds || slot;
+      const viewBox = boundary.viewBox;
+      await runAsset(
+        identity.id,
+        'decal',
+        () => this.generateLogo(userId, {
+          prompt: identity.imagePrompt,
+          style: plan.visualSystem.visualLanguage.join(', ') || plan.concept.name,
+          inheritColors: true,
+          baseColor,
+          accentColor,
+          outputFormat: 'png',
+        }),
+        (response) => {
+          const imageUrl = response.result?.imageUrl || null;
+          const localFallback = !imageUrl || !imageUrl.startsWith('data:');
+          const assetUrl = imageUrl || response.result?.localMatches?.[0]?.svgUrl || null;
+          return {
+            targetSlotId: identity.targetSlotId,
+            designIdea: identity.designIdea,
+            removeBackground: identity.removeBackground,
+            assetUrl,
+            mimeType: assetUrl?.startsWith('data:image/svg+xml') || localFallback
+              ? 'image/svg+xml'
+              : assetUrl?.match(/^data:([^;]+);base64,/)?.[1] || 'image/png',
+            source: localFallback ? 'library-fallback' : 'generated',
+            status: assetUrl ? 'completed' : 'failed',
+            scale: 0.6,
+            leftRatio: slotBounds && viewBox
+              ? this.clampNumber(
+                  (slotBounds.x + slotBounds.width / 2 - viewBox.x) / viewBox.width,
+                  0, 1, 0.5,
+                )
+              : 0.5,
+            topRatio: slotBounds && viewBox
+              ? this.clampNumber(
+                  (slotBounds.y + slotBounds.height / 2 - viewBox.y) / viewBox.height,
+                  0, 1, 0.42,
+                )
+              : 0.42,
+          };
+        },
+      );
+    }
+
+    const balance = await this.pointsService.getBalance(userId);
     return {
-      designDocument,
-      pendingAssets: {
-        panelImages: designDocument.layers.panelImages
-          .filter((item) => !item.assetUrl)
-          .map((item) => ({ id: item.id, regionId: item.regionId, prompt: item.prompt })),
-        decals: designDocument.layers.decals
-          .filter((item) => !item.assetUrl)
-          .map((item) => ({ id: item.id, targetSlotId: item.targetSlotId, prompt: item.imagenPrompt })),
-        patterns: designDocument.layers.patterns
-          .filter((item) => !item.url)
-          .map((item) => ({ id: item.id, targetPartIds: item.targetPartIds, brief: item.brief })),
-      },
+      plan,
+      generatedAssets,
+      failedAssets,
+      costPoints,
+      pointsBalance: balance.pointsBalance,
     };
   }
 
