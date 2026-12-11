@@ -37,6 +37,7 @@ const SvgOverlaySchema = OverlayBaseSchema.extend({
 const ShapeOverlaySchema = OverlayBaseSchema.extend({
   type: z.literal('shape'),
   shape: z.enum(['polygon', 'path']),
+  description: z.string().max(240).optional(),
   points: z.array(z.object({
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
