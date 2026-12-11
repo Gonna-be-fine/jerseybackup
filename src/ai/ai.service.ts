@@ -1141,7 +1141,9 @@ export class AiService {
     delete result._generatedAssets;
     const generatedPanelAssetUrls = new Map<string, string>();
     for (const asset of generatedPanelAssets) {
-      if (!asset?.id || !asset?.dataUrl) continue;
+      if (!asset?.id || !asset?.dataUrl) {
+        throw new Error('V2 Agent returned a generated panel asset without an ID or image payload.');
+      }
       try {
         const assetUrl = await this.traceStep(taskId, `persist generated panel overlay [${asset.id}]`, () =>
           this.persistConceptImage(asset.dataUrl, 'panel-overlays'),
@@ -1160,15 +1162,21 @@ export class AiService {
       result.designDocumentV2.layers.overlays = result.designDocumentV2.layers.overlays.map((overlay: any) => {
         if (!['image', 'svg'].includes(overlay.type) || !overlay.asset?.url?.startsWith('generated://')) return overlay;
         const assetUrl = resolveGeneratedAssetUrl(overlay.asset.url);
-        return assetUrl ? { ...overlay, asset: { ...overlay.asset, url: assetUrl } } : null;
-      }).filter(Boolean);
+        if (!assetUrl) {
+          throw new Error(`Generated V2 overlay asset "${overlay.asset.url}" was not persisted.`);
+        }
+        return { ...overlay, asset: { ...overlay.asset, url: assetUrl } };
+      });
     }
     if (result.designDocument?.layers?.panelImages) {
       result.designDocument.layers.panelImages = result.designDocument.layers.panelImages.map((image: any) => {
         if (!image.assetUrl?.startsWith('generated://')) return image;
         const assetUrl = resolveGeneratedAssetUrl(image.assetUrl);
-        return assetUrl ? { ...image, assetUrl } : null;
-      }).filter(Boolean);
+        if (!assetUrl) {
+          throw new Error(`Generated panel image asset "${image.assetUrl}" was not persisted.`);
+        }
+        return { ...image, assetUrl };
+      });
     }
 
 
