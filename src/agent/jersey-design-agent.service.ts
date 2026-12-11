@@ -1028,6 +1028,8 @@ export class JerseyDesignAgent {
         id: item.id,
         regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'COLLAR' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
         fill: item.fill,
+        stroke: item.stroke,
+        strokeWidth: item.strokeWidth,
         description: item.description || 'Editable vector overlay',
         opacity: item.opacity,
         rotation: item.rotation,
