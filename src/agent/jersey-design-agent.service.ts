@@ -50,18 +50,74 @@ export class JerseyDesignAgent {
    * still pass through the original strict tool schema.
    */
   private normalizeV2ToolArgs(toolName: string, args: unknown): unknown {
-    if (
-      toolName !== 'add_panel_overlay' ||
-      !args ||
-      typeof args !== 'object' ||
-      Array.isArray(args)
-    ) {
-      return args;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+
+    const normalized: Record<string, unknown> = {
+      ...(args as Record<string, unknown>),
+    };
+    const changedFields: string[] = [];
+
+    if (toolName === 'set_visual_design_system') {
+      const source = normalized.visualDesignSystem;
+      if (!source || typeof source !== 'object' || Array.isArray(source)) return args;
+
+      const visual = { ...(source as Record<string, unknown>) };
+      const asText = (value: unknown): string =>
+        typeof value === 'string' ? value.trim() : '';
+      const styleDirection = asText(visual.styleDirection);
+      const description = asText(visual.description);
+      const frontExpression = asText(visual.frontExpression);
+      const backExpression = asText(visual.backExpression);
+      const motifId = asText(visual.id)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'primary-visual-motif';
+
+      // Older model outputs describe one motif with flat front/back fields.
+      // Adapt that shape to the current V2 contract without weakening Zod.
+      if (!asText(visual.designIntent) && (description || styleDirection)) {
+        visual.designIntent = [styleDirection, description].filter(Boolean).join(' — ').slice(0, 500);
+        changedFields.push('visualDesignSystem.designIntent');
+      }
+
+      if (!Array.isArray(visual.visualMotifs) && frontExpression && backExpression) {
+        const colors = Array.isArray(visual.colors)
+          ? visual.colors.filter((color): color is string => typeof color === 'string').slice(0, 4)
+          : [];
+        visual.visualMotifs = [{
+          id: motifId,
+          description: (description || styleDirection || 'Primary jersey visual motif').slice(0, 240),
+          colors,
+          frontExpression: frontExpression.slice(0, 240),
+          backExpression: backExpression.slice(0, 240),
+          ...(asText(visual.sleeveExpression)
+            ? { sleeveExpression: asText(visual.sleeveExpression).slice(0, 180) }
+            : {}),
+        }];
+        changedFields.push('visualDesignSystem.visualMotifs');
+      }
+
+      if (!asText(visual.frontBackRelationship) && (frontExpression || backExpression)) {
+        visual.frontBackRelationship = [
+          frontExpression ? `Front: ${frontExpression}` : '',
+          backExpression ? `Back: ${backExpression}` : '',
+        ].filter(Boolean).join(' | ').slice(0, 400);
+        changedFields.push('visualDesignSystem.frontBackRelationship');
+      }
+
+      if (!Array.isArray(visual.notes)) visual.notes = [];
+      normalized.visualDesignSystem = visual;
+
+      if (changedFields.length) {
+        this.logger.warn(
+          `[AI Design] Adapted legacy set_visual_design_system fields: ${changedFields.join(', ')}`,
+        );
+      }
+      return normalized;
     }
 
-    const input = args as Record<string, unknown>;
-    const normalized: Record<string, unknown> = { ...input };
-    const changedFields: string[] = [];
+    if (toolName !== 'add_panel_overlay') return args;
 
     const parseJsonField = (field: 'position' | 'points') => {
       const value = normalized[field];
@@ -75,7 +131,7 @@ export class JerseyDesignAgent {
     };
 
     const parseNumericString = (value: unknown): unknown => {
-      if (typeof value !== 'string' || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) {
+      if (typeof value !== 'string' || !/^-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?$/i.test(value.trim())) {
         return value;
       }
       const parsed = Number(value);
@@ -110,7 +166,6 @@ export class JerseyDesignAgent {
     if (Array.isArray(normalized.points)) {
       normalized.points = normalized.points.map((point) => normalizeCoordinateObject(point));
     }
-
     if (normalized.type === 'shape' && normalized.shape === undefined) {
       normalized.shape = 'polygon';
       changedFields.push('shape');
@@ -120,12 +175,8 @@ export class JerseyDesignAgent {
       this.logger.debug(
         `Normalized add_panel_overlay tool args fields: ${[...new Set(changedFields)].join(', ')}`,
       );
-      return normalized;
     }
-
-    // Coordinate strings nested inside already-parsed objects may have changed
-    // even when no top-level field was recorded. Compare before returning.
-    return JSON.stringify(normalized) === JSON.stringify(input) ? args : normalized;
+    return JSON.stringify(normalized) === JSON.stringify(args) ? args : normalized;
   }
 
   private getGraph() {
