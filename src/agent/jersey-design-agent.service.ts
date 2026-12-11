@@ -1032,16 +1032,21 @@ export class JerseyDesignAgent {
         opacity: item.opacity,
         rotation: item.rotation,
         zIndex: item.zIndex,
-        points: item.points,
+        points: item.points.map((point) => ({
+          x: item.position.x + point.x * item.position.width,
+          y: item.position.y + point.y * item.position.height,
+        })),
       }];
     });
-    const legacyRegionLayers = v2.layers.overlays.flatMap((item) => {
-      if (item.type !== 'template-shape' || item.regionId !== 'COLLAR') return [];
-      return [{
-        regionId: 'COLLAR' as const,
-        layers: [{ id: item.id, fill: item.fill, scale: 1 as const }],
-      }];
-    });
+    const collarTemplateShape = v2.layers.overlays.find(
+      (item) => item.type === 'template-shape' && item.regionId === 'COLLAR',
+    );
+    const legacyRegionLayers = collarTemplateShape && collarTemplateShape.type === 'template-shape'
+      ? [{
+          regionId: 'COLLAR' as const,
+          layers: [{ id: collarTemplateShape.id, fill: collarTemplateShape.fill, scale: 1 as const }],
+        }]
+      : [];
     const legacyDocument = this.designState.parseDocument({
       schemaVersion: 1,
       template: v2.template,
