@@ -1150,7 +1150,38 @@ export class AiService {
     }
 
     this.logger.log(`[AI Design][${taskId}] Agent output received: texts=${result.texts?.length || 0}, decals=${result.decals?.length || 0}, patterns=${result.patterns?.length || 0}, overlays=${result.panelOverlays?.length || 0}`);
+    const generatedPanelAssets = Array.isArray(result._generatedAssets) ? result._generatedAssets : [];
     delete result._generatedAssets;
+    const generatedPanelAssetUrls = new Map<string, string>();
+    for (const asset of generatedPanelAssets) {
+      if (!asset?.id || !asset?.dataUrl) continue;
+      try {
+        const assetUrl = await this.traceStep(taskId, `persist generated panel overlay [${asset.id}]`, () =>
+          this.persistConceptImage(asset.dataUrl, 'panel-overlays'),
+        );
+        generatedPanelAssetUrls.set(asset.id, assetUrl);
+      } catch (error) {
+        this.logger.warn(`[AI Design][${taskId}] Could not persist generated panel asset ${asset.id}: ${this.getErrorMessage(error)}`);
+      }
+    }
+    const resolveGeneratedAssetUrl = (url: string) => {
+      if (!url?.startsWith('generated://')) return url;
+      return generatedPanelAssetUrls.get(url.slice('generated://'.length)) || '';
+    };
+    if (result.designDocumentV2?.layers?.overlays) {
+      result.designDocumentV2.layers.overlays = result.designDocumentV2.layers.overlays.map((overlay: any) => {
+        if (!['image', 'svg'].includes(overlay.type) || !overlay.asset?.url?.startsWith('generated://')) return overlay;
+        const assetUrl = resolveGeneratedAssetUrl(overlay.asset.url);
+        return assetUrl ? { ...overlay, asset: { ...overlay.asset, url: assetUrl } } : null;
+      }).filter(Boolean);
+    }
+    if (result.designDocument?.layers?.panelImages) {
+      result.designDocument.layers.panelImages = result.designDocument.layers.panelImages.map((image: any) => {
+        if (!image.assetUrl?.startsWith('generated://')) return image;
+        const assetUrl = resolveGeneratedAssetUrl(image.assetUrl);
+        return assetUrl ? { ...image, assetUrl } : null;
+      }).filter(Boolean);
+    }
 
 
     if (Array.isArray(result.decals)) {
@@ -1460,8 +1491,8 @@ export class AiService {
       'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
       'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
-      'Use add_panel_overlay ONLY when the approved blueprint panelOverlayRequirements explicitly lists a required vector shape for that region. Otherwise do not call add_panel_overlay at all; the default is zero panel overlays. Geometric/diagonal/angular style language alone is not permission to create overlays. Use panelImages for complex or large decorative artwork, patterns only for genuinely repeating textures, and decals for independent emblems. Overlay points are normalized to the selected physical region bounding box from 0 to 1.',
-      'The approved blueprint regionTreatments are binding: only regions marked primaryTreatment=pattern may receive patterns; regions marked panel-image or color-only must not receive patterns. Never combine panel-image and pattern on the same region. Use add_pattern only for genuinely repeating textures. Prefer an available preset; use generated_svg only when no suitable preset exists. Available presets: ' + JSON.stringify(availablePatterns) + '.',
+      'Use add_panel_overlay for editable vector geometry, SVG assets, image assets or template-shape treatments. Use generate_panel_overlay when a region needs complex non-repeating artwork: it generates the image and inserts it directly into the v2 overlays collection. You decide whether a region needs artwork based on the customer brief and professional composition; do not force overlays or images when solid color, pattern or typography is sufficient. Every overlay is clipped to its existing physical region and uses normalized region coordinates.',
+      'Patterns are independent repeat layers and may coexist with other overlays when the composition benefits from layered surface design. Use add_pattern only for genuinely repeating textures. Prefer an available preset when it fits; use generated_svg only when a custom repeat is genuinely needed. Available presets: ' + JSON.stringify(availablePatterns) + '.',
       'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       'Use at most TWO decals for the entire jersey. Usually create one primary team crest; add one secondary brand mark only if the customer explicitly supplied or requested that brand. Never invent sponsor logos, decorative stars, basketball icons, duplicate crests, or number badges just to fill slots. Numbers and names belong exclusively to editable text. Select a real image slot returned by get_jersey_boundary. The backend generates one image for each approved decal.',
       'The COLLAR base color is handled exactly like FRONT_BODY and sleeves through set_region_color({ regionId: "COLLAR", color }). The template boundary validates the physical region ID. Do not create a regionLayers entry for a plain collar recolor.',
