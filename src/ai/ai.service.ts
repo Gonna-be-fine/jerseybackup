@@ -1377,6 +1377,7 @@ export class AiService {
     // text/color/decal layers are ready. Geometry remains owned by the SVG template.
     result.additionalCostPoints = 0;
     if (result.designDocumentV2) {
+      result.additionalCostPoints = generatedPanelAssets.length * AI_COSTS.pattern;
       result.panelImages = result.designDocument?.layers?.panelImages || [];
       result.panelArtwork = { status: result.panelImages.length ? 'ready' : 'managed_by_agent' };
     } else if (this.hasZhipuKey()) {
@@ -1463,7 +1464,6 @@ export class AiService {
     const boundary = await this.traceStep(traceId, 'read jersey template boundary', () =>
       this.jerseyDesignAgent.getTemplateBoundary(productType),
     );
-    const allowedColorIds = (dto.availableColorParts || []).map((part) => part.id);
     const physicalRegionIds = (boundary.garmentRegions || []).map((region) => region.id);
     const availablePatterns = (dto.availablePatterns || []).map((pattern) => ({
       id: pattern.id,
