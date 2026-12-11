@@ -17,7 +17,7 @@ import { JerseyDesignTools, GeneratedDesignAsset } from './tools/jersey-design.t
 import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
-import { JerseyDesignDocumentV2 } from './schemas/jersey-design-document-v2.schema';
+import type { JerseyDesignDocumentV2 } from './schemas/jersey-design-document-v2.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
