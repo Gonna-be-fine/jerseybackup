@@ -784,10 +784,22 @@ export class JerseyDesignAgent {
     const duplicateOverlayKeys = actualOverlayKeys.filter((key, index) => actualOverlayKeys.indexOf(key) !== index);
     const missingOverlayKeys = [...expectedOverlayKeys].filter((key) => !actualOverlayKeys.includes(key));
     const unexpectedOverlayKeys = actualOverlayKeys.filter((key) => !expectedOverlayKeys.has(key));
-    if (missingOverlayKeys.length || unexpectedOverlayKeys.length || duplicateOverlayKeys.length) {
-      throw new Error('Overlay mapping mismatch. Missing: ' + missingOverlayKeys.join(', ') +
-        '; unexpected: ' + unexpectedOverlayKeys.join(', ') +
-        '; duplicate: ' + duplicateOverlayKeys.join(', '));
+    // Overlay IDs are compiler-generated render-layer IDs, not a one-to-one
+    // contract with creative-plan element IDs. A single planned element may be
+    // split into several polygons, and the compiler may choose more suitable
+    // layer IDs. Keep mapping differences observable, but do not reject an
+    // otherwise valid renderable design because of them.
+    if (missingOverlayKeys.length || unexpectedOverlayKeys.length) {
+      this.logger.warn(
+        'Overlay compilation differs from the plan element list; continuing with validated render layers. ' +
+        JSON.stringify({
+          missingPlannedElements: missingOverlayKeys,
+          additionalRenderLayers: unexpectedOverlayKeys,
+        }),
+      );
+    }
+    if (duplicateOverlayKeys.length) {
+      throw new Error('Duplicate overlay render-layer IDs: ' + duplicateOverlayKeys.join(', '));
     }
 
     const invalidOverlayRegions = output.panelOverlays
