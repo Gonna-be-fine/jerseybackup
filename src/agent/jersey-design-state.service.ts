@@ -6,7 +6,7 @@ import {
   JerseyDesignDocumentSchema,
 } from './schemas/jersey-design-document.schema';
 import { JerseyDesignDocumentV2Schema } from './schemas/jersey-design-document-v2.schema';
-import type { JerseyDesignDocumentV2, PanelOverlayV2 } from './schemas/jersey-design-document-v2.schema';
+import type { JerseyDesignDocumentV2, PanelOverlayV2, VisualDesignSystem } from './schemas/jersey-design-document-v2.schema';
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -246,6 +246,15 @@ export class JerseyDesignStateService {
 
   cloneDocumentV2(document: JerseyDesignDocumentV2): JerseyDesignDocumentV2 {
     return this.parseDocumentV2(JSON.parse(JSON.stringify(document)));
+  }
+
+  setVisualDesignSystemV2(
+    document: JerseyDesignDocumentV2,
+    visualDesignSystem: VisualDesignSystem,
+  ): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    next.visualDesignSystem = visualDesignSystem;
+    return this.parseDocumentV2(next);
   }
 
   setRegionColorV2(
