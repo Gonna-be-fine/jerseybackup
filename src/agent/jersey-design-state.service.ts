@@ -5,11 +5,8 @@ import {
   JerseyDesignDocument,
   JerseyDesignDocumentSchema,
 } from './schemas/jersey-design-document.schema';
-import {
-  JerseyDesignDocumentV2,
-  JerseyDesignDocumentV2Schema,
-  PanelOverlayV2,
-} from './schemas/jersey-design-document-v2.schema';
+import { JerseyDesignDocumentV2Schema } from './schemas/jersey-design-document-v2.schema';
+import type { JerseyDesignDocumentV2, PanelOverlayV2 } from './schemas/jersey-design-document-v2.schema';
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
