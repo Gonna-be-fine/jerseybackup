@@ -164,8 +164,7 @@ export class JerseyDesignAgent {
           }
 
           try {
-            const normalizedArgs = this.normalizeV2ToolArgs(call.name, call.args);
-          const result = await selectedTool.invoke(normalizedArgs);
+            const result = await selectedTool.invoke(call.args);
             return new ToolMessage({
               content:
                 typeof result === 'string' ? result : JSON.stringify(result),
@@ -1065,7 +1064,8 @@ export class JerseyDesignAgent {
         const toolStartedAt = Date.now();
         this.logger.log(`[AI Design][${traceId}] START v2 tool=${call.name} call=${index + 1}/${calls.length}`);
         try {
-          const result = await selectedTool.invoke(call.args);
+          const normalizedArgs = this.normalizeV2ToolArgs(call.name, call.args);
+          const result = await selectedTool.invoke(normalizedArgs);
           this.logger.log(`[AI Design][${traceId}] DONE v2 tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
           results.push(new ToolMessage({
             content: typeof result === 'string' ? result : JSON.stringify(result),
