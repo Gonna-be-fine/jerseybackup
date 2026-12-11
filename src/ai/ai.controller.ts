@@ -17,7 +17,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiService } from './ai.service';
 import { AiDesignDto } from './dto/ai-design.dto';
 import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
-import { AiCompileDesignPlanDto } from './dto/ai-compile-design-plan.dto';
+import { AiGenerateDesignPlanAssetsDto } from './dto/ai-generate-design-plan-assets.dto';
 import { AiLogoDto } from './dto/ai-logo.dto';
 import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
@@ -50,13 +50,13 @@ export class AiController {
     return this.aiService.generateGarmentDesignPlan(dto);
   }
 
-  @Post('design-plan/compile')
+  @Post('design-plan/generate-assets')
   @ApiOperation({
-    summary: '将结构化服装设计方案转换为现有可编辑设计文档',
-    description: '复用 JerseyDesignOutput/JerseyDesignDocument 图层结构，生成模板坐标、Overlay、文字和待生成素材提示；不扣积分、不生成图片。',
+    summary: '根据结构化服装设计方案直接生成所需素材',
+    description: '直接读取 GarmentDesignPlan 中的 Panel Image、Pattern 和 Decal 元素，顺序调用对应生成器；不进行二次 LLM 编译。',
   })
-  compileGarmentDesignPlan(@Body() dto: AiCompileDesignPlanDto) {
-    return this.aiService.compileGarmentDesignPlan(dto);
+  generateGarmentDesignPlanAssets(@Request() req, @Body() dto: AiGenerateDesignPlanAssetsDto) {
+    return this.aiService.generateGarmentDesignPlanAssets(this.getAuthenticatedUserId(req), dto);
   }
 
   @Post('design')
