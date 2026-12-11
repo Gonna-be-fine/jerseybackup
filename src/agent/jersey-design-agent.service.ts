@@ -24,6 +24,14 @@ import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.s
 import type { JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
 import { GarmentDesignPlanSchema, type GarmentDesignPlan } from './schemas/garment-design-plan.schema';
 import { z } from 'zod';
+import {
+  REPAIRABLE_ISSUE_CODES,
+  autoFixDesignDocumentV2,
+  formatDesignRuleIssues,
+  validateDesignDocumentV2,
+  type DesignRuleBoundary,
+  type DesignRuleReport,
+} from './rules/design-rules';
 
 export interface JerseyDesignAgentResult {
   text: string;
@@ -115,6 +123,22 @@ export class JerseyDesignAgent {
         );
       }
       return normalized;
+    }
+
+    if (toolName === 'add_graphic') {
+      // Zhipu occasionally serializes numbers as strings.
+      for (const field of ['opacity', 'zIndex', 'width', 'taper', 'accentLines', 'count', 'angle', 'xStart', 'xEnd', 'height', 'gap', 'offset']) {
+        const value = normalized[field];
+        if (typeof value === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(value.trim())) {
+          normalized[field] = Number(value);
+          changedFields.push(field);
+        }
+        if (value === null) delete normalized[field];
+      }
+      if (typeof normalized.color === 'string' && /^[0-9a-fA-F]{6}$/.test(normalized.color)) {
+        normalized.color = `#${normalized.color}`;
+      }
+      return changedFields.length ? normalized : args;
     }
 
     if (toolName !== 'add_panel_overlay') return args;
@@ -1017,9 +1041,11 @@ export class JerseyDesignAgent {
     _initialDocument?: JerseyDesignDocument,
     _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
+    options: { requiredTexts?: string[] } = {},
   ): Promise<JerseyDesignAgentResult & {
     designDocument: JerseyDesignDocument;
     designDocumentV2: JerseyDesignDocumentV2;
+    designRuleReport: DesignRuleReport;
   }> {
     const agentStartedAt = Date.now();
     this.logger.log(`[AI Design][${traceId}] START Agent v2 document execution productType=${productType}`);
@@ -1031,6 +1057,8 @@ export class JerseyDesignAgent {
     this.logger.log(`[AI Design][${traceId}] DONE initialize v2 design state (${Date.now() - initStartedAt}ms)`);
 
     const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
+    const ruleBoundary = (await this.getTemplateBoundary(productType)) as unknown as DesignRuleBoundary;
+    const requiredTexts = (options.requiredTexts || []).map((item) => item.trim()).filter(Boolean);
     const generatedAssets: GeneratedDesignAsset[] = [];
     const context = {
       getDocument: () => currentDocument,
@@ -1040,6 +1068,8 @@ export class JerseyDesignAgent {
       },
       allowedPhysicalRegionIds,
       addGeneratedAsset: (asset: GeneratedDesignAsset) => generatedAssets.push(asset),
+      productType: this.resolveProductType(productType),
+      ruleContext: { boundary: ruleBoundary, requiredTexts },
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
@@ -1049,12 +1079,22 @@ export class JerseyDesignAgent {
     const toolsByName = new Map<string, any>(tools.map((item) => [item.name, item] as [string, any]));
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
-    const MAX_MODEL_ROUNDS = 12;
+    // One extra budget window is opened for the deterministic-rule repair pass.
+    const MAX_MODEL_ROUNDS = 20;
+    const REPAIR_MODEL_ROUNDS = 6;
+    let maxModelRounds = MAX_MODEL_ROUNDS;
+    const MAX_TOOL_ERRORS = 6;
+    let toolErrorCount = 0;
     let modelRound = 0;
+    let budgetExhausted = false;
     const callModel = async (state: typeof MessagesAnnotation.State) => {
       modelRound += 1;
-      if (modelRound > MAX_MODEL_ROUNDS) {
-        throw new Error(`Design Agent exceeded the maximum of ${MAX_MODEL_ROUNDS} model rounds.`);
+      if (modelRound > maxModelRounds) {
+        // Stop gracefully: the document built so far is valid and still goes
+        // through the rule check / auto-fix below.
+        budgetExhausted = true;
+        this.logger.warn(`[AI Design][${traceId}] Agent v2 reached ${maxModelRounds} model rounds; finishing with the current document.`);
+        return { messages: [new AIMessage('已达到设计步骤上限，保留当前设计。')] };
       }
       const startedAt = Date.now();
       this.logger.log(`[AI Design][${traceId}] START Agent v2 model round=${modelRound}`);
@@ -1138,8 +1178,24 @@ export class JerseyDesignAgent {
           }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name} (${Date.now() - toolStartedAt}ms): ${message}`);
-          throw new Error(`V2 tool "${call.name}" failed; request aborted: ${message}`);
+          toolErrorCount += 1;
+          this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name} (${Date.now() - toolStartedAt}ms) errors=${toolErrorCount}/${MAX_TOOL_ERRORS}: ${message}`);
+          if (toolErrorCount > MAX_TOOL_ERRORS) {
+            throw new Error(`V2 tool "${call.name}" failed too many times; request aborted: ${message}`);
+          }
+          // Feed the validation error back so the model can correct its arguments
+          // instead of aborting the whole design for one malformed call.
+          results.push(new ToolMessage({
+            content: JSON.stringify({
+              error: true,
+              tool: call.name,
+              message: message.slice(0, 1500),
+              hint: 'The call was rejected and the design state was NOT changed. Fix the arguments to match the tool schema (all required fields, correct types) and call the tool again.',
+            }),
+            tool_call_id: call.id || `${call.name}-${index}`,
+            name: call.name,
+            status: 'error',
+          }));
         }
       }
       return { messages: results };
@@ -1157,9 +1213,45 @@ export class JerseyDesignAgent {
       .addEdge('tools', 'agent')
       .compile();
 
-    const result = await graph.invoke({
+    let result = await graph.invoke({
       messages: [new SystemMessage(systemPrompt), new HumanMessage(userPrompt)],
-    }, { recursionLimit: 26 });
+    }, { recursionLimit: MAX_MODEL_ROUNDS * 2 + 4 });
+
+    // Deterministic quality gate: give the Agent exactly one chance to repair
+    // measurable problems (contrast, safe zones, palette, balance).
+    const firstReport = validateDesignDocumentV2(currentDocument, ruleBoundary, { requiredTexts });
+    const repairable = firstReport.issues.filter((issue) => REPAIRABLE_ISSUE_CODES.has(issue.code));
+    this.logger.log(`[AI Design][${traceId}] design rules pass#1 score=${firstReport.score} issues=${firstReport.issues.length} repairable=${repairable.length}`);
+    if (repairable.length && !budgetExhausted) {
+      maxModelRounds = modelRound + REPAIR_MODEL_ROUNDS;
+      const repairPrompt = [
+        'The deterministic design checker found these problems in the current design document:',
+        formatDesignRuleIssues({ ...firstReport, issues: repairable }),
+        '',
+        'Fix them with the design-state tools, keeping the creative direction and visualDesignSystem unless an issue requires a palette change.',
+        'Do not regenerate artwork that is already fine. Call check_design_rules when done, then finish with a concise Chinese explanation of the final design.',
+      ].join('\n');
+      try {
+        result = await graph.invoke({
+          messages: [...result.messages, new HumanMessage(repairPrompt)],
+        }, { recursionLimit: REPAIR_MODEL_ROUNDS * 2 + 2 });
+      } catch (error) {
+        // The pre-repair document is still valid; keep it rather than failing the request.
+        this.logger.warn(`[AI Design][${traceId}] design rules repair pass failed, keeping previous document: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    const autoFix = autoFixDesignDocumentV2(currentDocument, ruleBoundary);
+    if (autoFix.fixes.length) {
+      context.setDocument(autoFix.document);
+      this.logger.log(`[AI Design][${traceId}] design rules auto-fixed ${autoFix.fixes.length}: ${autoFix.fixes.map((fix) => fix.description).join(' | ')}`);
+    }
+    const designRuleReport: DesignRuleReport = {
+      ...validateDesignDocumentV2(currentDocument, ruleBoundary, { requiredTexts }),
+      fixes: autoFix.fixes,
+    };
+    this.logger.log(`[AI Design][${traceId}] design rules final score=${designRuleReport.score} issues=${designRuleReport.issues.length}`);
+
     const lastMessage = result.messages[result.messages.length - 1];
     if (!(lastMessage instanceof AIMessage)) {
       throw new Error('Design document agent did not return a final AI message.');
@@ -1263,6 +1355,7 @@ export class JerseyDesignAgent {
       generatedAssets,
       designDocument: legacyDocument,
       designDocumentV2: v2,
+      designRuleReport,
     };
   }
 

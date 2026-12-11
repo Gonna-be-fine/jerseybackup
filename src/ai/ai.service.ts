@@ -25,6 +25,7 @@ import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
 import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
+import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 
 const AI_COSTS = {
   design: 8,
@@ -521,7 +522,7 @@ export class AiService {
   private async analyzeSelectedConceptImage(imageUrl: string): Promise<Record<string, unknown>> {
     const image = await this.loadConceptImagePart(imageUrl);
     const prompt = [
-      'You are a senior sportswear technical designer performing a visual teardown of a selected basketball jersey concept.',
+      'You are a senior sportswear technical designer performing a visual teardown of a selected sports jersey concept.',
       'Analyze the supplied reference image itself. It contains front view on the left and back view on the right.',
       'Return JSON only. Do not redesign, embellish, simplify, or invent details that are not visible.',
       'Describe the garment separately for front and back. Identify dominant/base colors, secondary colors, accent colors, collar trim, armhole trim, side panels, hem details, large color-block shapes, diagonal bands, chevrons, stripes, and repeated fabric textures.',
@@ -1464,32 +1465,43 @@ export class AiService {
       })),
     };
 
+    const requiredTexts = [dto.primaryText].filter((item): item is string => Boolean(item && item.trim()));
+    const graphicsProfile = getTemplateGraphicsProfile(this.jerseyDesignAgent.resolveProductType(productType));
+    const graphicRegions = Object.entries(graphicsProfile.graphicRegions)
+      .map(([regionId, primitives]) => `${regionId}: ${primitives.join('/')}`)
+      .join('; ');
     const systemPrompt = [
-      'You are a professional basketball jersey designer and a careful design-document editing agent.',
-      'You MUST make all design changes by calling the provided design-state tools. Never output JSON, SVG, path data, or a proposed document in your final response.',
-      'First call get_design_state and get_jersey_boundary. Inspect the real template before editing.',
-      'Before making ANY region color, overlay, pattern, decal or text mutation, make one whole-garment creative-direction decision and call set_visual_design_system. This is part of the SAME Agent conversation and SAME design document, not a separate planner or model.',
-      'The visualDesignSystem must be derived from the customer brief and should describe a distinctive overall style direction, a purposeful color palette with roles, a small set of meaningful visual motifs, typography direction, and the relationship between front and back. Choose these creatively; do not default to a fixed motif or panel layout.',
-      'For each selected motif, explicitly describe how it appears on FRONT_BODY and BACK_BODY. These expressions should share recognizable visual DNA but may differ in scale, placement, density, orientation or treatment to suit each panel. The front and back must read as two views of one designed garment, not unrelated compositions.',
-      'Treat the visualDesignSystem as the persistent source of truth throughout all subsequent tool calls. Re-read get_design_state when needed and keep every color, generated artwork prompt, vector overlay, pattern and text treatment consistent with it. If you materially change the creative direction, update the visualDesignSystem before continuing.',
-      'Do not make the front and back identical merely for consistency. Create a deliberate visual hierarchy and balance: preserve appropriate negative space for team name and numbers, and distribute visual weight intentionally across both sides. Shared motifs may be subtle or selectively omitted where a panel shape or typography requires it; coherence does not mean repeating every element everywhere.',
-      'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
-      'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
-      'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
-      'Use add_panel_overlay for editable vector geometry, SVG assets, image assets or template-shape treatments. Use generate_panel_overlay when a region needs complex non-repeating artwork: it generates the image and inserts it directly into the v2 overlays collection. You decide whether a region needs artwork based on the customer brief and professional composition; do not force overlays or images when solid color, pattern or typography is sufficient. Every overlay is clipped to its existing physical region and uses normalized region coordinates.',
-      'Patterns are independent repeat layers and may coexist with other overlays when the composition benefits from layered surface design. Use add_pattern only for genuinely repeating textures. Prefer an available preset when it fits; use generated_svg only when a custom repeat is genuinely needed. Available presets: ' + JSON.stringify(availablePatterns) + '.',
-      'Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
-      'Use at most TWO decals for the entire jersey. Usually create one primary team crest; add one secondary brand mark only if the customer explicitly supplied or requested that brand. Never invent sponsor logos, decorative stars, basketball icons, duplicate crests, or number badges just to fill slots. Numbers and names belong exclusively to editable text. Select a real image slot returned by get_jersey_boundary. The backend generates one image for each approved decal.',
-      'The COLLAR base color is handled exactly like FRONT_BODY and sleeves through set_region_color({ regionId: "COLLAR", color }). The template boundary validates the physical region ID. Do not create a regionLayers entry for a plain collar recolor.',
-      'A solid-color treatment on ANY existing garment area (front body, back body, sleeves, collar, hem or trim) must be implemented with the matching existing editable SVG color-control or region-color layer whenever the template exposes one. The chosen color is determined by the customer’s brief; there is NO fixed black-only rule for the back or any other area. Do not call ComfyUI just to produce a flat solid-color fill.',
-      'Treat sleeves as short horizontal strips. If the brief asks for a solid sleeve color, set the corresponding existing sleeve/shoulder color control when available; if it asks for a small graphic, use a simple horizontal trim or restrained artwork adapted to the real sleeve bounds. Do not force sleeves to black or generate an image for a plain color fill.',
-      'Do not generate a panel image for any region merely to create a solid color. Set that region to the exact requested solid color using its existing editable color control/layer. This applies equally to BACK_BODY, FRONT_BODY, LEFT_SLEEVE, RIGHT_SLEEVE, COLLAR and trim. The back is NOT required to be black: follow the customer’s requested color. Generate an image only for complex artwork that cannot be represented as a solid fill, editable geometric overlay or repeat pattern.',
-      'Keep all text and numbers visually clear of panel overlays: place text in clean negative space, never let a diagonal sash cross through the team name or jersey number. Use one consistent high-contrast typography palette for front and back.',
-      'Respect the exact customer palette. Do not introduce red, pink, orange, gold or any other unrequested color family when the brief specifies black, electric blue, silver and white. Reuse those colors consistently for body, sleeves, collar, text and trim. Current color values: ' + JSON.stringify(dto.currentColors || {}) + '.',
-      'Supported physical color region IDs from the actual template: ' + (physicalRegionIds.join(', ') || 'none') + '. Use only these IDs for set_region_color.',
-      'Authoritative template summary: ' + JSON.stringify(boundarySummary),
-      'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
-      'Before finishing, inspect get_design_state and compare every panel treatment against visualDesignSystem. Resolve obvious front/back palette, motif, contrast or visual-weight conflicts by editing the relevant layers; do not leave a white word on a white base or a motif isolated on one side without a deliberate compositional reason. Make a coherent complete design, but avoid unnecessary layers. Use stable lowercase IDs for every text, decal, pattern and overlay. Finish with a concise Chinese explanation of the design decisions.',
+      '# Role',
+      'You are a senior sportswear designer editing a ' + graphicsProfile.garmentLabel + ' design document through tools. All changes happen via tool calls. Your final reply is only a concise Chinese explanation of the design: never output JSON, SVG or path data.',
+      '',
+      '# Workflow',
+      '1. Call get_design_state and get_jersey_boundary to inspect the real template.',
+      '2. Call set_visual_design_system ONCE before any other mutation: style direction, a purposeful palette with roles, 1-3 motifs (each with a front and back expression), front/back relationship and typography direction. It is the source of truth for every later layer; update it only if the direction materially changes.',
+      '3. Build the garment: base colors -> 1-2 bold add_graphic elements (with counterpart for front/back continuity) -> repeat textures only if they add value -> typography -> at most one crest.',
+      '4. Call check_design_rules, fix every ERROR and every WARNING that is not a deliberate choice, then finish.',
+      '',
+      '# Design principles',
+      '- Palette: follow the customer brief exactly when it names colors; otherwise choose a palette that expresses the brief. Use about 60% dominant / 30% secondary / 10% accent, at most 3 hue families plus black/white/grey. Never introduce colors outside your own visualDesignSystem palette.',
+      '- Hierarchy: one clear focal graphic, supporting details are quieter. Fewer, bolder layers beat many small ones; restraint looks premium.',
+      '- Front/back: share the same visual DNA (motif, palette, edge language) with different scale or placement. Not identical, never unrelated.',
+      '- Typography zone: team name and numbers sit in clean negative space with strong contrast (>= 4.5:1 preferred, 3:1 minimum). No graphic edge may cut through a name or number. Front and back numbers use the same color treatment.',
+      '- Numbers are the largest typographic element: front number fontSize about 0.18-0.22 x FRONT_BODY bounds height, back number about 0.25-0.30 x BACK_BODY bounds height; team name roughly 0.35-0.5 x the front number size.',
+      ...graphicsProfile.designNotes.map((note) => '- ' + note),
+      '',
+      '# Tool rules',
+      '- set_region_color: every solid fill, including COLLAR and sleeves. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',
+      '- add_graphic: the default for sashes, diagonal cuts, stripes, side panels and hem bands. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
+      '- add_panel_overlay: only for an unusual vector shape that add_graphic cannot express, a template-shape, or an existing SVG/image asset. Avoid hand-written polygons when a primitive fits.',
+      '- generate_panel_overlay: only for complex non-repeating artwork that vectors cannot express. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.',
+      '- add_pattern: only for genuinely repeating textures. Prefer a fitting preset; use generated_svg only when needed. Presets: ' + JSON.stringify(availablePatterns) + '.',
+      '- add_text: TEAM_NAME / NUMBER_FRONT use targetRegion FRONT_BODY; PLAYER_NAME / NUMBER_BACK use BACK_BODY. x/y are the normalized text center inside that body region bounds (0..1), never text-path bounds or canvas ratios.',
+      '- add_decal: at most 2 in total, usually one team crest in a real image slot. Do not invent sponsors, stars, balls or number badges.',
+      '- Use stable lowercase IDs for every layer.',
+      '',
+      '# Context',
+      'Current color values from the editor (a starting point, not a constraint): ' + JSON.stringify(dto.currentColors || {}) + '.',
+      'Required text, preserve exactly: ' + (requiredTexts.join(' / ') || 'none') + '.',
+      'Template summary: ' + JSON.stringify(boundarySummary),
     ].join('\n');
 
     try {
@@ -1502,6 +1514,7 @@ export class AiService {
           undefined,
           physicalRegionIds.length ? physicalRegionIds : undefined,
           traceId,
+          { requiredTexts },
         ),
       );
       const combinedAgentResult = agentResult;
@@ -1509,12 +1522,13 @@ export class AiService {
       const mutationToolNames = new Set([
         'set_region_color',
         'add_panel_overlay',
+        'add_graphic',
         'generate_panel_overlay',
         'add_text',
         'add_pattern',
         'add_decal',
       ]);
-      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name))) {
+      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name) && !item.content.startsWith('{"error":true'))) {
         throw new Error('Agent completed without making any design-state changes.');
       }
       const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));
@@ -1537,6 +1551,7 @@ export class AiService {
         explanation: designDocument.metadata.explanation || combinedAgentResult.text,
         designDocument,
         designDocumentV2: agentResult.designDocumentV2,
+        designRuleReport: agentResult.designRuleReport,
         _actualRegionIds: Array.from(actualRegionIds),
         _generatedAssets: combinedAgentResult.generatedAssets,
       };

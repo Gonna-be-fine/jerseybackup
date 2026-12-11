@@ -321,10 +321,34 @@ export class JerseyDesignStateService {
 
   removeLayerV2(document: JerseyDesignDocumentV2, layerId: string): JerseyDesignDocumentV2 {
     const next = this.cloneDocumentV2(document);
-    next.layers.overlays = next.layers.overlays.filter((item) => item.id !== layerId);
+    // A graphic id removes the spec and every overlay generated from it.
+    next.layers.overlays = next.layers.overlays.filter((item) => item.id !== layerId && item.groupId !== layerId);
+    next.layers.graphics = next.layers.graphics.filter((item) => item.id !== layerId);
     next.layers.patterns = next.layers.patterns.filter((item) => item.id !== layerId);
     next.layers.decals = next.layers.decals.filter((item) => item.id !== layerId);
     next.layers.texts = next.layers.texts.filter((item) => item.id !== layerId);
+    return this.parseDocumentV2(next);
+  }
+
+  /**
+   * Insert or replace a parametric graphic. Previous geometry with the same
+   * groupId is discarded first, so re-calling with new parameters is an edit.
+   */
+  upsertGraphicV2(
+    document: JerseyDesignDocumentV2,
+    spec: JerseyDesignDocumentV2['layers']['graphics'][number],
+    overlays: PanelOverlayV2[],
+  ): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    next.layers.overlays = next.layers.overlays.filter((item) => item.groupId !== spec.id && item.id !== spec.id);
+    next.layers.graphics = next.layers.graphics.filter((item) => item.id !== spec.id);
+    next.layers.graphics.push(spec);
+    next.layers.overlays.push(...overlays);
+    if (next.layers.overlays.length > 100) {
+      throw new BadRequestException(
+        `A jersey design supports at most 100 overlay layers (this graphic would make ${next.layers.overlays.length}). Use fewer stripes or remove another layer.`,
+      );
+    }
     return this.parseDocumentV2(next);
   }
 

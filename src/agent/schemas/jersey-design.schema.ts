@@ -107,7 +107,7 @@ export const JerseyDesignOutputSchema = z.object({
   decals: z.array(DecalSchema).max(2),
   patterns: z.array(PatternSchema).max(20),
   regionLayers: z.array(RegionLayersSchema).max(1).default([]),
-  panelOverlays: z.array(PanelOverlaySchema).max(30).default([]),
+  panelOverlays: z.array(PanelOverlaySchema).max(100).default([]),
   explanation: z.string().max(2000).optional(),
 });
 

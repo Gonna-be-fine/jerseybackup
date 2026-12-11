@@ -38,31 +38,31 @@ export const GARMENT_REGION_METADATA: Record<
 > = {
   FRONT_BODY: {
     name: '前衣身',
-    description: '篮球服正面的主体布面区域',
+    description: '球衣正面的主体布面区域',
     side: 'front',
     allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
   },
   BACK_BODY: {
     name: '后衣身',
-    description: '篮球服背面的主体布面区域',
+    description: '球衣背面的主体布面区域',
     side: 'back',
     allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
   },
   COLLAR: {
     name: '领口',
-    description: '篮球服领口区域，可在内部创建多层配色和装饰',
+    description: '球衣领口区域，可在内部创建多层配色和装饰',
     side: 'shared',
     allowedOperations: ['fill', 'overlay', 'pattern'],
   },
   LEFT_SLEEVE: {
     name: '左侧袖片',
-    description: '篮球服左侧袖片区域',
+    description: '球衣左侧袖片/肩带区域',
     side: 'left',
     allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
   },
   RIGHT_SLEEVE: {
     name: '右侧袖片',
-    description: '篮球服右侧袖片区域',
+    description: '球衣右侧袖片/肩带区域',
     side: 'right',
     allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
   },

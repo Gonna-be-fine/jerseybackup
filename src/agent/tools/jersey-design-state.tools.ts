@@ -9,6 +9,13 @@ import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v
 import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
 import { ImageGenerationService } from '../../image-generation/image-generation.service';
 import type { GeneratedDesignAsset } from './jersey-design.tools';
+import {
+  formatDesignRuleIssues,
+  validateDesignDocumentV2,
+  type DesignRuleBoundary,
+} from '../rules/design-rules';
+import { GarmentGraphicsService } from '../graphics/garment-graphics.service';
+import { GRAPHIC_ANCHORS, GraphicSpecSchema } from '../graphics/garment-graphics';
 
 
 export interface JerseyDesignToolContextV2 {
@@ -16,6 +23,10 @@ export interface JerseyDesignToolContextV2 {
   setDocument(document: JerseyDesignDocumentV2): void;
   allowedPhysicalRegionIds: string[];
   addGeneratedAsset(asset: GeneratedDesignAsset): void;
+  /** Template product type; enables the parametric add_graphic tool. */
+  productType?: string;
+  /** Enables the deterministic check_design_rules tool when provided. */
+  ruleContext?: { boundary: DesignRuleBoundary; requiredTexts?: string[] };
 }
 
 export interface JerseyDesignToolContext {
@@ -34,6 +45,7 @@ export class JerseyDesignStateTools {
   constructor(
     private readonly state: JerseyDesignStateService,
     private readonly imageGeneration: ImageGenerationService,
+    private readonly graphics: GarmentGraphicsService,
   ) {}
 
   getLangChainTools(context: JerseyDesignToolContext) {
@@ -400,7 +412,72 @@ export class JerseyDesignStateTools {
       },
     );
 
-    return [getState, setVisualDesignSystem, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
+    const checkDesignRules = tool(
+      async () => {
+        if (!context.ruleContext) {
+          return JSON.stringify({ available: false });
+        }
+        const report = validateDesignDocumentV2(
+          context.getDocument(),
+          context.ruleContext.boundary,
+          { requiredTexts: context.ruleContext.requiredTexts },
+        );
+        return JSON.stringify({
+          score: report.score,
+          passed: report.passed,
+          issueCount: report.issues.length,
+          issues: formatDesignRuleIssues(report),
+        });
+      },
+      {
+        name: 'check_design_rules',
+        description: [
+          'Run deterministic quality checks on the current design: text/background contrast, graphics cutting through names or numbers, text overflow, palette size and drift, front/back motif continuity, clutter and invisible layers.',
+          'Call it once after the main layers exist and again after fixing. Resolve every ERROR; resolve WARNINGS unless they are a deliberate design choice.',
+        ].join(' '),
+        schema: z.object({}),
+      },
+    );
+
+    const addGraphic = tool(
+      async (input) => {
+        if (!context.productType) throw new Error('add_graphic is unavailable: template product type unknown.');
+        if (!context.allowedPhysicalRegionIds.includes(input.regionId)) {
+          throw new Error(`Unknown physical garment region "${input.regionId}".`);
+        }
+        const spec = GraphicSpecSchema.parse(input);
+        const rendered = await this.graphics.render(context.productType, spec);
+        const next = this.state.upsertGraphicV2(context.getDocument(), spec, rendered.overlays);
+        context.setDocument(next);
+        return JSON.stringify({
+          updated: true,
+          graphicId: spec.id,
+          primitive: spec.primitive,
+          regions: rendered.regions,
+          overlayCount: rendered.overlays.length,
+          notes: rendered.notes,
+        });
+      },
+      {
+        name: 'add_graphic',
+        description: [
+          'PREFERRED way to create stripes, sashes, diagonal cuts, side panels and hem bands. You choose the primitive and parameters; the backend computes exact clean geometry from the real garment outline.',
+          'Calling again with the same id REPLACES that graphic (use it to adjust: "denser stripes" = same id with a higher count). remove_design_layer with the id removes it everywhere.',
+          'Coordinates are viewer perspective of the panel. Anchors: ' + GRAPHIC_ANCHORS.join(', ') + '.',
+          'Primitives:',
+          'sash = one straight bold band between two anchors (default left-shoulder -> right-hem), width 0.08-0.25 (default 0.16), taper 0.3-0.7 gives a sharp blade, accentLines 1-2 adds thin parallel lines in secondaryColor.',
+          'pinstripes = evenly spaced thin lines, count 5-15 (default 9), width 0.006-0.02 (default 0.012), angle 0 = vertical (use +-15..30 for speed), xStart/xEnd limit coverage. Use a subtle tone or low opacity so text stays readable.',
+          'side-panel = vertical panel along each side seam from armpit (or chest/waist) to hem, width 0.08-0.2 (default 0.14), taper >0 widens toward hem, cut "angled" gives a sharp diagonal top, sides both/left/right.',
+          'hem-band = horizontal band(s) above the hem, height 0.03-0.08 (default 0.05), count 1-3, gap, offset from hem, angle tilts it.',
+          'counterpart "mirror" builds the left/right flipped version on the paired panel (front<->back) so both sides share the motif; "same" copies it unflipped.',
+        ].join(' '),
+        schema: GraphicSpecSchema,
+      },
+    );
+
+    const tools = [getState, setVisualDesignSystem, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer, checkDesignRules];
+    if (context.productType) tools.splice(3, 0, addGraphic as any);
+    return tools;
   }
 
 }

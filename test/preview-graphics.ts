@@ -1,0 +1,59 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+// Deterministic showcase of the parametric graphics (no model calls).
+//   npx ts-node --transpile-only test/preview-graphics.ts
+import { promises as fs } from 'fs';
+import * as path from 'path';
+require('reflect-metadata');
+const { BoundaryService } = require('../src/boundary/boundary.service');
+const { SvgBoundaryParser } = require('../src/boundary/svg-boundary.parser');
+const { PlacementValidator } = require('../src/boundary/placement-validator.service');
+const { JerseyBoundaryTools } = require('../src/ai/tools/jersey-boundary.tools');
+const { JerseyDesignStateService } = require('../src/agent/jersey-design-state.service');
+const { GarmentGraphicsService } = require('../src/agent/graphics/garment-graphics.service');
+const { GraphicSpecSchema } = require('../src/agent/graphics/garment-graphics');
+const { renderPreview } = require('./verify-ai-design');
+
+const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] }> = {
+  sash: {
+    colors: { FRONT_BODY: '#0A0A0A', BACK_BODY: '#0A0A0A', LEFT_SLEEVE: '#E8B430', RIGHT_SLEEVE: '#E8B430', COLLAR: '#E8B430' },
+    graphics: [{ id: 'blade', primitive: 'sash', regionId: 'FRONT_BODY', color: '#E8B430', secondaryColor: '#F5E3A0', width: 0.15, taper: 0.5, accentLines: 2, counterpart: 'mirror' }],
+  },
+  pinstripes: {
+    colors: { FRONT_BODY: '#F8F8F8', BACK_BODY: '#F8F8F8', LEFT_SLEEVE: '#1D3B8B', RIGHT_SLEEVE: '#1D3B8B', COLLAR: '#1D3B8B' },
+    graphics: [{ id: 'pins', primitive: 'pinstripes', regionId: 'FRONT_BODY', color: '#1D3B8B', count: 11, width: 0.008, opacity: 0.85, counterpart: 'same' }],
+  },
+  'side-panel': {
+    colors: { FRONT_BODY: '#B91C1C', BACK_BODY: '#B91C1C', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111', COLLAR: '#111111' },
+    graphics: [{ id: 'sides', primitive: 'side-panel', regionId: 'FRONT_BODY', color: '#111111', width: 0.13, taper: 0.4, cut: 'angled', counterpart: 'mirror' }],
+  },
+  'hem-band': {
+    colors: { FRONT_BODY: '#0B3D2E', BACK_BODY: '#0B3D2E', LEFT_SLEEVE: '#F2C94C', RIGHT_SLEEVE: '#F2C94C', COLLAR: '#F2C94C' },
+    graphics: [
+      { id: 'hem', primitive: 'hem-band', regionId: 'FRONT_BODY', color: '#F2C94C', count: 2, height: 0.035, gap: 0.02, offset: 0.04, angle: 6, counterpart: 'mirror' },
+      { id: 'speed', primitive: 'sash', regionId: 'FRONT_BODY', color: '#145A43', from: 'left-armpit', to: 'right-waist', width: 0.22, counterpart: 'mirror' },
+    ],
+  },
+};
+
+async function main() {
+  const boundaryService = new BoundaryService(new SvgBoundaryParser(), new PlacementValidator());
+  const state = new JerseyDesignStateService(new JerseyBoundaryTools(boundaryService));
+  const graphics = new GarmentGraphicsService(boundaryService);
+  const boundary = await boundaryService.getBoundary('basketball');
+  const outDir = path.join('debug-ai-images', 'graphics-preview');
+  await fs.mkdir(outDir, { recursive: true });
+  for (const [name, sample] of Object.entries(SAMPLES)) {
+    let doc = await state.createEmptyDocumentV2('basketball');
+    doc.layers.colorControls = sample.colors;
+    for (const raw of sample.graphics) {
+      const spec = GraphicSpecSchema.parse(raw);
+      const rendered = await graphics.render('basketball', spec);
+      doc = state.upsertGraphicV2(doc, spec, rendered.overlays);
+      console.log(`${name}/${spec.id}: overlays=${rendered.overlays.length} notes=${JSON.stringify(rendered.notes)}`);
+    }
+    await fs.writeFile(path.join(outDir, `${name}.svg`), renderPreview(doc, boundary, new Map()), 'utf8');
+  }
+  console.log('anchors FRONT_BODY', JSON.stringify(await graphics.describeAnchors('basketball', 'FRONT_BODY')));
+  console.log('OUT', path.resolve(outDir));
+}
+main().catch((e) => { console.error(e); process.exit(1); });
