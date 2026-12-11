@@ -7,7 +7,7 @@ import { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
 import { JerseyDesignDocumentV2, PanelOverlayV2Schema } from '../schemas/jersey-design-document-v2.schema';
 import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
 import { ImageGenerationService } from '../../image-generation/image-generation.service';
-import { GeneratedDesignAsset } from './jersey-design.tools';
+import type { GeneratedDesignAsset } from './jersey-design.tools';
 
 
 export interface JerseyDesignToolContextV2 {
