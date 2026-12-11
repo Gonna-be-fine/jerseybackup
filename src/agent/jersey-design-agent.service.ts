@@ -883,6 +883,7 @@ export class JerseyDesignAgent {
     this.logger.log(`[AI Design][${traceId}] DONE initialize v2 design state (${Date.now() - initStartedAt}ms)`);
 
     const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
+    const generatedAssets: GeneratedDesignAsset[] = [];
     const context = {
       getDocument: () => currentDocument,
       setDocument: (document: JerseyDesignDocumentV2) => {
@@ -890,6 +891,7 @@ export class JerseyDesignAgent {
         Object.assign(currentDocument, parsed);
       },
       allowedPhysicalRegionIds,
+      addGeneratedAsset: (asset: GeneratedDesignAsset) => generatedAssets.push(asset),
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
@@ -992,7 +994,6 @@ export class JerseyDesignAgent {
         name: message.name,
         content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
       }));
-    const generatedAssets: GeneratedDesignAsset[] = [];
     for (const toolResult of toolResults) {
       if (toolResult.name !== 'generate_jersey_badge') continue;
       try {
