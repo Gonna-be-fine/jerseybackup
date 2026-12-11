@@ -1017,6 +1017,10 @@ export class JerseyDesignAgent {
         assetUrl: item.asset.url,
         prompt: '',
         fit: item.type === 'image' && item.fit === 'contain' ? 'contain' as const : 'cover' as const,
+        position: item.position,
+        rotation: item.rotation,
+        opacity: item.opacity,
+        zIndex: item.zIndex,
       }));
     const legacyPanelOverlays = v2.layers.overlays.flatMap((item) => {
       if (item.type !== 'shape' || item.shape !== 'polygon' || !item.points || !item.fill) return [];
