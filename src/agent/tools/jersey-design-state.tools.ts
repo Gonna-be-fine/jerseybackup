@@ -226,6 +226,9 @@ export class JerseyDesignStateTools {
         if (!context.allowedPhysicalRegionIds.includes(overlay.regionId)) {
           throw new Error(`Unknown physical garment region "${overlay.regionId}".`);
         }
+        if (overlay.type === 'template-shape' && !context.allowedPhysicalRegionIds.includes(overlay.sourceRegionId)) {
+          throw new Error(`Unknown template source region "${overlay.sourceRegionId}".`);
+        }
         const next = this.state.upsertOverlayV2(context.getDocument(), overlay);
         context.setDocument(next);
         return JSON.stringify({
@@ -281,7 +284,7 @@ export class JerseyDesignStateTools {
           'Use different IDs for independent layers. Do not generate an image for a plain color fill.',
         ].join(' '),
         schema: z.object({
-          id: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/),
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
           regionId: z.string().min(1).max(80),
           prompt: z.string().min(20).max(1800),
           aspectRatio: z.enum(['1:1', '3:2', '2:3', '16:9', '9:16']).default('3:2'),
