@@ -9,7 +9,7 @@ const NormalizedPositionSchema = z.object({
 });
 
 const OverlayBaseSchema = z.object({
-  id: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/),
+  id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
   regionId: z.string().min(1).max(80),
   position: NormalizedPositionSchema,
   rotation: z.number().min(-360).max(360).default(0),
@@ -41,7 +41,7 @@ const ShapeOverlaySchema = OverlayBaseSchema.extend({
   points: z.array(z.object({
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
-  })).min(3).max(128).optional(),
+  })).min(3).max(32).optional(),
   pathData: z.string().min(1).max(20000).optional(),
   fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional(),
   stroke: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional(),
