@@ -3,6 +3,15 @@ import { tool } from 'langchain';
 import { z } from 'zod';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
 import { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
+import { JerseyDesignDocumentV2, PanelOverlayV2Schema } from '../schemas/jersey-design-document-v2.schema';
+import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
+
+
+export interface JerseyDesignToolContextV2 {
+  getDocument(): JerseyDesignDocumentV2;
+  setDocument(document: JerseyDesignDocumentV2): void;
+  allowedPhysicalRegionIds: string[];
+}
 
 export interface JerseyDesignToolContext {
   getDocument(): JerseyDesignDocument;
@@ -171,4 +180,130 @@ export class JerseyDesignStateTools {
 
     return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
   }
+
+  /**
+   * V2 tools mutate the unified document. Images, SVGs, vector shapes and
+   * template-derived shapes all share add_panel_overlay; the asset generator
+   * can attach a persisted URL to an image/SVG overlay before returning.
+   */
+  getLangChainToolsV2(context: JerseyDesignToolContextV2) {
+    const getState = tool(
+      async () => JSON.stringify(context.getDocument()),
+      {
+        name: 'get_design_state',
+        description: 'Read the current v2 jersey design document and inspect all existing layers before changing it.',
+        schema: z.object({}),
+      },
+    );
+
+    const setColor = tool(
+      async ({ regionId, color }) => {
+        const next = this.state.setRegionColorV2(
+          context.getDocument(), regionId, color, context.allowedPhysicalRegionIds,
+        );
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, regionId, color });
+      },
+      {
+        name: 'set_region_color',
+        description: 'Set the solid base color of an existing physical SVG region. Use exact region IDs from get_jersey_boundary, never COLOUR_* IDs.',
+        schema: z.object({
+          regionId: z.string().min(1).max(80),
+          color: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
+        }),
+      },
+    );
+
+    const addOverlay = tool(
+      async (overlay) => {
+        if (!context.allowedPhysicalRegionIds.includes(overlay.regionId)) {
+          throw new Error(`Unknown physical garment region "${overlay.regionId}".`);
+        }
+        const next = this.state.upsertOverlayV2(context.getDocument(), overlay);
+        context.setDocument(next);
+        return JSON.stringify({
+          updated: true,
+          layerId: overlay.id,
+          regionId: overlay.regionId,
+          type: overlay.type,
+        });
+      },
+      {
+        name: 'add_panel_overlay',
+        description: [
+          'Add or replace one surface layer on an existing physical garment region.',
+          'Supported content types: image (persisted asset URL), svg (persisted SVG URL), shape (editable polygon/path), template-shape (reuse an existing SVG region shape, such as the collar).',
+          'Every overlay is clipped to regionId and positioned in region-normalized coordinates. Multiple overlays may coexist on one region.',
+          'Use image/svg for generated artwork assets, shape for precise editable geometry, and template-shape only when reusing a real template path. Never create or modify garment geometry.',
+        ].join(' '),
+        schema: PanelOverlayV2Schema,
+      },
+    );
+
+    const addText = tool(
+      async (textLayer) => {
+        const expectedRegion = ['PLAYER_NAME', 'NUMBER_BACK'].includes(textLayer.targetPathId)
+          ? 'BACK_BODY'
+          : 'FRONT_BODY';
+        if (textLayer.targetRegion && textLayer.targetRegion !== expectedRegion) {
+          throw new Error(`Text anchor ${textLayer.targetPathId} must use ${expectedRegion} coordinates.`);
+        }
+        const next = this.state.upsertTextV2(context.getDocument(), {
+          ...textLayer,
+          targetRegion: textLayer.targetRegion || expectedRegion,
+        });
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: textLayer.id, targetPathId: textLayer.targetPathId });
+      },
+      {
+        name: 'add_text',
+        description: 'Add or update editable jersey typography. Coordinates x/y are normalized center coordinates inside targetRegion. Team name/front number use FRONT_BODY; player name/back number use BACK_BODY.',
+        schema: JerseyDesignOutputSchema.shape.texts.element,
+      },
+    );
+
+    const addPattern = tool(
+      async (pattern) => {
+        const invalid = pattern.targetPartIds.filter((id) => !context.allowedPhysicalRegionIds.includes(id));
+        if (invalid.length) throw new Error(`Unknown pattern target regions: ${invalid.join(', ')}`);
+        const next = this.state.upsertPatternV2(context.getDocument(), pattern);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: pattern.id });
+      },
+      {
+        name: 'add_pattern',
+        description: 'Add or update a repeating surface texture. Use only for repeat motifs; use add_panel_overlay for singular artwork, stripes or geometric shapes.',
+        schema: JerseyDesignOutputSchema.shape.patterns.element,
+      },
+    );
+
+    const addDecal = tool(
+      async (decal) => {
+        const next = this.state.upsertDecalV2(context.getDocument(), decal);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: decal.id, targetSlotId: decal.targetSlotId });
+      },
+      {
+        name: 'add_decal',
+        description: 'Add or update an independent team badge, crest or sponsor decal specification. Keep it separate from panel surface artwork.',
+        schema: JerseyDesignOutputSchema.shape.decals.element,
+      },
+    );
+
+    const removeLayer = tool(
+      async ({ layerId }) => {
+        const next = this.state.removeLayerV2(context.getDocument(), layerId);
+        context.setDocument(next);
+        return JSON.stringify({ removed: true, layerId });
+      },
+      {
+        name: 'remove_design_layer',
+        description: 'Remove a layer by its exact stable ID. Read get_design_state first.',
+        schema: z.object({ layerId: z.string().min(1).max(64) }),
+      },
+    );
+
+    return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
+  }
+
 }
