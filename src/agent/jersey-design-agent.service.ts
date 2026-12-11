@@ -866,7 +866,7 @@ export class JerseyDesignAgent {
     systemPrompt: string,
     userPrompt: string,
     productType: string,
-    initialDocument?: JerseyDesignDocument,
+    _initialDocument?: JerseyDesignDocument,
     _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
   ): Promise<JerseyDesignAgentResult & {
@@ -1017,21 +1017,23 @@ export class JerseyDesignAgent {
         prompt: '',
         fit: item.type === 'image' && item.fit === 'contain' ? 'contain' as const : 'cover' as const,
       }));
-    const legacyPanelOverlays = v2.layers.overlays
-      .filter((item) => item.type === 'shape' && item.shape === 'polygon' && !!item.points && !!item.fill)
-      .map((item) => ({
+    const legacyPanelOverlays = v2.layers.overlays.flatMap((item) => {
+      if (item.type !== 'shape' || item.shape !== 'polygon' || !item.points || !item.fill) return [];
+      return [{
         id: item.id,
         regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'COLLAR' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
-        fill: item.fill as string,
-        description: item.type === 'shape' ? item.description || 'Editable vector overlay' : 'Editable vector overlay',
-        points: item.type === 'shape' ? item.points || [] : [],
-      }));
-    const legacyRegionLayers = v2.layers.overlays
-      .filter((item) => item.type === 'template-shape' && item.regionId === 'COLLAR')
-      .map((item) => ({
+        fill: item.fill,
+        description: item.description || 'Editable vector overlay',
+        points: item.points,
+      }];
+    });
+    const legacyRegionLayers = v2.layers.overlays.flatMap((item) => {
+      if (item.type !== 'template-shape' || item.regionId !== 'COLLAR') return [];
+      return [{
         regionId: 'COLLAR' as const,
         layers: [{ id: item.id, fill: item.fill, scale: 1 as const }],
-      }));
+      }];
+    });
     const legacyDocument = this.designState.parseDocument({
       schemaVersion: 1,
       template: v2.template,
