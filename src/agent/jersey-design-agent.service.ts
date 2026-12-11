@@ -919,7 +919,7 @@ export class JerseyDesignAgent {
           if (typeof value === 'string') {
             return value
               .replace(/data:[^,]+;base64,[A-Za-z0-9+/=]+/g, '[redacted-data-url]')
-              .replace(/https?:\\/\\/[^\\s"'\\\\]+/g, '[redacted-url]')
+              .replace(/https?:\/\/[^\s"'\\]+/g, '[redacted-url]')
               .slice(0, 8000);
           }
           if (Array.isArray(value)) return value.map(redactToolArgs);
