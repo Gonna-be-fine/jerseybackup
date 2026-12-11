@@ -901,9 +901,13 @@ export class JerseyDesignAgent {
     const toolsByName = new Map<string, any>(tools.map((item) => [item.name, item] as [string, any]));
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
+    const MAX_MODEL_ROUNDS = 12;
     let modelRound = 0;
     const callModel = async (state: typeof MessagesAnnotation.State) => {
       modelRound += 1;
+      if (modelRound > MAX_MODEL_ROUNDS) {
+        throw new Error(`Design Agent exceeded the maximum of ${MAX_MODEL_ROUNDS} model rounds.`);
+      }
       const startedAt = Date.now();
       this.logger.log(`[AI Design][${traceId}] START Agent v2 model round=${modelRound}`);
       try {
@@ -925,13 +929,7 @@ export class JerseyDesignAgent {
         const call = calls[index];
         const selectedTool = toolsByName.get(call.name);
         if (!selectedTool) {
-          results.push(new ToolMessage({
-            content: `Tool "${call.name}" is not registered.`,
-            tool_call_id: call.id || `${call.name}-${index}`,
-            name: call.name,
-            status: 'error',
-          }));
-          continue;
+          throw new Error(`V2 Agent requested unregistered tool "${call.name}".`);
         }
         const toolStartedAt = Date.now();
         this.logger.log(`[AI Design][${traceId}] START v2 tool=${call.name} call=${index + 1}/${calls.length}`);
@@ -945,13 +943,8 @@ export class JerseyDesignAgent {
           }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name}: ${message}`);
-          results.push(new ToolMessage({
-            content: `Tool execution failed: ${message}`,
-            tool_call_id: call.id || `${call.name}-${index}`,
-            name: call.name,
-            status: 'error',
-          }));
+          this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name} (${Date.now() - toolStartedAt}ms): ${message}`);
+          throw new Error(`V2 tool "${call.name}" failed; request aborted: ${message}`, { cause: error });
         }
       }
       return { messages: results };
@@ -971,7 +964,7 @@ export class JerseyDesignAgent {
 
     const result = await graph.invoke({
       messages: [new SystemMessage(systemPrompt), new HumanMessage(userPrompt)],
-    }, { recursionLimit: 32 });
+    }, { recursionLimit: 26 });
     const lastMessage = result.messages[result.messages.length - 1];
     if (!(lastMessage instanceof AIMessage)) {
       throw new Error('Design document agent did not return a final AI message.');
