@@ -1016,7 +1016,7 @@ export class JerseyDesignAgent {
         regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE' | 'COLLAR',
         assetUrl: item.asset.url,
         prompt: '',
-        fit: item.type === 'image' && item.fit === 'contain' ? 'contain' as const : 'cover' as const,
+        fit: item.type === 'image' ? item.fit : 'cover' as const,
         position: item.position,
         rotation: item.rotation,
         opacity: item.opacity,
