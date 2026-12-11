@@ -185,7 +185,7 @@ export class JerseyDesignStateTools {
     );
 
 
-    return [getState, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
+    return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
   }
 
   /**
@@ -362,7 +362,7 @@ export class JerseyDesignStateTools {
       },
     );
 
-    return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
+    return [getState, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
   }
 
 }
