@@ -737,6 +737,20 @@ export class JerseyDesignAgent {
         : '';
     const jsonText = this.extractFirstJsonObject(responseText);
     if (!jsonText) {
+      // Capture the provider finish reason and a bounded response preview.
+      // Without this, empty/refusal/truncated/non-text model responses all
+      // collapse into the same generic "no JSON" exception.
+      this.logger.error(
+        'Garment design compiler returned no extractable JSON. ' +
+        JSON.stringify({
+          contentType: typeof content,
+          contentLength: responseText.length,
+          responseMetadata: response.response_metadata,
+          usageMetadata: response.usage_metadata,
+          contentPreview: responseText.slice(0, 1800) ||
+            (Array.isArray(content) ? JSON.stringify(content).slice(0, 1800) : ''),
+        }),
+      );
       throw new Error('Garment design compiler did not return a JSON object.');
     }
 
