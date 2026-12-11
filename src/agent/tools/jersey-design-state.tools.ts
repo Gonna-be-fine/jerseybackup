@@ -46,34 +46,6 @@ export class JerseyDesignStateTools {
       },
     );
 
-    const setVisualDesignSystem = tool(
-      async ({ visualDesignSystem }) => {
-        const next = this.state.setVisualDesignSystemV2(
-          context.getDocument(),
-          visualDesignSystem,
-        );
-        context.setDocument(next);
-        return JSON.stringify({
-          updated: true,
-          styleDirection: visualDesignSystem.styleDirection,
-          paletteColors: visualDesignSystem.palette.length,
-          visualMotifs: visualDesignSystem.visualMotifs.map((motif) => motif.id),
-        });
-      },
-      {
-        name: 'set_visual_design_system',
-        description: [
-          'Establish the shared creative direction for the WHOLE jersey before creating individual panel layers.',
-          'This is a flexible design brief, not a fixed template: choose the palette, visual motifs and typography that best express the customer request.',
-          'For each motif, describe its distinct front and back expression so both views feel like one garment without being identical.',
-          'The same motif may be subtle, partial, enlarged, rearranged or omitted on a region when its shape or typography needs require it.',
-          'Do not force stripes, gradients, dots, geometry or any specific motif unless it genuinely suits the brief.',
-          'After setting this system, use it as the reference for all region colors, overlays, patterns, decals and text. Update it if the creative direction materially changes.',
-        ].join(' '),
-        schema: z.object({ visualDesignSystem: VisualDesignSystemSchema }),
-      },
-    );
-
     const setColor = tool(
       async ({ regionId, color }) => {
         const next = this.state.setRegionColor(context.getDocument(), regionId, color, context.allowedPhysicalRegionIds);
@@ -229,6 +201,34 @@ export class JerseyDesignStateTools {
         name: 'get_design_state',
         description: 'Read the current v2 jersey design document and inspect all existing layers before changing it.',
         schema: z.object({}),
+      },
+    );
+
+    const setVisualDesignSystem = tool(
+      async ({ visualDesignSystem }) => {
+        const next = this.state.setVisualDesignSystemV2(
+          context.getDocument(),
+          visualDesignSystem,
+        );
+        context.setDocument(next);
+        return JSON.stringify({
+          updated: true,
+          styleDirection: visualDesignSystem.styleDirection,
+          paletteColors: visualDesignSystem.palette.length,
+          visualMotifs: visualDesignSystem.visualMotifs.map((motif) => motif.id),
+        });
+      },
+      {
+        name: 'set_visual_design_system',
+        description: [
+          'Establish the shared creative direction for the WHOLE jersey before creating individual panel layers.',
+          'This is a flexible design brief, not a fixed template: choose the palette, visual motifs and typography that best express the customer request.',
+          'For each motif, describe its distinct front and back expression so both views feel like one garment without being identical.',
+          'The same motif may be subtle, partial, enlarged, rearranged or omitted on a region when its shape or typography needs require it.',
+          'Do not force stripes, gradients, dots, geometry or any specific motif unless it genuinely suits the brief.',
+          'After setting this system, use it as the reference for all region colors, overlays, patterns, decals and text. Update it if the creative direction materially changes.',
+        ].join(' '),
+        schema: z.object({ visualDesignSystem: VisualDesignSystemSchema }),
       },
     );
 
