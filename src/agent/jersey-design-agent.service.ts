@@ -912,7 +912,53 @@ export class JerseyDesignAgent {
       this.logger.log(`[AI Design][${traceId}] START Agent v2 model round=${modelRound}`);
       try {
         const response = await modelWithTools.invoke(state.messages);
-        this.logger.log(`[AI Design][${traceId}] DONE Agent v2 model round=${modelRound} (${Date.now() - startedAt}ms), toolCalls=${(response as AIMessage).tool_calls?.length || 0}`);
+        const aiResponse = response as AIMessage;
+        const normalizedCalls = aiResponse.tool_calls || [];
+        const rawProviderCalls = (aiResponse as any).additional_kwargs?.tool_calls || [];
+        const redactToolArgs = (value: unknown): unknown => {
+          if (typeof value === 'string') {
+            return value
+              .replace(/data:[^,]+;base64,[A-Za-z0-9+/=]+/g, '[redacted-data-url]')
+              .replace(/https?:\\/\\/[^\\s"'\\\\]+/g, '[redacted-url]')
+              .slice(0, 8000);
+          }
+          if (Array.isArray(value)) return value.map(redactToolArgs);
+          if (value && typeof value === 'object') {
+            return Object.fromEntries(
+              Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+                key,
+                /^(url|assetUrl|imageUrl|dataUrl)$/i.test(key) ? '[redacted]' : redactToolArgs(item),
+              ]),
+            );
+          }
+          return value;
+        };
+        const getArgTypes = (value: unknown): unknown => {
+          if (Array.isArray(value)) return `array[${value.length}]`;
+          if (value === null) return 'null';
+          if (typeof value !== 'object') return typeof value;
+          return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, getArgTypes(item)]),
+          );
+        };
+        if (normalizedCalls.length || rawProviderCalls.length) {
+          this.logger.log(
+            `[AI Design][${traceId}] TOOL CALL normalized=${JSON.stringify(normalizedCalls.map((call: any) => ({
+              id: call.id,
+              name: call.name,
+              args: redactToolArgs(call.args),
+              argTypes: getArgTypes(call.args),
+            }))) }`,
+          );
+          this.logger.log(
+            `[AI Design][${traceId}] TOOL CALL raw-provider=${JSON.stringify(rawProviderCalls.map((call: any) => ({
+              id: call.id,
+              name: call.function?.name,
+              arguments: redactToolArgs(call.function?.arguments),
+            }))) }`,
+          );
+        }
+        this.logger.log(`[AI Design][${traceId}] DONE Agent v2 model round=${modelRound} (${Date.now() - startedAt}ms), toolCalls=${normalizedCalls.length}`);
         return { messages: [response] };
       } catch (error) {
         this.logger.error(`[AI Design][${traceId}] FAIL Agent v2 model round=${modelRound}: ${error instanceof Error ? error.message : String(error)}`);
