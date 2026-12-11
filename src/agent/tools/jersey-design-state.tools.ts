@@ -1,16 +1,20 @@
 import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { tool } from 'langchain';
 import { z } from 'zod';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
 import { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
 import { JerseyDesignDocumentV2, PanelOverlayV2Schema } from '../schemas/jersey-design-document-v2.schema';
 import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
+import { ImageGenerationService } from '../../image-generation/image-generation.service';
+import { GeneratedDesignAsset } from './jersey-design.tools';
 
 
 export interface JerseyDesignToolContextV2 {
   getDocument(): JerseyDesignDocumentV2;
   setDocument(document: JerseyDesignDocumentV2): void;
   allowedPhysicalRegionIds: string[];
+  addGeneratedAsset(asset: GeneratedDesignAsset): void;
 }
 
 export interface JerseyDesignToolContext {
@@ -26,7 +30,10 @@ export interface JerseyDesignToolContext {
  */
 @Injectable()
 export class JerseyDesignStateTools {
-  constructor(private readonly state: JerseyDesignStateService) {}
+  constructor(
+    private readonly state: JerseyDesignStateService,
+    private readonly imageGeneration: ImageGenerationService,
+  ) {}
 
   getLangChainTools(context: JerseyDesignToolContext) {
     const getState = tool(
@@ -178,7 +185,7 @@ export class JerseyDesignStateTools {
     );
 
 
-    return [getState, setColor, addOverlay, addText, addPattern, addDecal, removeLayer];
+    return [getState, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
   }
 
   /**
@@ -237,6 +244,58 @@ export class JerseyDesignStateTools {
           'Use image/svg for generated artwork assets, shape for precise editable geometry, and template-shape only when reusing a real template path. Never create or modify garment geometry.',
         ].join(' '),
         schema: PanelOverlayV2Schema,
+      },
+    );
+
+    const generatePanelOverlay = tool(
+      async ({ id, regionId, prompt, aspectRatio, position, fit, rotation, opacity, zIndex }) => {
+        if (!context.allowedPhysicalRegionIds.includes(regionId)) {
+          throw new Error(`Unknown physical garment region "${regionId}".`);
+        }
+        const dataUrl = await this.imageGeneration.generateImage(prompt, aspectRatio);
+        const mimeType = dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png';
+        const assetId = randomUUID();
+        context.addGeneratedAsset({ id: assetId, dataUrl, mimeType, prompt });
+        const overlay = {
+          id,
+          type: 'image' as const,
+          regionId,
+          asset: { url: `generated://${assetId}`, mimeType },
+          position,
+          fit,
+          rotation,
+          opacity,
+          zIndex,
+        };
+        const next = this.state.upsertOverlayV2(context.getDocument(), overlay);
+        context.setDocument(next);
+        return JSON.stringify({ created: true, layerId: id, regionId, assetId, mimeType });
+      },
+      {
+        name: 'generate_panel_overlay',
+        description: [
+          'Generate a single piece of panel surface artwork and immediately add it as an image Overlay to the design document.',
+          'The image must contain surface artwork only, never a jersey mockup, garment silhouette, text, team name, player name or number.',
+          'Use for complex artwork that cannot be expressed cleanly as editable vector geometry or a repeating pattern.',
+          'The generated image is clipped to the selected existing template region; position uses normalized region coordinates.',
+          'Use different IDs for independent layers. Do not generate an image for a plain color fill.',
+        ].join(' '),
+        schema: z.object({
+          id: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/),
+          regionId: z.string().min(1).max(80),
+          prompt: z.string().min(20).max(1800),
+          aspectRatio: z.enum(['1:1', '3:2', '2:3', '16:9', '9:16']).default('3:2'),
+          position: z.object({
+            x: z.number().min(0).max(1),
+            y: z.number().min(0).max(1),
+            width: z.number().positive().max(2),
+            height: z.number().positive().max(2),
+          }),
+          fit: z.enum(['contain', 'cover', 'stretch']).default('cover'),
+          rotation: z.number().min(-360).max(360).default(0),
+          opacity: z.number().min(0).max(1).default(1),
+          zIndex: z.number().int().min(-1000).max(1000).default(0),
+        }),
       },
     );
 
