@@ -79,6 +79,9 @@ const PanelOverlaySchema = z.object({
   regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'COLLAR', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
   fill: HexColorSchema,
   description: z.string().min(1).max(240),
+  opacity: z.number().min(0).max(1).optional(),
+  rotation: z.number().min(-360).max(360).optional(),
+  zIndex: z.number().int().min(-1000).max(1000).optional(),
   // Points are normalized to the semantic garment-region bounding box.
   points: z.array(PanelOverlayPointSchema).min(3).max(32),
 });
