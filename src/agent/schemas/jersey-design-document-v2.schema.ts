@@ -36,14 +36,13 @@ const SvgOverlaySchema = OverlayBaseSchema.extend({
 
 const ShapeOverlaySchema = OverlayBaseSchema.extend({
   type: z.literal('shape'),
-  shape: z.enum(['polygon', 'path']),
+  shape: z.literal('polygon'),
   description: z.string().max(240).optional(),
   points: z.array(z.object({
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
   })).min(3).max(32).optional(),
-  pathData: z.string().min(1).max(20000).optional(),
-  fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional(),
+  fill: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
   stroke: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional(),
   strokeWidth: z.number().min(0).max(100).default(0),
 });
@@ -61,15 +60,7 @@ export const PanelOverlayV2Schema = z.discriminatedUnion('type', [
   SvgOverlaySchema,
   ShapeOverlaySchema,
   TemplateShapeOverlaySchema,
-]).superRefine((value, ctx) => {
-  if (value.type !== 'shape') return;
-  if (value.shape === 'polygon' && (!value.points || value.points.length < 3)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['points'], message: 'Polygon overlays require at least three points.' });
-  }
-  if (value.shape === 'path' && !value.pathData) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pathData'], message: 'Path overlays require pathData.' });
-  }
-});
+]);
 
 export const JerseyDesignDocumentV2Schema = z.object({
   schemaVersion: z.literal(2),
