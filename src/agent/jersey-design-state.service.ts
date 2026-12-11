@@ -5,6 +5,11 @@ import {
   JerseyDesignDocument,
   JerseyDesignDocumentSchema,
 } from './schemas/jersey-design-document.schema';
+import {
+  JerseyDesignDocumentV2,
+  JerseyDesignDocumentV2Schema,
+  PanelOverlayV2,
+} from './schemas/jersey-design-document-v2.schema';
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -210,6 +215,128 @@ export class JerseyDesignStateService {
       );
     }
     return this.parseDocument(next);
+  }
+
+
+  // V2 state API. The V1 methods remain temporarily for the HTTP compatibility
+  // adapter; new Agent tools should mutate this document instead.
+  async createEmptyDocumentV2(productType: string): Promise<JerseyDesignDocumentV2> {
+    const resolvedProductType = this.boundaryTools.resolveProductType(productType);
+    const sourceFile = BOUNDARY_TEMPLATE_FILES[resolvedProductType];
+    if (!sourceFile) {
+      throw new BadRequestException(`No source SVG is registered for template "${resolvedProductType}".`);
+    }
+    const boundary = await this.boundaryTools.getJerseyBoundary({ productType: resolvedProductType });
+    return this.parseDocumentV2({
+      schemaVersion: 2,
+      template: { productType: resolvedProductType, sourceFile, viewBox: boundary.viewBox },
+      coordinateSpace: 'region-normalized',
+      layers: { colorControls: {}, overlays: [], patterns: [], decals: [], texts: [] },
+      metadata: {},
+    });
+  }
+
+  parseDocumentV2(value: unknown): JerseyDesignDocumentV2 {
+    const result = JerseyDesignDocumentV2Schema.safeParse(value);
+    if (!result.success) {
+      const details = result.error.issues
+        .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+        .join('; ');
+      throw new BadRequestException(`Invalid jersey design document v2: ${details}`);
+    }
+    return result.data;
+  }
+
+  cloneDocumentV2(document: JerseyDesignDocumentV2): JerseyDesignDocumentV2 {
+    return this.parseDocumentV2(JSON.parse(JSON.stringify(document)));
+  }
+
+  setRegionColorV2(
+    document: JerseyDesignDocumentV2,
+    regionId: string,
+    color: string,
+    allowedPhysicalRegionIds: string[],
+  ): JerseyDesignDocumentV2 {
+    if (!allowedPhysicalRegionIds.includes(regionId)) {
+      throw new BadRequestException(`Unknown physical garment region ID "${regionId}".`);
+    }
+    if (!HEX_COLOR.test(color)) throw new BadRequestException(`Invalid hex color "${color}".`);
+    const next = this.cloneDocumentV2(document);
+    next.layers.colorControls[regionId] = color;
+    return this.parseDocumentV2(next);
+  }
+
+  upsertOverlayV2(document: JerseyDesignDocumentV2, overlay: PanelOverlayV2): JerseyDesignDocumentV2 {
+    if (!document.template || !overlay.regionId) {
+      throw new BadRequestException('Overlay requires a template region.');
+    }
+    const next = this.cloneDocumentV2(document);
+    const index = next.layers.overlays.findIndex((item) => item.id === overlay.id);
+    if (index >= 0) next.layers.overlays[index] = overlay;
+    else next.layers.overlays.push(overlay);
+    if (next.layers.overlays.length > 100) {
+      throw new BadRequestException('A jersey design supports at most 100 overlay layers.');
+    }
+    return this.parseDocumentV2(next);
+  }
+
+  upsertPatternV2(
+    document: JerseyDesignDocumentV2,
+    pattern: JerseyDesignDocumentV2['layers']['patterns'][number],
+  ): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    const index = next.layers.patterns.findIndex((item) => item.id === pattern.id);
+    if (index >= 0) next.layers.patterns[index] = pattern;
+    else next.layers.patterns.push(pattern);
+    return this.parseDocumentV2(next);
+  }
+
+  upsertDecalV2(
+    document: JerseyDesignDocumentV2,
+    decal: JerseyDesignDocumentV2['layers']['decals'][number],
+  ): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    const index = next.layers.decals.findIndex((item) => item.id === decal.id);
+    if (index >= 0) next.layers.decals[index] = decal;
+    else next.layers.decals.push(decal);
+    return this.parseDocumentV2(next);
+  }
+
+  upsertTextV2(
+    document: JerseyDesignDocumentV2,
+    text: JerseyDesignDocumentV2['layers']['texts'][number],
+  ): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    const index = next.layers.texts.findIndex((item) => item.id === text.id);
+    if (index >= 0) next.layers.texts[index] = text;
+    else next.layers.texts.push(text);
+    return this.parseDocumentV2(next);
+  }
+
+  removeLayerV2(document: JerseyDesignDocumentV2, layerId: string): JerseyDesignDocumentV2 {
+    const next = this.cloneDocumentV2(document);
+    next.layers.overlays = next.layers.overlays.filter((item) => item.id !== layerId);
+    next.layers.patterns = next.layers.patterns.filter((item) => item.id !== layerId);
+    next.layers.decals = next.layers.decals.filter((item) => item.id !== layerId);
+    next.layers.texts = next.layers.texts.filter((item) => item.id !== layerId);
+    return this.parseDocumentV2(next);
+  }
+
+  async assertTemplateMatchesV2(document: JerseyDesignDocumentV2, productType: string): Promise<void> {
+    const resolvedProductType = this.boundaryTools.resolveProductType(productType);
+    const registeredSource = BOUNDARY_TEMPLATE_FILES[resolvedProductType];
+    if (document.template.productType !== resolvedProductType || document.template.sourceFile !== registeredSource) {
+      throw new BadRequestException('Design document v2 does not match the registered SVG template.');
+    }
+    const boundary = await this.boundaryTools.getJerseyBoundary({ productType: resolvedProductType });
+    const expected = boundary.viewBox;
+    const actual = document.template.viewBox;
+    if (
+      actual.x !== expected.x || actual.y !== expected.y ||
+      actual.width !== expected.width || actual.height !== expected.height
+    ) {
+      throw new BadRequestException('Design document v2 viewBox does not match the registered SVG template.');
+    }
   }
 
   async assertTemplateMatches(
