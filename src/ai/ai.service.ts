@@ -10,6 +10,7 @@ import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
 import { JerseyDesignOutputSchema } from '../agent/schemas/jersey-design.schema';
 import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-document.schema';
+import { JerseyDesignDocumentV2Schema } from '../agent/schemas/jersey-design-document-v2.schema';
 import type { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-blueprint.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
@@ -1323,6 +1324,24 @@ export class AiService {
       );
     }
 
+    if (result.designDocumentV2) {
+      result.designDocumentV2 = JerseyDesignDocumentV2Schema.parse({
+        ...result.designDocumentV2,
+        layers: {
+          ...result.designDocumentV2.layers,
+          colorControls: result.jerseyColors || result.designDocumentV2.layers.colorControls,
+          patterns: result.patterns || [],
+          decals: result.decals || [],
+          texts: result.texts || [],
+        },
+        metadata: {
+          ...result.designDocumentV2.metadata,
+          explanation: result.explanation || result.designDocumentV2.metadata.explanation,
+          colorsRationale: result.colorsRationale || result.designDocumentV2.metadata.colorsRationale,
+        },
+      });
+    }
+
     // Generate independent rectangular artwork assets only after the editable
     // text/color/decal layers are ready. Geometry remains owned by the SVG template.
     result.additionalCostPoints = 0;
@@ -1508,6 +1527,7 @@ export class AiService {
         explanation: designDocument.metadata.explanation || combinedAgentResult.text,
         designBlueprint: designPlan,
         designDocument,
+        designDocumentV2: agentResult.designDocumentV2,
         _actualRegionIds: Array.from(actualRegionIds),
         _generatedAssets: combinedAgentResult.generatedAssets,
       };
