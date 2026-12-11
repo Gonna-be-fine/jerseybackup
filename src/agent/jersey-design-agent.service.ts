@@ -17,6 +17,7 @@ import { JerseyDesignTools, GeneratedDesignAsset } from './tools/jersey-design.t
 import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
+import { JerseyDesignDocumentV2 } from './schemas/jersey-design-document-v2.schema';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
@@ -868,82 +869,84 @@ export class JerseyDesignAgent {
     initialDocument?: JerseyDesignDocument,
     _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
-  ): Promise<JerseyDesignAgentResult & { designDocument: JerseyDesignDocument }> {
+  ): Promise<JerseyDesignAgentResult & {
+    designDocument: JerseyDesignDocument;
+    designDocumentV2: JerseyDesignDocumentV2;
+  }> {
     const agentStartedAt = Date.now();
-    this.logger.log(`[AI Design][${traceId}] START Agent document execution productType=${productType}`);
+    this.logger.log(`[AI Design][${traceId}] START Agent v2 document execution productType=${productType}`);
     const initStartedAt = Date.now();
-    let currentDocument = initialDocument
-      ? this.designState.cloneDocument(initialDocument)
-      : await this.designState.createEmptyDocument(productType);
-    await this.designState.assertTemplateMatches(currentDocument, productType);
-    this.logger.log(`[AI Design][${traceId}] DONE initialize design state (${Date.now() - initStartedAt}ms)`);
+    // The v2 document is the Agent's working state. V1 is emitted only as a
+    // compatibility projection for the existing API/frontend during migration.
+    const currentDocument = await this.designState.createEmptyDocumentV2(productType);
+    await this.designState.assertTemplateMatchesV2(currentDocument, productType);
+    this.logger.log(`[AI Design][${traceId}] DONE initialize v2 design state (${Date.now() - initStartedAt}ms)`);
 
     const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
     const context = {
       getDocument: () => currentDocument,
-      setDocument: (document: JerseyDesignDocument) => {
-        currentDocument = this.designState.parseDocument(document);
+      setDocument: (document: JerseyDesignDocumentV2) => {
+        const parsed = this.designState.parseDocumentV2(document);
+        Object.assign(currentDocument, parsed);
       },
       allowedPhysicalRegionIds,
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
       ...this.designTools.getLangChainTools(),
-      ...this.designStateTools.getLangChainTools(context),
+      ...this.designStateTools.getLangChainToolsV2(context),
     ];
-    const toolsByName = new Map<string, any>(
-      tools.map((item) => [item.name, item] as [string, any]),
-    );
+    const toolsByName = new Map<string, any>(tools.map((item) => [item.name, item] as [string, any]));
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
     let modelRound = 0;
     const callModel = async (state: typeof MessagesAnnotation.State) => {
       modelRound += 1;
       const startedAt = Date.now();
-      this.logger.log(`[AI Design][${traceId}] START Agent model round=${modelRound}`);
+      this.logger.log(`[AI Design][${traceId}] START Agent v2 model round=${modelRound}`);
       try {
         const response = await modelWithTools.invoke(state.messages);
-        const toolCallCount = (response as AIMessage).tool_calls?.length || 0;
-        this.logger.log(`[AI Design][${traceId}] DONE Agent model round=${modelRound} (${Date.now() - startedAt}ms), toolCalls=${toolCallCount}`);
+        this.logger.log(`[AI Design][${traceId}] DONE Agent v2 model round=${modelRound} (${Date.now() - startedAt}ms), toolCalls=${(response as AIMessage).tool_calls?.length || 0}`);
         return { messages: [response] };
       } catch (error) {
-        this.logger.error(`[AI Design][${traceId}] FAIL Agent model round=${modelRound} (${Date.now() - startedAt}ms): ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.error(`[AI Design][${traceId}] FAIL Agent v2 model round=${modelRound}: ${error instanceof Error ? error.message : String(error)}`);
         throw error;
       }
     };
+
     const executeTools = async (state: typeof MessagesAnnotation.State) => {
       const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
       const results: ToolMessage[] = [];
       const calls = lastMessage.tool_calls || [];
-      // Sequential execution ensures each mutation observes the latest document.
+      // Sequential mutations prevent two parallel calls from overwriting each other.
       for (let index = 0; index < calls.length; index += 1) {
         const call = calls[index];
         const selectedTool = toolsByName.get(call.name);
         if (!selectedTool) {
           results.push(new ToolMessage({
-            content: 'Tool "' + call.name + '" is not registered.',
-            tool_call_id: call.id || call.name + '-' + index,
+            content: `Tool "${call.name}" is not registered.`,
+            tool_call_id: call.id || `${call.name}-${index}`,
             name: call.name,
             status: 'error',
           }));
           continue;
         }
         const toolStartedAt = Date.now();
-        this.logger.log(`[AI Design][${traceId}] START tool=${call.name} call=${index + 1}/${calls.length}`);
+        this.logger.log(`[AI Design][${traceId}] START v2 tool=${call.name} call=${index + 1}/${calls.length}`);
         try {
           const result = await selectedTool.invoke(call.args);
-          this.logger.log(`[AI Design][${traceId}] DONE tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
+          this.logger.log(`[AI Design][${traceId}] DONE v2 tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
           results.push(new ToolMessage({
             content: typeof result === 'string' ? result : JSON.stringify(result),
-            tool_call_id: call.id || call.name + '-' + index,
+            tool_call_id: call.id || `${call.name}-${index}`,
             name: call.name,
           }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          this.logger.error(`[AI Design][${traceId}] FAIL tool=${call.name} (${Date.now() - toolStartedAt}ms): ${message}`);
+          this.logger.error(`[AI Design][${traceId}] FAIL v2 tool=${call.name}: ${message}`);
           results.push(new ToolMessage({
-            content: 'Tool execution failed: ' + message,
-            tool_call_id: call.id || call.name + '-' + index,
+            content: `Tool execution failed: ${message}`,
+            tool_call_id: call.id || `${call.name}-${index}`,
             name: call.name,
             status: 'error',
           }));
@@ -951,6 +954,7 @@ export class JerseyDesignAgent {
       }
       return { messages: results };
     };
+
     const routeAfterModel = (state: typeof MessagesAnnotation.State) => {
       const lastMessage = state.messages[state.messages.length - 1] as AIMessage;
       return lastMessage.tool_calls?.length ? 'tools' : END;
@@ -980,17 +984,13 @@ export class JerseyDesignAgent {
             .join('')
             .trim()
         : '';
-    if (!text) {
-      throw new Error('Design document agent returned an empty final response.');
-    }
+    if (!text) throw new Error('Design document agent returned an empty final response.');
 
     const toolResults = result.messages
       .filter((message) => message instanceof ToolMessage)
       .map((message: ToolMessage) => ({
         name: message.name,
-        content: typeof message.content === 'string'
-          ? message.content
-          : JSON.stringify(message.content),
+        content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
       }));
     const generatedAssets: GeneratedDesignAsset[] = [];
     for (const toolResult of toolResults) {
@@ -1002,12 +1002,63 @@ export class JerseyDesignAgent {
           if (asset) generatedAssets.push(asset);
         }
       } catch {
-        this.logger.warn('Could not resolve generated badge asset from request-scoped tool result.');
+        this.logger.warn('Could not resolve generated badge asset from v2 tool result.');
       }
     }
 
-    this.logger.log(`[AI Design][${traceId}] DONE Agent document execution total=${Date.now() - agentStartedAt}ms modelRounds=${modelRound} toolCalls=${toolResults.length} successfulMutations=${toolResults.filter((item) => item.name && ['set_region_color', 'add_panel_overlay', 'add_text', 'add_pattern', 'add_decal'].includes(item.name)).length}`);
-    return { text, toolResults, generatedAssets, designDocument: currentDocument };
+    const v2 = this.designState.parseDocumentV2(currentDocument);
+    const legacyPanelImages = v2.layers.overlays
+      .filter((item) => item.type === 'image' || item.type === 'svg')
+      .filter((item) => ['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'].includes(item.regionId))
+      .map((item) => ({
+        id: item.id,
+        regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
+        assetUrl: item.asset.url,
+        prompt: '',
+        fit: item.type === 'image' && item.fit === 'contain' ? 'contain' as const : 'cover' as const,
+      }));
+    const legacyPanelOverlays = v2.layers.overlays
+      .filter((item) => item.type === 'shape' && item.shape === 'polygon' && !!item.points && !!item.fill)
+      .map((item) => ({
+        id: item.id,
+        regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'COLLAR' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
+        fill: item.fill as string,
+        description: item.type === 'shape' ? item.description || 'Editable vector overlay' : 'Editable vector overlay',
+        points: item.type === 'shape' ? item.points || [] : [],
+      }));
+    const legacyRegionLayers = v2.layers.overlays
+      .filter((item) => item.type === 'template-shape' && item.regionId === 'COLLAR')
+      .map((item) => ({
+        regionId: 'COLLAR' as const,
+        layers: [{ id: item.id, fill: item.fill, scale: 1 as const }],
+      }));
+    const legacyDocument = this.designState.parseDocument({
+      schemaVersion: 1,
+      template: v2.template,
+      coordinateSpace: 'template-viewBox',
+      layers: {
+        colorControls: v2.layers.colorControls,
+        regionLayers: legacyRegionLayers,
+        panelOverlays: legacyPanelOverlays,
+        panelImages: legacyPanelImages,
+        patterns: v2.layers.patterns,
+        decals: v2.layers.decals,
+        texts: v2.layers.texts,
+      },
+      metadata: {
+        explanation: v2.metadata.explanation || text,
+        colorsRationale: v2.metadata.colorsRationale,
+      },
+    });
+
+    this.logger.log(`[AI Design][${traceId}] DONE Agent v2 execution total=${Date.now() - agentStartedAt}ms modelRounds=${modelRound} toolCalls=${toolResults.length}`);
+    return {
+      text,
+      toolResults,
+      generatedAssets,
+      designDocument: legacyDocument,
+      designDocumentV2: v2,
+    };
   }
 
   /**
