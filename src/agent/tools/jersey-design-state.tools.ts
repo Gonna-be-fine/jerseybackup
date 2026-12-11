@@ -4,7 +4,7 @@ import { tool } from 'langchain';
 import { z } from 'zod';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
 import type { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
-import { PanelOverlayV2Schema } from '../schemas/jersey-design-document-v2.schema';
+import { PanelOverlayV2Schema, VisualDesignSystemSchema } from '../schemas/jersey-design-document-v2.schema';
 import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v2.schema';
 import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
 import { ImageGenerationService } from '../../image-generation/image-generation.service';
@@ -43,6 +43,34 @@ export class JerseyDesignStateTools {
         name: 'get_design_state',
         description: 'Read the current editable jersey design document before making changes. Use this to inspect existing colors and layers; never assume the design starts empty.',
         schema: z.object({}),
+      },
+    );
+
+    const setVisualDesignSystem = tool(
+      async ({ visualDesignSystem }) => {
+        const next = this.state.setVisualDesignSystemV2(
+          context.getDocument(),
+          visualDesignSystem,
+        );
+        context.setDocument(next);
+        return JSON.stringify({
+          updated: true,
+          styleDirection: visualDesignSystem.styleDirection,
+          paletteColors: visualDesignSystem.palette.length,
+          visualMotifs: visualDesignSystem.visualMotifs.map((motif) => motif.id),
+        });
+      },
+      {
+        name: 'set_visual_design_system',
+        description: [
+          'Establish the shared creative direction for the WHOLE jersey before creating individual panel layers.',
+          'This is a flexible design brief, not a fixed template: choose the palette, visual motifs and typography that best express the customer request.',
+          'For each motif, describe its distinct front and back expression so both views feel like one garment without being identical.',
+          'The same motif may be subtle, partial, enlarged, rearranged or omitted on a region when its shape or typography needs require it.',
+          'Do not force stripes, gradients, dots, geometry or any specific motif unless it genuinely suits the brief.',
+          'After setting this system, use it as the reference for all region colors, overlays, patterns, decals and text. Update it if the creative direction materially changes.',
+        ].join(' '),
+        schema: z.object({ visualDesignSystem: VisualDesignSystemSchema }),
       },
     );
 
@@ -372,7 +400,7 @@ export class JerseyDesignStateTools {
       },
     );
 
-    return [getState, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
+    return [getState, setVisualDesignSystem, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer];
   }
 
 }
