@@ -28,7 +28,7 @@ export const JerseyDesignDocumentSchema = z.object({
     panelOverlays: JerseyDesignOutputSchema.shape.panelOverlays,
     panelImages: z.array(z.object({
       id: z.string().min(1),
-      regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
+      regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE', 'COLLAR']),
       assetUrl: z.string().min(1).optional(),
       prompt: z.string().optional(),
       aspectRatio: z.string().optional(),
