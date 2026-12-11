@@ -44,6 +44,90 @@ export class JerseyDesignAgent {
     private readonly designState: JerseyDesignStateService,
   ) {}
 
+  /**
+   * Normalize common Zhipu tool-call serialization quirks before LangChain/Zod
+   * validation. The model-facing JSON Schema remains unchanged; parsed values
+   * still pass through the original strict tool schema.
+   */
+  private normalizeV2ToolArgs(toolName: string, args: unknown): unknown {
+    if (
+      toolName !== 'add_panel_overlay' ||
+      !args ||
+      typeof args !== 'object' ||
+      Array.isArray(args)
+    ) {
+      return args;
+    }
+
+    const input = args as Record<string, unknown>;
+    const normalized: Record<string, unknown> = { ...input };
+    const changedFields: string[] = [];
+
+    const parseJsonField = (field: 'position' | 'points') => {
+      const value = normalized[field];
+      if (typeof value !== 'string') return;
+      try {
+        normalized[field] = JSON.parse(value);
+        changedFields.push(field);
+      } catch {
+        // Keep malformed input unchanged so the strict Zod schema rejects it.
+      }
+    };
+
+    const parseNumericString = (value: unknown): unknown => {
+      if (typeof value !== 'string' || !/^-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?$/i.test(value.trim())) {
+        return value;
+      }
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : value;
+    };
+
+    parseJsonField('position');
+    parseJsonField('points');
+
+    for (const field of ['rotation', 'opacity', 'zIndex', 'strokeWidth'] as const) {
+      const parsed = parseNumericString(normalized[field]);
+      if (parsed !== normalized[field]) {
+        normalized[field] = parsed;
+        changedFields.push(field);
+      }
+    }
+
+    const normalizeCoordinateObject = (value: unknown): unknown => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      const point = value as Record<string, unknown>;
+      const next = { ...point };
+      for (const field of ['x', 'y', 'width', 'height'] as const) {
+        const parsed = parseNumericString(next[field]);
+        if (parsed !== next[field]) next[field] = parsed;
+      }
+      return next;
+    };
+
+    if (normalized.position && typeof normalized.position === 'object') {
+      normalized.position = normalizeCoordinateObject(normalized.position);
+    }
+    if (Array.isArray(normalized.points)) {
+      normalized.points = normalized.points.map((point) => normalizeCoordinateObject(point));
+    }
+
+    if (normalized.type === 'shape' && normalized.shape === undefined) {
+      normalized.shape = 'polygon';
+      changedFields.push('shape');
+    }
+
+    if (changedFields.length) {
+      this.logger.debug(
+        `Normalized add_panel_overlay tool args fields: ${[...new Set(changedFields)].join(', ')}`,
+      );
+      return normalized;
+    }
+
+    // Coordinate strings nested inside already-parsed objects may have changed
+    // even when no top-level field was recorded. Compare before returning.
+    return JSON.stringify(normalized) === JSON.stringify(input) ? args : normalized;
+  }
+
   private getGraph() {
     if (this.graph) {
       return this.graph;
@@ -80,7 +164,8 @@ export class JerseyDesignAgent {
           }
 
           try {
-            const result = await selectedTool.invoke(call.args);
+            const normalizedArgs = this.normalizeV2ToolArgs(call.name, call.args);
+          const result = await selectedTool.invoke(normalizedArgs);
             return new ToolMessage({
               content:
                 typeof result === 'string' ? result : JSON.stringify(result),
