@@ -5,6 +5,7 @@ import {
   buildRegionShape,
   coverageOfRect,
   mirrorGraphicSpec,
+  TEXTURE_PRIMITIVES,
   type GraphicSpec,
   type RegionShape,
 } from './garment-graphics';
@@ -82,7 +83,7 @@ export class GarmentGraphicsService {
 
     // Tell the model when a solid graphic lands in the typography zone so it
     // can keep the name/number legible (rules check contrast afterwards).
-    if (spec.primitive !== 'pinstripes') {
+    if (!TEXTURE_PRIMITIVES.includes(spec.primitive)) {
       for (const regionId of regions) {
         const zones = profile.typographyZones[regionId] || [];
         const polys = overlays.filter((o) => o.regionId === regionId);

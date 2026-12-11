@@ -18,8 +18,9 @@ require('reflect-metadata');
 const DEFAULT_PROMPT = '设计一款黑金配色的篮球队服，整体风格未来、速度感强，胸前突出球队名称，侧面加入锐利的斜向分割线。';
 
 async function main() {
-  const prompt = process.argv[2] || DEFAULT_PROMPT;
-  const primaryText = process.argv[3] ?? 'SHARKS';
+  // Environment variables avoid Windows npx.cmd mangling non-ASCII arguments.
+  const prompt = process.env.VERIFY_PROMPT || process.argv[2] || DEFAULT_PROMPT;
+  const primaryText = process.env.VERIFY_TEXT ?? process.argv[3] ?? 'SHARKS';
   const productType = process.argv[4] || 'basketball';
 
   const { Test } = require('@nestjs/testing');

@@ -1267,7 +1267,10 @@ export class AiService {
           ? this.clampNumber((slot.y + slot.height / 2 - decalViewBox.y) / decalViewBox.height, 0, 1, 0.42)
           : decal.topRatio ?? 0.42,
       };
-      if (!dto.generateCustomDecal) {
+      if (!dto.generateCustomDecal || !this.imageGenerationService.isEnabled()) {
+        if (dto.generateCustomDecal) {
+          this.logger.warn(`[AI Design][${taskId}] decal image skipped (image generation disabled) id=${decal.id || decal.role}`);
+        }
         generatedDecals.push({ ...positionedDecal, status: 'not_requested' });
         continue;
       }
@@ -1465,7 +1468,6 @@ export class AiService {
       })),
     };
 
-    const requiredTexts = [dto.primaryText].filter((item): item is string => Boolean(item && item.trim()));
     const graphicsProfile = getTemplateGraphicsProfile(this.jerseyDesignAgent.resolveProductType(productType));
     const graphicRegions = Object.entries(graphicsProfile.graphicRegions)
       .map(([regionId, primitives]) => `${regionId}: ${primitives.join('/')}`)
@@ -1484,23 +1486,24 @@ export class AiService {
       '- Palette: follow the customer brief exactly when it names colors; otherwise choose a palette that expresses the brief. Use about 60% dominant / 30% secondary / 10% accent, at most 3 hue families plus black/white/grey. Never introduce colors outside your own visualDesignSystem palette.',
       '- Hierarchy: one clear focal graphic, supporting details are quieter. Fewer, bolder layers beat many small ones; restraint looks premium.',
       '- Front/back: share the same visual DNA (motif, palette, edge language) with different scale or placement. Not identical, never unrelated.',
-      '- Typography zone: team name and numbers sit in clean negative space with strong contrast (>= 4.5:1 preferred, 3:1 minimum). No graphic edge may cut through a name or number. Front and back numbers use the same color treatment.',
-      '- Numbers are the largest typographic element: front number fontSize about 0.18-0.22 x FRONT_BODY bounds height, back number about 0.25-0.30 x BACK_BODY bounds height; team name roughly 0.35-0.5 x the front number size.',
+      '- Keep all text and numbers visually clear of panel overlays: place text in clean negative space, never let a diagonal sash cross through the team name or jersey number. Use one consistent high-contrast typography palette for front and back.',
       ...graphicsProfile.designNotes.map((note) => '- ' + note),
       '',
       '# Tool rules',
       '- set_region_color: every solid fill, including COLLAR and sleeves. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',
-      '- add_graphic: the default for sashes, diagonal cuts, stripes, side panels and hem bands. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
+      '- add_graphic: the default for sashes, diagonal cuts, stripes, side panels, hem bands, chevrons, shoulder yokes, gradient fades and halftone dots. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
       '- add_panel_overlay: only for an unusual vector shape that add_graphic cannot express, a template-shape, or an existing SVG/image asset. Avoid hand-written polygons when a primitive fits.',
-      '- generate_panel_overlay: only for complex non-repeating artwork that vectors cannot express. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.',
+      this.imageGenerationService.isEnabled()
+        ? '- generate_panel_overlay: only for complex non-repeating artwork that vectors cannot express. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.'
+        : '- Image generation is disabled in this environment: there is no generate_panel_overlay tool. Build the whole design with colors, add_graphic, vector overlays and patterns.',
       '- add_pattern: only for genuinely repeating textures. Prefer a fitting preset; use generated_svg only when needed. Presets: ' + JSON.stringify(availablePatterns) + '.',
-      '- add_text: TEAM_NAME / NUMBER_FRONT use targetRegion FRONT_BODY; PLAYER_NAME / NUMBER_BACK use BACK_BODY. x/y are the normalized text center inside that body region bounds (0..1), never text-path bounds or canvas ratios.',
+      '- Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
       '- add_decal: at most 2 in total, usually one team crest in a real image slot. Do not invent sponsors, stars, balls or number badges.',
       '- Use stable lowercase IDs for every layer.',
       '',
       '# Context',
       'Current color values from the editor (a starting point, not a constraint): ' + JSON.stringify(dto.currentColors || {}) + '.',
-      'Required text, preserve exactly: ' + (requiredTexts.join(' / ') || 'none') + '.',
+      'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
       'Template summary: ' + JSON.stringify(boundarySummary),
     ].join('\n');
 
@@ -1514,7 +1517,6 @@ export class AiService {
           undefined,
           physicalRegionIds.length ? physicalRegionIds : undefined,
           traceId,
-          { requiredTexts },
         ),
       );
       const combinedAgentResult = agentResult;
@@ -2222,6 +2224,7 @@ Constraints & Code Requirements:
   }
 
   private hasImageGenerationConfig() {
+    if (!this.imageGenerationService.isEnabled()) return false;
     const provider = (process.env.IMAGE_GENERATION_PROVIDER || 'gemini').toLowerCase();
     if (provider === 'comfyui') {
       return Boolean(process.env.COMFYUI_WORKFLOW_PATH?.trim());

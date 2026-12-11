@@ -103,7 +103,7 @@ export const JerseyDesignDocumentV2Schema = z.object({
   visualDesignSystem: VisualDesignSystemSchema.optional(),
   layers: z.object({
     colorControls: z.record(z.string(), z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)),
-    overlays: z.array(PanelOverlayV2Schema).max(100).default([]),
+    overlays: z.array(PanelOverlayV2Schema).max(200).default([]),
     /** Parametric graphic specs; their geometry lives in overlays (groupId = spec id). */
     graphics: z.array(GraphicSpecSchema).max(30).default([]),
     patterns: JerseyDesignOutputSchema.shape.patterns,

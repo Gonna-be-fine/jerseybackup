@@ -33,6 +33,22 @@ const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] 
       { id: 'speed', primitive: 'sash', regionId: 'FRONT_BODY', color: '#145A43', from: 'left-armpit', to: 'right-waist', width: 0.22, counterpart: 'mirror' },
     ],
   },
+  chevron: {
+    colors: { FRONT_BODY: '#FFFFFF', BACK_BODY: '#FFFFFF', LEFT_SLEEVE: '#1E40AF', RIGHT_SLEEVE: '#1E40AF', COLLAR: '#1E40AF' },
+    graphics: [{ id: 'vee', primitive: 'chevron', regionId: 'FRONT_BODY', color: '#1E40AF', count: 2, y: 0.33, width: 0.045, gap: 0.018, angle: 24, counterpart: 'same' }],
+  },
+  'shoulder-yoke': {
+    colors: { FRONT_BODY: '#6D28D9', BACK_BODY: '#6D28D9', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111', COLLAR: '#111111' },
+    graphics: [{ id: 'yoke', primitive: 'shoulder-yoke', regionId: 'FRONT_BODY', color: '#111111', secondaryColor: '#F59E0B', depth: 0.34, edgeShape: 'arc', curve: 0.07, accentLines: 1, counterpart: 'same' }],
+  },
+  'gradient-fade': {
+    colors: { FRONT_BODY: '#0EA5E9', BACK_BODY: '#0EA5E9', LEFT_SLEEVE: '#0C4A6E', RIGHT_SLEEVE: '#0C4A6E', COLLAR: '#0C4A6E' },
+    graphics: [{ id: 'fade', primitive: 'gradient-fade', regionId: 'FRONT_BODY', color: '#0C4A6E', solidEdge: 'bottom', extent: 0.55, steps: 8, counterpart: 'same' }],
+  },
+  halftone: {
+    colors: { FRONT_BODY: '#111827', BACK_BODY: '#111827', LEFT_SLEEVE: '#DC2626', RIGHT_SLEEVE: '#DC2626', COLLAR: '#DC2626' },
+    graphics: [{ id: 'dots', primitive: 'halftone', regionId: 'FRONT_BODY', color: '#DC2626', solidEdge: 'bottom', extent: 0.42, columns: 10, rows: 6, opacity: 0.85, counterpart: 'same' }],
+  },
 };
 
 async function main() {

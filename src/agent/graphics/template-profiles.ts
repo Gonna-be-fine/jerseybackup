@@ -34,7 +34,14 @@ export interface TemplateGraphicsProfile {
   designNotes: string[];
 }
 
-const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = ['sash', 'pinstripes', 'side-panel', 'hem-band'];
+const CORE_BODY_PRIMITIVES: GraphicPrimitive[] = ['sash', 'pinstripes', 'side-panel', 'hem-band'];
+const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
+  ...CORE_BODY_PRIMITIVES,
+  'chevron',
+  'shoulder-yoke',
+  'gradient-fade',
+  'halftone',
+];
 
 const BODY_PAIRS = {
   FRONT_BODY: 'BACK_BODY',
@@ -62,15 +69,18 @@ export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile>
     designNotes: [
       'Sleeveless tank: the "sleeves" and collar are thin trims, use solid colors there.',
       'Side panels start at the armhole; sashes usually run shoulder -> opposite hem.',
+      'On a tank the shoulder-yoke covers the straps and upper chest; keep its edge above the team name.',
+      'gradient-fade / halftone work best from the hem upward and must stay subtle behind numbers.',
     ],
   },
 
   // Ready for when football-jersey-pure.svg is registered in BOUNDARY_TEMPLATE_FILES.
+  // Kept to the core set until the football template is verified.
   football: {
     garmentLabel: 'football (soccer) shirt with sleeves',
     graphicRegions: {
-      FRONT_BODY: ALL_BODY_PRIMITIVES,
-      BACK_BODY: ALL_BODY_PRIMITIVES,
+      FRONT_BODY: CORE_BODY_PRIMITIVES,
+      BACK_BODY: CORE_BODY_PRIMITIVES,
       LEFT_SLEEVE: ['pinstripes', 'hem-band'],
       RIGHT_SLEEVE: ['pinstripes', 'hem-band'],
     },

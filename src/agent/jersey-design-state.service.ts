@@ -280,8 +280,8 @@ export class JerseyDesignStateService {
     const index = next.layers.overlays.findIndex((item) => item.id === overlay.id);
     if (index >= 0) next.layers.overlays[index] = overlay;
     else next.layers.overlays.push(overlay);
-    if (next.layers.overlays.length > 100) {
-      throw new BadRequestException('A jersey design supports at most 100 overlay layers.');
+    if (next.layers.overlays.length > 200) {
+      throw new BadRequestException('A jersey design supports at most 200 overlay layers.');
     }
     return this.parseDocumentV2(next);
   }
@@ -344,9 +344,9 @@ export class JerseyDesignStateService {
     next.layers.graphics = next.layers.graphics.filter((item) => item.id !== spec.id);
     next.layers.graphics.push(spec);
     next.layers.overlays.push(...overlays);
-    if (next.layers.overlays.length > 100) {
+    if (next.layers.overlays.length > 200) {
       throw new BadRequestException(
-        `A jersey design supports at most 100 overlay layers (this graphic would make ${next.layers.overlays.length}). Use fewer stripes or remove another layer.`,
+        `A jersey design supports at most 200 overlay layers (this graphic would make ${next.layers.overlays.length}). Use fewer stripes/dots or remove another layer.`,
       );
     }
     return this.parseDocumentV2(next);

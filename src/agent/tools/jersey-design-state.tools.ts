@@ -26,7 +26,7 @@ export interface JerseyDesignToolContextV2 {
   /** Template product type; enables the parametric add_graphic tool. */
   productType?: string;
   /** Enables the deterministic check_design_rules tool when provided. */
-  ruleContext?: { boundary: DesignRuleBoundary; requiredTexts?: string[] };
+  ruleContext?: { boundary: DesignRuleBoundary };
 }
 
 export interface JerseyDesignToolContext {
@@ -417,11 +417,7 @@ export class JerseyDesignStateTools {
         if (!context.ruleContext) {
           return JSON.stringify({ available: false });
         }
-        const report = validateDesignDocumentV2(
-          context.getDocument(),
-          context.ruleContext.boundary,
-          { requiredTexts: context.ruleContext.requiredTexts },
-        );
+        const report = validateDesignDocumentV2(context.getDocument(), context.ruleContext.boundary);
         return JSON.stringify({
           score: report.score,
           passed: report.passed,
@@ -432,7 +428,7 @@ export class JerseyDesignStateTools {
       {
         name: 'check_design_rules',
         description: [
-          'Run deterministic quality checks on the current design: text/background contrast, graphics cutting through names or numbers, text overflow, palette size and drift, front/back motif continuity, clutter and invisible layers.',
+          'Run deterministic quality checks on the garment surface design: palette size and drift, front/back motif continuity, clutter and invisible layers.',
           'Call it once after the main layers exist and again after fixing. Resolve every ERROR; resolve WARNINGS unless they are a deliberate design choice.',
         ].join(' '),
         schema: z.object({}),
@@ -468,7 +464,14 @@ export class JerseyDesignStateTools {
           'sash = one straight bold band between two anchors (default left-shoulder -> right-hem), width 0.08-0.25 (default 0.16), taper 0.3-0.7 gives a sharp blade, accentLines 1-2 adds thin parallel lines in secondaryColor.',
           'pinstripes = evenly spaced thin lines, count 5-15 (default 9), width 0.006-0.02 (default 0.012), angle 0 = vertical (use +-15..30 for speed), xStart/xEnd limit coverage. Use a subtle tone or low opacity so text stays readable.',
           'side-panel = vertical panel along each side seam from armpit (or chest/waist) to hem, width 0.08-0.2 (default 0.14), taper >0 widens toward hem, cut "angled" gives a sharp diagonal top, sides both/left/right.',
-          'hem-band = horizontal band(s) above the hem, height 0.03-0.08 (default 0.05), count 1-3, gap, offset from hem, angle tilts it.',
+          'hem-band = horizontal trim band(s) at the hem, height 0.03-0.08 (default 0.05; use height, not width), count 1-3 stacked upward with gap. Leave offset at 0 so the first band sits flush on the hem edge; it is drawn above side panels.',
+          'chevron = V-shaped band(s) across the chest or lower body, y = apex height (default 0.55), direction down/up, angle 15-35 arm angle, width 0.03-0.08 thickness, count 1-3 with gap, accentLines 1-2 adds thin parallel V lines in secondaryColor.',
+          'shoulder-yoke = solid area covering the shoulders/upper chest down to depth (default just below the armpit), edgeShape flat/arc/v, curve = how much the centre drops, accentLines 1 adds a trim line in secondaryColor.',
+          'gradient-fade = stepped fade of color from solidEdge (bottom/top/left/right) over extent 0.2-0.6, steps 5-9; reads as a modern sublimated fade.',
+          'halftone = dots that shrink away from solidEdge, columns x rows <= 60 (default 9 x 5), extent 0.2-0.5; use a tone close to the base or opacity 0.4-0.7 so it stays a texture.',
+          'Combine sparingly: one focal graphic plus at most one texture (pinstripes/gradient-fade/halftone) usually looks best.',
+          'Customer wording -> primitive: 斜带/斜线/斜向分割 -> sash; 竖纹/细条纹 -> pinstripes; 侧边/侧片/侧身拼色 -> side-panel; 下摆条/下摆边 -> hem-band; V形纹/人字纹 -> chevron; 肩部拼色/肩部拼接/肩部色块 -> shoulder-yoke (not just recoloring the straps); 渐变/渐隐 -> gradient-fade; 网点/波点/点阵渐变 -> halftone.',
+          'Only describe effects in your final explanation that you actually built with these parameters.',
           'counterpart "mirror" builds the left/right flipped version on the paired panel (front<->back) so both sides share the motif; "same" copies it unflipped.',
         ].join(' '),
         schema: GraphicSpecSchema,
@@ -476,6 +479,8 @@ export class JerseyDesignStateTools {
     );
 
     const tools = [getState, setVisualDesignSystem, setColor, addOverlay, generatePanelOverlay, addText, addPattern, addDecal, removeLayer, checkDesignRules];
+    // Without an image provider the Agent must build everything from vectors.
+    if (!this.imageGeneration.isEnabled()) tools.splice(tools.indexOf(generatePanelOverlay), 1);
     if (context.productType) tools.splice(3, 0, addGraphic as any);
     return tools;
   }

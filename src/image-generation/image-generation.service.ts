@@ -13,6 +13,18 @@ export class ImageGenerationService {
     private readonly comfyUiProvider: ComfyUiProvider,
   ) {}
 
+  private getProvider(): string {
+    return (process.env.IMAGE_GENERATION_PROVIDER || 'gemini').trim().toLowerCase();
+  }
+
+  /**
+   * IMAGE_GENERATION_PROVIDER=none (or off/skip) disables raster generation,
+   * e.g. on a laptop without ComfyUI. Callers should skip image steps.
+   */
+  isEnabled(): boolean {
+    return !['none', 'off', 'skip', 'disabled'].includes(this.getProvider());
+  }
+
   beginDesignRequest(): void {
     this.activeDesignRequests += 1;
     this.logger.log(`[Image Generation] Active design requests=${this.activeDesignRequests}`);
@@ -23,7 +35,7 @@ export class ImageGenerationService {
     this.logger.log(`[Image Generation] Design request finished; active=${this.activeDesignRequests}`);
     if (this.activeDesignRequests > 0) return;
 
-    const provider = (process.env.IMAGE_GENERATION_PROVIDER || 'gemini').toLowerCase();
+    const provider = this.getProvider();
     if (provider !== 'comfyui') return;
     await this.comfyUiProvider.releaseModelMemory();
   }
@@ -31,9 +43,13 @@ export class ImageGenerationService {
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
     const traceId = randomUUID().slice(0, 8);
     const startedAt = Date.now();
-    const provider = (
-      process.env.IMAGE_GENERATION_PROVIDER || 'gemini'
-    ).toLowerCase();
+    const provider = this.getProvider();
+    if (!this.isEnabled()) {
+      this.logger.warn(`[Image Generation][${traceId}] SKIPPED provider=${provider} (image generation disabled)`);
+      throw new ServiceUnavailableException(
+        `图片生成已关闭（IMAGE_GENERATION_PROVIDER=${provider}），该步骤已跳过。`,
+      );
+    }
     this.logger.log(`[Image Generation][${traceId}] START provider=${provider} aspectRatio=${aspectRatio} promptLength=${prompt.length}`);
 
     try {
@@ -47,7 +63,7 @@ export class ImageGenerationService {
           break;
         default:
           throw new ServiceUnavailableException(
-            `Unsupported IMAGE_GENERATION_PROVIDER "${provider}". Use "gemini" or "comfyui".`,
+            `Unsupported IMAGE_GENERATION_PROVIDER "${provider}". Use "gemini", "comfyui" or "none".`,
           );
       }
       this.logger.log(`[Image Generation][${traceId}] DONE provider=${provider} (${Date.now() - startedAt}ms)`);

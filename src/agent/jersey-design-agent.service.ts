@@ -26,7 +26,6 @@ import { GarmentDesignPlanSchema, type GarmentDesignPlan } from './schemas/garme
 import { z } from 'zod';
 import {
   REPAIRABLE_ISSUE_CODES,
-  autoFixDesignDocumentV2,
   formatDesignRuleIssues,
   validateDesignDocumentV2,
   type DesignRuleBoundary,
@@ -127,7 +126,7 @@ export class JerseyDesignAgent {
 
     if (toolName === 'add_graphic') {
       // Zhipu occasionally serializes numbers as strings.
-      for (const field of ['opacity', 'zIndex', 'width', 'taper', 'accentLines', 'count', 'angle', 'xStart', 'xEnd', 'height', 'gap', 'offset']) {
+      for (const field of ['opacity', 'zIndex', 'width', 'taper', 'accentLines', 'count', 'angle', 'xStart', 'xEnd', 'height', 'gap', 'offset', 'y', 'depth', 'curve', 'extent', 'steps', 'columns', 'rows', 'dotSize']) {
         const value = normalized[field];
         if (typeof value === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(value.trim())) {
           normalized[field] = Number(value);
@@ -1041,7 +1040,6 @@ export class JerseyDesignAgent {
     _initialDocument?: JerseyDesignDocument,
     _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
-    options: { requiredTexts?: string[] } = {},
   ): Promise<JerseyDesignAgentResult & {
     designDocument: JerseyDesignDocument;
     designDocumentV2: JerseyDesignDocumentV2;
@@ -1058,7 +1056,6 @@ export class JerseyDesignAgent {
 
     const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
     const ruleBoundary = (await this.getTemplateBoundary(productType)) as unknown as DesignRuleBoundary;
-    const requiredTexts = (options.requiredTexts || []).map((item) => item.trim()).filter(Boolean);
     const generatedAssets: GeneratedDesignAsset[] = [];
     const context = {
       getDocument: () => currentDocument,
@@ -1069,7 +1066,7 @@ export class JerseyDesignAgent {
       allowedPhysicalRegionIds,
       addGeneratedAsset: (asset: GeneratedDesignAsset) => generatedAssets.push(asset),
       productType: this.resolveProductType(productType),
-      ruleContext: { boundary: ruleBoundary, requiredTexts },
+      ruleContext: { boundary: ruleBoundary },
     };
     const tools = [
       ...this.boundaryTools.getLangChainTools(),
@@ -1218,8 +1215,8 @@ export class JerseyDesignAgent {
     }, { recursionLimit: MAX_MODEL_ROUNDS * 2 + 4 });
 
     // Deterministic quality gate: give the Agent exactly one chance to repair
-    // measurable problems (contrast, safe zones, palette, balance).
-    const firstReport = validateDesignDocumentV2(currentDocument, ruleBoundary, { requiredTexts });
+    // measurable surface-design problems (palette, balance, clutter).
+    const firstReport = validateDesignDocumentV2(currentDocument, ruleBoundary);
     const repairable = firstReport.issues.filter((issue) => REPAIRABLE_ISSUE_CODES.has(issue.code));
     this.logger.log(`[AI Design][${traceId}] design rules pass#1 score=${firstReport.score} issues=${firstReport.issues.length} repairable=${repairable.length}`);
     if (repairable.length && !budgetExhausted) {
@@ -1241,15 +1238,7 @@ export class JerseyDesignAgent {
       }
     }
 
-    const autoFix = autoFixDesignDocumentV2(currentDocument, ruleBoundary);
-    if (autoFix.fixes.length) {
-      context.setDocument(autoFix.document);
-      this.logger.log(`[AI Design][${traceId}] design rules auto-fixed ${autoFix.fixes.length}: ${autoFix.fixes.map((fix) => fix.description).join(' | ')}`);
-    }
-    const designRuleReport: DesignRuleReport = {
-      ...validateDesignDocumentV2(currentDocument, ruleBoundary, { requiredTexts }),
-      fixes: autoFix.fixes,
-    };
+    const designRuleReport: DesignRuleReport = validateDesignDocumentV2(currentDocument, ruleBoundary);
     this.logger.log(`[AI Design][${traceId}] design rules final score=${designRuleReport.score} issues=${designRuleReport.issues.length}`);
 
     const lastMessage = result.messages[result.messages.length - 1];

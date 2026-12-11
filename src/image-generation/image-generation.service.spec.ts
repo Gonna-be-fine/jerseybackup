@@ -52,4 +52,15 @@ describe('ImageGenerationService', () => {
       ServiceUnavailableException,
     );
   });
+
+  it('skips generation without calling any provider when set to none', async () => {
+    process.env.IMAGE_GENERATION_PROVIDER = 'none';
+
+    expect(service.isEnabled()).toBe(false);
+    await expect(service.generateImage('badge prompt', '1:1')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(gemini.generateImage).not.toHaveBeenCalled();
+    expect(comfyui.generateImage).not.toHaveBeenCalled();
+  });
 });

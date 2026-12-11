@@ -16,8 +16,23 @@ import { z } from 'zod';
 
 export type Point = { x: number; y: number };
 
-export const GRAPHIC_PRIMITIVES = ['sash', 'pinstripes', 'side-panel', 'hem-band'] as const;
+export const GRAPHIC_PRIMITIVES = [
+  'sash',
+  'pinstripes',
+  'side-panel',
+  'hem-band',
+  'chevron',
+  'shoulder-yoke',
+  'gradient-fade',
+  'halftone',
+] as const;
 export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
+
+/** Surface textures: they may sit under typography and are judged by contrast only. */
+export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone'];
+
+/** Halftone dots are one overlay each; keep a single graphic reasonable. */
+export const MAX_HALFTONE_DOTS = 60;
 
 export const GRAPHIC_ANCHORS = [
   'left-shoulder',
@@ -53,14 +68,16 @@ export const GraphicSpecSchema = z.object({
   to: z.enum(GRAPHIC_ANCHORS).optional().describe('sash end anchor (default right-hem).'),
   // shared size parameter
   width: z.number().min(0.003).max(0.6).optional()
-    .describe('sash band width / pinstripe line width / side-panel width, as a fraction of region width.'),
+    .describe('sash band width / pinstripe line width / side-panel width / chevron band thickness, as a fraction of region width.'),
   taper: z.number().min(-0.9).max(0.9).optional()
     .describe('sash: >0 narrows toward "to" (blade look). side-panel: >0 wider at hem.'),
-  accentLines: z.number().int().min(0).max(2).optional().describe('sash: thin parallel lines beside the band (0-2).'),
+  accentLines: z.number().int().min(0).max(2).optional()
+    .describe('sash / chevron: thin parallel accent lines in secondaryColor (0-2; defaults to 1 when secondaryColor is set). shoulder-yoke: 1 = thin trim line under the yoke edge (default when secondaryColor is set).'),
   // pinstripes
-  count: z.number().int().min(1).max(16).optional().describe('pinstripes line count / hem-band band count (max 3).'),
+  count: z.number().int().min(1).max(16).optional()
+    .describe('pinstripes line count / hem-band or chevron band count (max 3).'),
   angle: z.number().min(-40).max(40).optional()
-    .describe('Degrees. pinstripes: 0 = vertical. hem-band: 0 = horizontal.'),
+    .describe('Degrees. pinstripes: 0 = vertical. hem-band / gradient-fade / halftone: tilt, 0 = straight. chevron: arm angle from horizontal (default 22).'),
   xStart: z.number().min(0).max(1).optional().describe('pinstripes coverage start (default 0.04).'),
   xEnd: z.number().min(0).max(1).optional().describe('pinstripes coverage end (default 0.96).'),
   // side panel
@@ -69,8 +86,28 @@ export const GraphicSpecSchema = z.object({
   cut: z.enum(['straight', 'angled']).optional().describe('side-panel top edge: straight or a sharp diagonal cut.'),
   // hem band
   height: z.number().min(0.01).max(0.3).optional().describe('hem-band band height, fraction of region height.'),
-  gap: z.number().min(0).max(0.2).optional().describe('hem-band gap between bands, fraction of region height.'),
-  offset: z.number().min(0).max(0.5).optional().describe('hem-band distance from the hem, fraction of region height.'),
+  gap: z.number().min(0).max(0.2).optional().describe('hem-band / chevron gap between bands, fraction of region height.'),
+  offset: z.number().min(0).max(0.5).optional()
+    .describe('hem-band distance from the hem, fraction of region height. Default 0 = flush with the hem edge; values below 0.04 are snapped flush. Use >= 0.06 only for a stripe deliberately floating above the hem.'),
+  // chevron
+  y: z.number().min(0).max(1).optional().describe('chevron apex vertical position, fraction of region height (default 0.55).'),
+  direction: z.enum(['down', 'up']).optional().describe('chevron: V points down (default) or up.'),
+  // shoulder yoke
+  depth: z.number().min(0.05).max(0.7).optional()
+    .describe('shoulder-yoke lower edge height, fraction of region height (default just below the armpit).'),
+  edgeShape: z.enum(['flat', 'arc', 'v']).optional().describe('shoulder-yoke lower edge shape (default arc).'),
+  curve: z.number().min(-0.3).max(0.3).optional()
+    .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up).'),
+  // gradient fade / halftone
+  solidEdge: z.enum(['bottom', 'top', 'left', 'right']).optional()
+    .describe('gradient-fade / halftone: edge where the color is strongest (default bottom).'),
+  extent: z.number().min(0.1).max(1).optional()
+    .describe('gradient-fade / halftone: how far the effect reaches from solidEdge, fraction of the region (default 0.45).'),
+  steps: z.number().int().min(3).max(12).optional().describe('gradient-fade band count (default 7).'),
+  columns: z.number().int().min(3).max(12).optional().describe('halftone dots per row (default 9). columns x rows <= 60.'),
+  rows: z.number().int().min(2).max(8).optional().describe('halftone rows (default 5).'),
+  dotSize: z.number().min(0.01).max(0.1).optional()
+    .describe('halftone largest dot diameter, fraction of region width (default fills ~90% of the grid cell).'),
 });
 
 export type GraphicSpec = z.infer<typeof GraphicSpecSchema>;
@@ -99,6 +136,8 @@ export interface GraphicPolygon {
   points: Point[];
   fill: string;
   role: string;
+  /** Multiplier applied on top of spec.opacity (used by gradient steps). */
+  opacity?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +371,7 @@ function buildSash(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
     role: 'band',
   }];
 
-  const lines = spec.accentLines ?? 0;
+  const lines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
   if (lines > 0) {
     const thickness = Math.max(shape.width * 0.006, half * 0.12);
     const gap = Math.max(shape.width * 0.008, half * 0.3);
@@ -388,21 +427,25 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   const widthAt = (y: number) => wTop + (wBottom - wTop) * ((y - y0) / (1.02 - y0));
   // Angled cut: the inner edge starts lower, giving a sharp diagonal top.
   const innerStartY = angled ? Math.min(0.95, y0 + 0.12) : y0;
+  // Above the armpit the outline curves inward (armhole). Measuring the panel
+  // from that curve made the top bulge into a spike, so measure from the side
+  // seam just below the armpit; the region clip trims anything above it.
+  const seamAt = (y: number) => edgesAt(shape, Math.max(y, shape.armpitY + 0.005));
 
   const make = (side: 'left' | 'right'): GraphicPolygon => {
     const outer: Point[] = [];
     const inner: Point[] = [];
+    const sign = side === 'left' ? 1 : -1;
     for (const y of ys) {
-      const e = edgesAt(shape, y);
+      const e = seamAt(y);
       const edge = side === 'left' ? e.left : e.right;
-      const sign = side === 'left' ? 1 : -1;
       outer.push({ x: edge - sign * 0.05, y });
       if (y >= innerStartY - 1e-9) inner.push({ x: edge + sign * widthAt(y), y });
     }
     if (angled) {
-      const e = edgesAt(shape, innerStartY);
+      const e = seamAt(innerStartY);
       const edge = side === 'left' ? e.left : e.right;
-      inner.unshift({ x: edge + (side === 'left' ? 1 : -1) * widthAt(innerStartY), y: innerStartY });
+      inner.unshift({ x: edge + sign * widthAt(innerStartY), y: innerStartY });
     }
     return { points: [...outer, ...inner.reverse()], fill: spec.color, role: `${side}-panel` };
   };
@@ -416,40 +459,211 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
 
 function buildHemBands(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
   const count = Math.min(3, spec.count ?? 1);
-  const height = spec.height ?? 0.05;
+  // Models sometimes pass the band thickness as `width`.
+  const height = spec.height ?? (spec.width !== undefined && spec.width <= 0.3 ? spec.width : 0.05);
   const gap = spec.gap ?? 0.025;
-  const offset = spec.offset ?? 0.03;
+  // Default: sit flush on the hem. A floating band leaves a strip of base color below it.
+  // A gap of a few percent reads as a misplacement, so small offsets snap flush.
+  const offset = spec.offset ?? 0;
+  const flush = offset < 0.04;
   const rad = ((spec.angle ?? 0) * Math.PI) / 180;
   const dir = { x: Math.cos(rad), y: -Math.sin(rad) }; // positive angle rises to the right
   const polygons: GraphicPolygon[] = [];
   for (let i = 0; i < count; i += 1) {
-    const bottom = shape.hemY - offset - i * (height + gap);
-    const centerY = bottom - height / 2;
+    const baseOffset = flush ? 0 : offset;
+    let bottom = shape.hemY - baseOffset - i * (height + gap);
+    const top = bottom - height;
+    // The band touching the hem extends past it; the region clip gives a clean edge.
+    if (flush && i === 0) bottom = 1.06;
+    const centerY = (top + bottom) / 2;
     const center = { x: shape.width * 0.5, y: centerY * shape.height };
     const a = sub(center, mul(dir, shape.width * 0.9));
     const b = add(center, mul(dir, shape.width * 0.9));
-    const half = (height * shape.height) / 2;
+    const half = ((bottom - top) * shape.height) / 2;
     polygons.push({ points: band(a, b, half, half).map((p) => fromPx(shape, p)), fill: spec.color, role: 'band' });
   }
   return polygons;
 }
 
+function buildChevrons(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const count = Math.min(3, spec.count ?? 1);
+  const thick = (spec.width ?? 0.05) * shape.width;
+  const gap = (spec.gap ?? 0.025) * shape.height;
+  const rad = (Math.min(40, Math.max(8, Math.abs(spec.angle ?? 22))) * Math.PI) / 180;
+  // down: apex is the lowest point; up: apex is the highest point.
+  const sign = spec.direction === 'up' ? -1 : 1;
+  const apexY = (spec.y ?? 0.55) * shape.height;
+  const cx = shape.width / 2;
+  const reach = shape.width * 0.62; // past both side seams; the outline clips it
+  const rise = Math.tan(rad) * reach;
+  const vThick = thick / Math.cos(rad); // constant perpendicular thickness
+  // A V band whose apex sits at ay and extends away from the apex by vt.
+  const vBand = (ay: number, vt: number): V[] => [
+    { x: cx - reach, y: ay - sign * rise },
+    { x: cx, y: ay },
+    { x: cx + reach, y: ay - sign * rise },
+    { x: cx + reach, y: ay - sign * (rise + vt) },
+    { x: cx, y: ay - sign * vt },
+    { x: cx - reach, y: ay - sign * (rise + vt) },
+  ];
+  const polygons: GraphicPolygon[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const ay = apexY - sign * i * (vThick + gap);
+    polygons.push({ points: vBand(ay, vThick).map((p) => fromPx(shape, p)), fill: spec.color, role: 'chevron' });
+  }
+  const lines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
+  if (lines > 0) {
+    const lineT = Math.max(shape.width * 0.006, thick * 0.25) / Math.cos(rad);
+    const lineGap = Math.max(shape.height * 0.008, vThick * 0.35);
+    const accent = spec.secondaryColor || spec.color;
+    // 1st line follows the apex side, 2nd line the far side of the stack.
+    polygons.push({
+      points: vBand(apexY + sign * (lineGap + lineT), lineT).map((p) => fromPx(shape, p)),
+      fill: accent,
+      role: 'chevron-accent',
+    });
+    if (lines > 1) {
+      const farEdge = apexY - sign * ((count - 1) * (vThick + gap) + vThick);
+      polygons.push({
+        points: vBand(farEdge - sign * lineGap, lineT).map((p) => fromPx(shape, p)),
+        fill: accent,
+        role: 'chevron-accent',
+      });
+    }
+  }
+  return polygons;
+}
+
+function buildShoulderYoke(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const depth = spec.depth ?? Math.min(0.6, shape.armpitY + 0.06);
+  const edge = spec.edgeShape || 'arc';
+  const curve = edge === 'flat' ? 0 : spec.curve ?? 0.08;
+  const n = 12;
+  const edgeAt = (x: number) => {
+    const t = (x - 0.5) / 0.55; // -1..1 across the panel
+    const drop = edge === 'v' ? curve * (1 - Math.abs(t)) : curve * (1 - t * t);
+    return depth + drop;
+  };
+  const xs: number[] = [];
+  for (let i = 0; i <= n; i += 1) xs.push(1.05 - (1.1 * i) / n);
+  if (edge === 'v' && !xs.includes(0.5)) xs.splice(n / 2, 1, 0.5);
+
+  const polygons: GraphicPolygon[] = [{
+    points: [{ x: -0.05, y: -0.05 }, { x: 1.05, y: -0.05 }, ...xs.map((x) => ({ x, y: edgeAt(x) }))],
+    fill: spec.color,
+    role: 'yoke',
+  }];
+  if ((spec.accentLines ?? (spec.secondaryColor ? 1 : 0)) > 0) {
+    const gap = 0.012;
+    const thickness = 0.012;
+    const upper = xs.map((x) => ({ x, y: edgeAt(x) + gap }));
+    const lower = [...xs].reverse().map((x) => ({ x, y: edgeAt(x) + gap + thickness }));
+    polygons.push({ points: [...upper, ...lower], fill: spec.secondaryColor || spec.color, role: 'yoke-trim' });
+  }
+  return polygons;
+}
+
+/** Axis frame for effects that grow from one panel edge (pixels). */
+function edgeFrame(shape: RegionShape, solidEdge: GraphicSpec['solidEdge'], angleDeg = 0) {
+  const W = shape.width;
+  const H = shape.height;
+  let origin: V;
+  let axis: V;
+  let full: number;
+  let across: number;
+  switch (solidEdge) {
+    case 'top': origin = { x: W / 2, y: 0 }; axis = { x: 0, y: 1 }; full = H; across = W; break;
+    case 'left': origin = { x: 0, y: H / 2 }; axis = { x: 1, y: 0 }; full = W; across = H; break;
+    case 'right': origin = { x: W, y: H / 2 }; axis = { x: -1, y: 0 }; full = W; across = H; break;
+    default: origin = { x: W / 2, y: H }; axis = { x: 0, y: -1 }; full = H; across = W;
+  }
+  const r = (angleDeg * Math.PI) / 180;
+  axis = { x: axis.x * Math.cos(r) - axis.y * Math.sin(r), y: axis.x * Math.sin(r) + axis.y * Math.cos(r) };
+  const perp = { x: -axis.y, y: axis.x };
+  return { origin, axis, perp, full, across };
+}
+
+function buildGradientFade(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const steps = spec.steps ?? 7;
+  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, spec.angle ?? 0);
+  const length = (spec.extent ?? 0.45) * full;
+  const bandLength = length / steps;
+  const polygons: GraphicPolygon[] = [];
+  for (let i = 0; i < steps; i += 1) {
+    // The first band also covers a little outside the solid edge.
+    const start = i === 0 ? -0.05 * full : bandLength * i;
+    const end = bandLength * (i + 1);
+    const centre = add(origin, mul(axis, (start + end) / 2));
+    const a = sub(centre, mul(perp, across));
+    const b = add(centre, mul(perp, across));
+    const half = (end - start) / 2;
+    polygons.push({
+      points: band(a, b, half, half).map((p) => fromPx(shape, p)),
+      fill: spec.color,
+      role: 'fade-step',
+      opacity: 1 - i / steps,
+    });
+  }
+  return polygons;
+}
+
+function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const columns = spec.columns ?? 9;
+  const rows = spec.rows ?? 5;
+  if (columns * rows > MAX_HALFTONE_DOTS) {
+    throw new Error(`halftone columns x rows = ${columns * rows} exceeds ${MAX_HALFTONE_DOTS}; reduce columns or rows.`);
+  }
+  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, spec.angle ?? 0);
+  const length = (spec.extent ?? 0.45) * full;
+  const rowStep = length / rows;
+  const colStep = across / columns;
+  const maxDiameter = spec.dotSize ? spec.dotSize * shape.width : Math.min(rowStep, colStep) * 0.9;
+  const polygons: GraphicPolygon[] = [];
+  for (let r = 0; r < rows; r += 1) {
+    const diameter = maxDiameter * (1 - r / rows);
+    if (diameter < maxDiameter * 0.18) continue;
+    const stagger = r % 2 ? colStep / 2 : 0;
+    for (let c = 0; c < columns; c += 1) {
+      const offset = -across / 2 + colStep * (c + 0.5) + stagger;
+      if (offset > across / 2) continue;
+      const centre = add(add(origin, mul(axis, rowStep * (r + 0.5))), mul(perp, offset));
+      const points: V[] = [];
+      for (let k = 0; k < 8; k += 1) {
+        const t = (Math.PI * 2 * k) / 8 + Math.PI / 8;
+        points.push({ x: centre.x + (Math.cos(t) * diameter) / 2, y: centre.y + (Math.sin(t) * diameter) / 2 });
+      }
+      polygons.push({ points: points.map((p) => fromPx(shape, p)), fill: spec.color, role: 'dot' });
+    }
+  }
+  return polygons;
+}
+
 const DEFAULT_Z: Record<GraphicPrimitive, number> = {
+  'gradient-fade': 0,
   pinstripes: 1,
+  halftone: 1,
   'side-panel': 2,
-  'hem-band': 2,
-  sash: 3,
+  'hem-band': 3,
+  'shoulder-yoke': 2,
+  chevron: 4,
+  sash: 4,
+};
+
+const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape) => GraphicPolygon[]> = {
+  sash: buildSash,
+  pinstripes: buildPinstripes,
+  'side-panel': buildSidePanels,
+  'hem-band': buildHemBands,
+  chevron: buildChevrons,
+  'shoulder-yoke': buildShoulderYoke,
+  'gradient-fade': buildGradientFade,
+  halftone: buildHalftone,
 };
 
 export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
-  const raw = spec.primitive === 'sash'
-    ? buildSash(spec, shape)
-    : spec.primitive === 'pinstripes'
-      ? buildPinstripes(spec, shape)
-      : spec.primitive === 'side-panel'
-        ? buildSidePanels(spec, shape)
-        : buildHemBands(spec, shape);
+  const raw = BUILDERS[spec.primitive](spec, shape);
   return raw.flatMap((polygon) => {
+    if ((polygon.opacity ?? 1) * (spec.opacity ?? 1) < 0.03) return [];
     const points = finalizePolygon(polygon.points);
     return points ? [{ ...polygon, points }] : [];
   });
@@ -470,7 +684,7 @@ export function buildGraphicOverlays(spec: GraphicSpec, shape: RegionShape, suff
     fill: polygon.fill,
     strokeWidth: 0,
     rotation: 0,
-    opacity: spec.opacity ?? 1,
+    opacity: Math.round((spec.opacity ?? 1) * (polygon.opacity ?? 1) * 1000) / 1000,
     zIndex,
   }));
 }
@@ -490,6 +704,7 @@ export function mirrorGraphicSpec(spec: GraphicSpec): GraphicSpec {
     to: flip(spec.to || 'right-hem'),
     angle: spec.angle === undefined ? undefined : -spec.angle,
     sides: spec.sides === 'left' ? 'right' : spec.sides === 'right' ? 'left' : spec.sides,
+    solidEdge: spec.solidEdge === 'left' ? 'right' : spec.solidEdge === 'right' ? 'left' : spec.solidEdge,
     xStart: hasRange ? 1 - (spec.xEnd ?? 0.96) : undefined,
     xEnd: hasRange ? 1 - (spec.xStart ?? 0.04) : undefined,
   };
@@ -522,3 +737,6 @@ function pointInPolygon(x: number, y: number, polygon: Point[]): boolean {
   }
   return inside;
 }
+
+
+

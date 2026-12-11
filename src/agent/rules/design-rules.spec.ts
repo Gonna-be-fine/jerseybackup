@@ -1,6 +1,5 @@
 import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v2.schema';
 import {
-  autoFixDesignDocumentV2,
   clusterHues,
   contrastRatio,
   validateDesignDocumentV2,
@@ -14,18 +13,11 @@ const boundary: DesignRuleBoundary = {
   ],
 };
 
-const text = (overrides: Partial<JerseyDesignDocumentV2['layers']['texts'][number]> = {}) => ({
-  id: 'team-name',
-  text: 'SHARKS',
-  targetPathId: 'TEAM_NAME' as const,
-  targetRegion: 'FRONT_BODY' as const,
-  x: 0.5,
-  y: 0.3,
-  fill: '#FFFFFF',
-  fontSize: 80,
-  isCurved: false,
-  curveValue: 0,
-  ...overrides,
+const shape = (id: string, regionId: string, fill: string, groupId?: string) => ({
+  id, groupId, type: 'shape' as const, shape: 'polygon' as const, regionId,
+  position: { x: 0, y: 0, width: 1, height: 1 },
+  points: [{ x: 0, y: 0 }, { x: 0.3, y: 0 }, { x: 0.3, y: 1 }, { x: 0, y: 1 }],
+  fill, strokeWidth: 0, rotation: 0, opacity: 1, zIndex: 0,
 });
 
 const baseDoc = (overrides: Partial<JerseyDesignDocumentV2['layers']> = {}): JerseyDesignDocumentV2 => ({
@@ -66,59 +58,33 @@ describe('design rules', () => {
     expect(clusterHues(['#FF0000', '#E01010', '#0000FF', '#FFFFFF', '#111111'])).toHaveLength(2);
   });
 
-  it('flags low-contrast text and auto-fixes it with a palette color', () => {
-    const doc = baseDoc({ texts: [text({ fill: '#102540' })] });
-    const report = validateDesignDocumentV2(doc, boundary);
-    expect(report.issues.map((i) => i.code)).toContain('TEXT_LOW_CONTRAST');
-    expect(report.passed).toBe(false);
-
-    const { document, fixes } = autoFixDesignDocumentV2(doc, boundary);
-    expect(fixes).toHaveLength(1);
-    expect(document.layers.texts[0].fill).toBe('#D4AF37');
-    expect(validateDesignDocumentV2(document, boundary).issues.map((i) => i.code)).not.toContain('TEXT_LOW_CONTRAST');
-  });
-
-  it('detects a sash edge cutting through the number', () => {
-    const doc = baseDoc({
-      overlays: [{
-        id: 'sash', type: 'shape', shape: 'polygon', regionId: 'FRONT_BODY',
-        position: { x: 0, y: 0, width: 1, height: 1 },
-        points: [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 1 }, { x: 0, y: 1 }],
-        fill: '#D4AF37', strokeWidth: 0, rotation: 0, opacity: 1, zIndex: 0,
-      }],
-      texts: [text({ id: 'num', text: '23', targetPathId: 'NUMBER_FRONT', y: 0.55, fontSize: 300 })],
-    });
+  it('reports palette drift and a missing base color', () => {
+    const doc = baseDoc({ colorControls: { FRONT_BODY: '#0B1F3A', LEFT_SLEEVE: '#E11D48' } });
     const codes = validateDesignDocumentV2(doc, boundary).issues.map((i) => i.code);
-    expect(codes).toContain('TEXT_CROSSED_BY_GRAPHIC');
-    expect(codes).toContain('FRONT_BACK_DISCONNECTED');
-  });
-
-  it('reports missing required text and palette drift', () => {
-    const doc = baseDoc({ colorControls: { FRONT_BODY: '#0B1F3A', BACK_BODY: '#E11D48' } });
-    const codes = validateDesignDocumentV2(doc, boundary, { requiredTexts: ['高一2班'] }).issues.map((i) => i.code);
-    expect(codes).toContain('REQUIRED_TEXT_MISSING');
     expect(codes).toContain('PALETTE_DRIFT');
+    expect(codes).toContain('BASE_COLOR_MISSING');
   });
 
-  it('passes a clean design', () => {
-    const doc = baseDoc({ texts: [text()] });
-    const report = validateDesignDocumentV2(doc, boundary, { requiredTexts: ['SHARKS'] });
-    expect(report.passed).toBe(true);
-    expect(report.issues).toHaveLength(0);
+  it('reports a motif that exists on only one side', () => {
+    const doc = baseDoc({ overlays: [shape('sash', 'FRONT_BODY', '#D4AF37')] });
+    expect(validateDesignDocumentV2(doc, boundary).issues.map((i) => i.code)).toContain('FRONT_BACK_DISCONNECTED');
   });
 
-  it('flags a crest sitting on the team name', () => {
-    const withSlot = { ...boundary, imageSlots: [{ id: 'LOGO_TEAM', bounds: { x: 300, y: 280, width: 400, height: 160 } }] };
+  it('counts a parametric graphic as one element', () => {
+    const stripes = Array.from({ length: 9 }, (_, i) => shape(`pins-${i}`, 'FRONT_BODY', '#D4AF37', 'pins'));
+    const back = Array.from({ length: 9 }, (_, i) => shape(`pins-b${i}`, 'BACK_BODY', '#D4AF37', 'pins'));
+    const doc = baseDoc({ overlays: [...stripes, ...back] });
+    expect(validateDesignDocumentV2(doc, boundary).issues.map((i) => i.code)).not.toContain('REGION_CLUTTERED');
+  });
+
+  it('ignores text completely', () => {
     const doc = baseDoc({
-      texts: [text({ y: 0.3 })],
-      decals: [{ id: 'crest', role: 'team crest', targetSlotId: 'LOGO_TEAM', designIdea: 'x', imagenPrompt: 'x', scale: 1, removeBackground: false }],
+      texts: [{
+        id: 'team', text: 'SHARKS', targetPathId: 'TEAM_NAME', targetRegion: 'FRONT_BODY',
+        x: 0.5, y: 0.3, fill: '#0B1F3A', fontSize: 80, isCurved: false, curveValue: 0,
+      }],
     });
-    expect(validateDesignDocumentV2(doc, withSlot).issues.map((i) => i.code)).toContain('DECAL_OVER_TEXT');
-  });
-
-  it('passes a clean design (no decals)', () => {
-    const doc = baseDoc({ texts: [text()] });
-    const report = validateDesignDocumentV2(doc, boundary, { requiredTexts: ['SHARKS'] });
+    const report = validateDesignDocumentV2(doc, boundary);
     expect(report.passed).toBe(true);
     expect(report.issues).toHaveLength(0);
   });
