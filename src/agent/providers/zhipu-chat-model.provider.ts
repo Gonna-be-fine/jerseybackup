@@ -2,6 +2,7 @@ import {
   Injectable,
   OnModuleDestroy,
   ServiceUnavailableException,
+  Logger,
 } from '@nestjs/common';
 import { ChatOpenAI } from '@langchain/openai';
 import { Agent, fetch as undiciFetch } from 'undici';
@@ -22,6 +23,8 @@ const REASONING_EFFORT =
  */
 @Injectable()
 export class ZhipuChatModelProvider implements OnModuleDestroy {
+  private readonly logger = new Logger(ZhipuChatModelProvider.name);
+
   /**
    * Keep Undici's transport timeouts slightly above the OpenAI SDK timeout.
    * The same dispatcher is reused by all model instances created by this
@@ -39,14 +42,49 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
    * types here; the actual request is still handled by Undici and uses the
    * dispatcher supplied through fetchOptions.
    */
-  private readonly fetchWithDispatcher: typeof fetch = (input, init) =>
-    undiciFetch(
+  private readonly fetchWithDispatcher: typeof fetch = async (input, init) => {
+    // Inspect only the outgoing tool schema, never prompts, messages, or API keys.
+    const requestBody = init?.body;
+    if (typeof requestBody === 'string') {
+      try {
+        const payload = JSON.parse(requestBody);
+        if (Array.isArray(payload.tools)) {
+          const toolNames = payload.tools
+            .map((tool: any) => tool?.function?.name || tool?.name)
+            .filter(Boolean);
+          const panelOverlaySchema = payload.tools.find(
+            (tool: any) => tool?.function?.name === 'add_panel_overlay',
+          );
+          this.logger.log(
+            `[Zhipu HTTP] outgoing tool names=${toolNames.join(', ')}`,
+          );
+          if (panelOverlaySchema) {
+            this.logger.log(
+              `[Zhipu HTTP] outgoing add_panel_overlay schema=${JSON.stringify(panelOverlaySchema)}`,
+            );
+          } else {
+            this.logger.warn('[Zhipu HTTP] add_panel_overlay is not present in outgoing tools.');
+          }
+        }
+      } catch (error) {
+        this.logger.warn(
+          `[Zhipu HTTP] Could not inspect outgoing tool schema: ${error instanceof Error ? error.message : String(error)}; bodyType=${typeof requestBody}`,
+        );
+      }
+    } else {
+      this.logger.warn(
+        `[Zhipu HTTP] Request body is not a string; outgoing tool schema not inspected (bodyType=${typeof requestBody}).`,
+      );
+    }
+
+    return undiciFetch(
       input as unknown as Parameters<typeof undiciFetch>[0],
       {
         ...(init ?? {}),
         dispatcher: this.dispatcher,
       } as Parameters<typeof undiciFetch>[1],
     ) as unknown as ReturnType<typeof fetch>;
+  };
 
   async onModuleDestroy() {
     await this.dispatcher.close();
