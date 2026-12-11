@@ -1,23 +1,27 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsIn, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class AiPanelImageDto {
   @ApiProperty({
-    description: '要生成的球衣图案素材描述。只生成矩形画布内的独立 2D 印花图案；禁止生成球衣、服装板片轮廓、缝线、裁片边框、模特、文字或产品效果图。',
+    description: '要生成的独立 2D 印花图案描述，不包含服装或产品效果图。',
     maxLength: 1000,
-    example: 'flat 2D electric blue and silver angular speed graphics, abstract full-bleed artwork, dark navy accents, no garment shape or panel outline',
+    example: 'flat 2D electric blue and silver angular speed graphics, abstract full-bleed artwork',
   })
   @IsString()
   @MaxLength(1000)
   prompt: string;
 
   @ApiProperty({
-    description: '要裁剪应用的现有模板板片 ID。',
-    enum: ['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'],
+    description: '现有模板中的物理区域 ID。后端会根据真实模板校验区域及边界。',
     example: 'FRONT_BODY',
+    maxLength: 80,
   })
   @IsString()
-  @IsIn(['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'])
+  @MaxLength(80)
   targetRegion: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  productType?: string;
 }
