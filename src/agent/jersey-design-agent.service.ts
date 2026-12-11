@@ -1010,10 +1010,10 @@ export class JerseyDesignAgent {
     const v2 = this.designState.parseDocumentV2(currentDocument);
     const legacyPanelImages = v2.layers.overlays
       .filter((item) => item.type === 'image' || item.type === 'svg')
-      .filter((item) => ['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'].includes(item.regionId))
+      .filter((item) => ['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE', 'COLLAR'].includes(item.regionId))
       .map((item) => ({
         id: item.id,
-        regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
+        regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE' | 'COLLAR',
         assetUrl: item.asset.url,
         prompt: '',
         fit: item.type === 'image' && item.fit === 'contain' ? 'contain' as const : 'cover' as const,
@@ -1029,6 +1029,9 @@ export class JerseyDesignAgent {
         regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'COLLAR' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',
         fill: item.fill,
         description: item.description || 'Editable vector overlay',
+        opacity: item.opacity,
+        rotation: item.rotation,
+        zIndex: item.zIndex,
         points: item.points,
       }];
     });
