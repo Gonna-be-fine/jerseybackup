@@ -800,7 +800,7 @@ export class AiService {
       // The backend owns template geometry and generation sizing. The client
       // only identifies the semantic region; never trust a client-supplied ratio.
       const template = await this.traceStep(String(task.id), 'read target panel boundary', () =>
-        this.jerseyDesignAgent.getTemplateBoundary('jersey'),
+        this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
       );
       const targetPanel = template.garmentRegions.find(
         (region) => region.id === dto.targetRegion,
