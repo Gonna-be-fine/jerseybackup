@@ -1376,7 +1376,10 @@ export class AiService {
     // Generate independent rectangular artwork assets only after the editable
     // text/color/decal layers are ready. Geometry remains owned by the SVG template.
     result.additionalCostPoints = 0;
-    if (this.hasZhipuKey()) {
+    if (result.designDocumentV2) {
+      result.panelImages = result.designDocument?.layers?.panelImages || [];
+      result.panelArtwork = { status: result.panelImages.length ? 'ready' : 'managed_by_agent' };
+    } else if (this.hasZhipuKey()) {
       try {
         const template = await this.traceStep(taskId, 'read panel artwork template regions', () =>
           this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
@@ -1509,20 +1512,14 @@ export class AiService {
 
     try {
       const customerRequest = 'Customer design request:\n' + dto.prompt;
-      const designPlan = await this.traceStep(traceId, 'design blueprint / Zhipu', () => this.jerseyDesignAgent.generateDesignPlan(customerRequest, traceId));
-      const agentResult = await this.traceStep(traceId, 'design execution / Agent', () =>
+      const agentResult = await this.traceStep(traceId, 'design execution / Agent v2', () =>
         this.jerseyDesignAgent.generateDesignDocument(
-        systemPrompt,
-        [
+          systemPrompt,
           customerRequest,
-          '',
-          'APPROVED STRUCTURED DESIGN BLUEPRINT — this is the shared visual contract. Follow it for every color, text, overlay, pattern and decal decision:',
-          JSON.stringify(designPlan, null, 2),
-        ].join('\n'),
-        productType,
-        undefined,
-        physicalRegionIds.length ? physicalRegionIds : undefined,
-        traceId,
+          productType,
+          undefined,
+          physicalRegionIds.length ? physicalRegionIds : undefined,
+          traceId,
         ),
       );
       const combinedAgentResult = agentResult;
@@ -1543,7 +1540,6 @@ export class AiService {
         metadata: {
           ...finalDocument.metadata,
           explanation: finalDocument.metadata.explanation || combinedAgentResult.text,
-          designBlueprint: designPlan,
         },
       });
 
@@ -1556,7 +1552,6 @@ export class AiService {
         regionLayers: designDocument.layers.regionLayers,
         panelOverlays: designDocument.layers.panelOverlays,
         explanation: designDocument.metadata.explanation || combinedAgentResult.text,
-        designBlueprint: designPlan,
         designDocument,
         designDocumentV2: agentResult.designDocumentV2,
         _actualRegionIds: Array.from(actualRegionIds),
