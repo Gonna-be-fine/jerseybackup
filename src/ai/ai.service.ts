@@ -1491,10 +1491,10 @@ export class AiService {
       '',
       '# Tool rules',
       '- set_region_color: every solid fill, including COLLAR and sleeves. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',
-      '- add_graphic: the default for sashes, diagonal cuts, stripes, side panels, hem bands, chevrons, shoulder yokes, gradient fades and halftone dots. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
+      '- add_graphic: the default for sashes, diagonal cuts, stripes, side panels, hem bands, chevrons, shoulder yokes, single-color gradient fades and halftone dots. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
       '- add_panel_overlay: only for an unusual vector shape that add_graphic cannot express, a template-shape, or an existing SVG/image asset. Avoid hand-written polygons when a primitive fits.',
       this.imageGenerationService.isEnabled()
-        ? '- generate_panel_overlay: only for complex non-repeating artwork that vectors cannot express. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.'
+        ? '- generate_panel_overlay: for complex non-repeating artwork that vectors cannot express, including multi-color / rainbow gradients (彩色渐变) on a panel. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.'
         : '- Image generation is disabled in this environment: there is no generate_panel_overlay tool. Build the whole design with colors, add_graphic, vector overlays and patterns.',
       '- add_pattern: only for genuinely repeating textures. Prefer a fitting preset; use generated_svg only when needed. Presets: ' + JSON.stringify(availablePatterns) + '.',
       '- Use add_text for team names and numbers. targetPathId describes text purpose only. Set targetRegion to FRONT_BODY for TEAM_NAME/NUMBER_FRONT, and BACK_BODY for PLAYER_NAME/NUMBER_BACK. x/y are normalized center coordinates inside that real body region bounding box (0..1). Inspect FRONT_BODY/BACK_BODY bounds from get_jersey_boundary first. Never position text using text-path bounds or whole-canvas ratios.',
