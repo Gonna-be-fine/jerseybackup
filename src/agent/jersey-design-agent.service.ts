@@ -75,7 +75,7 @@ export class JerseyDesignAgent {
     };
 
     const parseNumericString = (value: unknown): unknown => {
-      if (typeof value !== 'string' || !/^-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?$/i.test(value.trim())) {
+      if (typeof value !== 'string' || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) {
         return value;
       }
       const parsed = Number(value);
