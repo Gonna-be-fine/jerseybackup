@@ -1148,7 +1148,8 @@ export class AiService {
         );
         generatedPanelAssetUrls.set(asset.id, assetUrl);
       } catch (error) {
-        this.logger.warn(`[AI Design][${taskId}] Could not persist generated panel asset ${asset.id}: ${this.getErrorMessage(error)}`);
+        this.logger.error(`[AI Design][${taskId}] Could not persist generated panel asset ${asset.id}: ${this.getErrorMessage(error)}`);
+        throw error;
       }
     }
     const resolveGeneratedAssetUrl = (url: string) => {
@@ -1183,21 +1184,8 @@ export class AiService {
       ? new Set<string>(result._actualRegionIds)
       : new Set<string>();
 
-    // The deterministic fallback path still validates its color keys against
-    // the real template, even when no LLM API key is configured.
     if (!actualRegionIds.size) {
-      try {
-        actualRegionIds = new Set(
-          await this.jerseyDesignAgent.getTemplateRegionIds(
-            dto.productType || 'sportswear',
-          ),
-        );
-      } catch (error) {
-        this.logger.warn(
-          `Could not inspect fallback template regions: ${this.getErrorMessage(error)}`,
-        );
-        actualRegionIds = new Set(Object.keys(result.jerseyColors || {}));
-      }
+      throw new Error('V2 Agent result is missing the physical region IDs required for template validation.');
     }
     delete result._actualRegionIds;
 
@@ -1303,12 +1291,8 @@ export class AiService {
           status: 'completed',
         });
       } catch (error) {
-        this.logger.warn(`[AI Design][${taskId}] decal image failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
-        generatedDecals.push({
-          ...positionedDecal,
-          status: 'failed',
-          generationError: this.getErrorMessage(error),
-        });
+        this.logger.error(`[AI Design][${taskId}] decal image generation failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
+        throw error;
       }
     }
     result.decals = generatedDecals;
@@ -1859,24 +1843,10 @@ Critical icon placement rule: every logo, crest, badge, emblem, and decorative i
           normalized.generationAttempts = generated.attempts;
           normalized.validation = generated.validation;
         } catch (error) {
-          this.logger.warn(
-            `[${traceId}] Pattern SVG generation failed, trying preset fallback: ${this.getErrorMessage(error)}`,
+          this.logger.error(
+            `[${traceId}] Pattern SVG generation failed: ${this.getErrorMessage(error)}`,
           );
-          const fallbackPreset = this.findBestPatternPreset(
-            availablePatterns,
-            normalized.patternId,
-            normalized.libraryKeyword,
-            normalized.brief,
-          );
-          if (fallbackPreset?.url) {
-            normalized.source = 'preset';
-            normalized.patternId = fallbackPreset.id;
-            normalized.name = fallbackPreset.name;
-            normalized.category = fallbackPreset.category;
-            normalized.url = fallbackPreset.url;
-          } else {
-            normalized.generationError = this.getErrorMessage(error);
-          }
+          throw error;
         }
       }
 
