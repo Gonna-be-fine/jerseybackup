@@ -1527,6 +1527,7 @@ export class AiService {
       const mutationToolNames = new Set([
         'set_region_color',
         'add_panel_overlay',
+        'generate_panel_overlay',
         'add_text',
         'add_pattern',
         'add_decal',
