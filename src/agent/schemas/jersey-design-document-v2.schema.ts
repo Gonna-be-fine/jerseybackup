@@ -62,6 +62,28 @@ export const PanelOverlayV2Schema = z.discriminatedUnion('type', [
   TemplateShapeOverlaySchema,
 ]);
 
+export const VisualDesignSystemSchema = z.object({
+  styleDirection: z.string().min(3).max(120),
+  designIntent: z.string().min(10).max(500),
+  palette: z.array(z.object({
+    color: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
+    role: z.string().min(2).max(80),
+  })).min(2).max(6),
+  visualMotifs: z.array(z.object({
+    id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+    description: z.string().min(3).max(240),
+    colors: z.array(z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)).max(4).default([]),
+    frontExpression: z.string().min(3).max(240),
+    backExpression: z.string().min(3).max(240),
+    sleeveExpression: z.string().max(180).optional(),
+  })).min(1).max(6),
+  frontBackRelationship: z.string().min(10).max(400),
+  typographyDirection: z.string().min(3).max(180),
+  notes: z.array(z.string().min(3).max(180)).max(8).default([]),
+});
+
+export type VisualDesignSystem = z.infer<typeof VisualDesignSystemSchema>;
+
 export const JerseyDesignDocumentV2Schema = z.object({
   schemaVersion: z.literal(2),
   template: z.object({
@@ -75,6 +97,7 @@ export const JerseyDesignDocumentV2Schema = z.object({
     }),
   }),
   coordinateSpace: z.literal('region-normalized'),
+  visualDesignSystem: VisualDesignSystemSchema.optional(),
   layers: z.object({
     colorControls: z.record(z.string(), z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)),
     overlays: z.array(PanelOverlayV2Schema).max(100).default([]),
