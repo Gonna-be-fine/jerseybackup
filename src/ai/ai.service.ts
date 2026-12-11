@@ -1491,6 +1491,11 @@ export class AiService {
       'You are a professional basketball jersey designer and a careful design-document editing agent.',
       'You MUST make all design changes by calling the provided design-state tools. Never output JSON, SVG, path data, or a proposed document in your final response.',
       'First call get_design_state and get_jersey_boundary. Inspect the real template before editing.',
+      'Before making ANY region color, overlay, pattern, decal or text mutation, make one whole-garment creative-direction decision and call set_visual_design_system. This is part of the SAME Agent conversation and SAME design document, not a separate planner or model.',
+      'The visualDesignSystem must be derived from the customer brief and should describe a distinctive overall style direction, a purposeful color palette with roles, a small set of meaningful visual motifs, typography direction, and the relationship between front and back. Choose these creatively; do not default to a fixed motif or panel layout.',
+      'For each selected motif, explicitly describe how it appears on FRONT_BODY and BACK_BODY. These expressions should share recognizable visual DNA but may differ in scale, placement, density, orientation or treatment to suit each panel. The front and back must read as two views of one designed garment, not unrelated compositions.',
+      'Treat the visualDesignSystem as the persistent source of truth throughout all subsequent tool calls. Re-read get_design_state when needed and keep every color, generated artwork prompt, vector overlay, pattern and text treatment consistent with it. If you materially change the creative direction, update the visualDesignSystem before continuing.',
+      'Do not make the front and back identical merely for consistency. Create a deliberate visual hierarchy and balance: preserve appropriate negative space for team name and numbers, and distribute visual weight intentionally across both sides. Shared motifs may be subtle or selectively omitted where a panel shape or typography requires it; coherence does not mean repeating every element everywhere.',
       'The immutable source SVG is the only geometry authority. Use only semantic garment region IDs, text anchor IDs, and image slot IDs returned by boundary tools.',
       'Use set_region_color for every plain solid fill, including COLLAR. Its regionId must be an exact physical region ID from the template: ' + (physicalRegionIds.join(', ') || 'none') + '. Do not use regionLayers for a plain color change.',
       'Physical regions and color controls are separate. Patterns target semantic garment regions, never COLOUR_* IDs.',
@@ -1507,7 +1512,7 @@ export class AiService {
       'Supported physical color region IDs from the actual template: ' + (physicalRegionIds.join(', ') || 'none') + '. Use only these IDs for set_region_color.',
       'Authoritative template summary: ' + JSON.stringify(boundarySummary),
       'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
-      'Make a coherent complete design, but avoid unnecessary layers. Use stable lowercase IDs for every text, decal, pattern and overlay. Finish with a concise Chinese explanation of the design decisions.',
+      'Before finishing, inspect get_design_state and compare every panel treatment against visualDesignSystem. Resolve obvious front/back palette, motif, contrast or visual-weight conflicts by editing the relevant layers; do not leave a white word on a white base or a motif isolated on one side without a deliberate compositional reason. Make a coherent complete design, but avoid unnecessary layers. Use stable lowercase IDs for every text, decal, pattern and overlay. Finish with a concise Chinese explanation of the design decisions.',
     ].join('\n');
 
     try {
