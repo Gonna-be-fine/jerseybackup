@@ -78,6 +78,8 @@ const PanelOverlaySchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
   regionId: z.enum(['FRONT_BODY', 'BACK_BODY', 'COLLAR', 'LEFT_SLEEVE', 'RIGHT_SLEEVE']),
   fill: HexColorSchema,
+  stroke: HexColorSchema.optional(),
+  strokeWidth: z.number().min(0).max(100).optional(),
   description: z.string().min(1).max(240),
   opacity: z.number().min(0).max(1).optional(),
   rotation: z.number().min(-360).max(360).optional(),
