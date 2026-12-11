@@ -317,7 +317,9 @@ export class JerseyDesignStateTools {
       {
         name: 'add_text',
         description: 'Add or update editable jersey typography. Coordinates x/y are normalized center coordinates inside targetRegion. Team name/front number use FRONT_BODY; player name/back number use BACK_BODY.',
-        schema: JerseyDesignOutputSchema.shape.texts.element,
+        schema: JerseyDesignOutputSchema.shape.texts.element.extend({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+        }),
       },
     );
 
@@ -332,7 +334,9 @@ export class JerseyDesignStateTools {
       {
         name: 'add_pattern',
         description: 'Add or update a repeating surface texture. Use only for repeat motifs; use add_panel_overlay for singular artwork, stripes or geometric shapes.',
-        schema: JerseyDesignOutputSchema.shape.patterns.element,
+        schema: JerseyDesignOutputSchema.shape.patterns.element.extend({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+        }),
       },
     );
 
@@ -345,7 +349,9 @@ export class JerseyDesignStateTools {
       {
         name: 'add_decal',
         description: 'Add or update an independent team badge, crest or sponsor decal specification. Keep it separate from panel surface artwork.',
-        schema: JerseyDesignOutputSchema.shape.decals.element,
+        schema: JerseyDesignOutputSchema.shape.decals.element.extend({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+        }),
       },
     );
 
