@@ -1135,8 +1135,8 @@ export class AiService {
   }
 
   /**
-   * Default design path: the model edits the canonical document through tools.
-   * The old JSON-producing agent remains a fallback while this path is tested.
+   * V2 tool-driven execution. The V2 document is authoritative; failures
+   * propagate to the HTTP layer instead of invoking another design path.
    */
   private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string) {
     const startedAt = Date.now();
