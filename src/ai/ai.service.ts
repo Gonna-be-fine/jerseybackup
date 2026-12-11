@@ -1124,19 +1124,319 @@ export class AiService {
 
   private async buildDesignResult(
     dto: AiDesignDto,
-    _userId: number,
+    userId: number,
     taskId: string,
+    _requireAgentResult = false,
   ) {
-    // V2 is the only execution path. Agent/tool failures are returned to the
-    // request handler; never switch to a legacy Agent or deterministic design.
-    return this.traceStep(taskId, 'V2 design Agent', () =>
+    // V2 is the only execution path. A failure must reach the request handler.
+    let result: any = await this.traceStep(taskId, 'V2 design Agent', () =>
       this.tryBuildToolDrivenDesignResult(dto, taskId),
     );
+    if (!result) {
+      throw new Error('V2 design Agent returned no design result.');
+    }
+
+    this.logger.log(`[AI Design][${taskId}] Agent output received: texts=${result.texts?.length || 0}, decals=${result.decals?.length || 0}, patterns=${result.patterns?.length || 0}, overlays=${result.panelOverlays?.length || 0}`);
+    const generatedPanelAssets = Array.isArray(result._generatedAssets) ? result._generatedAssets : [];
+    delete result._generatedAssets;
+    const generatedPanelAssetUrls = new Map<string, string>();
+    for (const asset of generatedPanelAssets) {
+      if (!asset?.id || !asset?.dataUrl) continue;
+      try {
+        const assetUrl = await this.traceStep(taskId, `persist generated panel overlay [${asset.id}]`, () =>
+          this.persistConceptImage(asset.dataUrl, 'panel-overlays'),
+        );
+        generatedPanelAssetUrls.set(asset.id, assetUrl);
+      } catch (error) {
+        this.logger.warn(`[AI Design][${taskId}] Could not persist generated panel asset ${asset.id}: ${this.getErrorMessage(error)}`);
+      }
+    }
+    const resolveGeneratedAssetUrl = (url: string) => {
+      if (!url?.startsWith('generated://')) return url;
+      return generatedPanelAssetUrls.get(url.slice('generated://'.length)) || '';
+    };
+    if (result.designDocumentV2?.layers?.overlays) {
+      result.designDocumentV2.layers.overlays = result.designDocumentV2.layers.overlays.map((overlay: any) => {
+        if (!['image', 'svg'].includes(overlay.type) || !overlay.asset?.url?.startsWith('generated://')) return overlay;
+        const assetUrl = resolveGeneratedAssetUrl(overlay.asset.url);
+        return assetUrl ? { ...overlay, asset: { ...overlay.asset, url: assetUrl } } : null;
+      }).filter(Boolean);
+    }
+    if (result.designDocument?.layers?.panelImages) {
+      result.designDocument.layers.panelImages = result.designDocument.layers.panelImages.map((image: any) => {
+        if (!image.assetUrl?.startsWith('generated://')) return image;
+        const assetUrl = resolveGeneratedAssetUrl(image.assetUrl);
+        return assetUrl ? { ...image, assetUrl } : null;
+      }).filter(Boolean);
+    }
+
+
+    if (Array.isArray(result.decals)) {
+      for (const decal of result.decals) {
+        if (decal.libraryKeyword) {
+          decal.localMatches = await this.getLocalMatches(decal.libraryKeyword, 3);
+        }
+      }
+    }
+
+    let actualRegionIds = Array.isArray(result._actualRegionIds)
+      ? new Set<string>(result._actualRegionIds)
+      : new Set<string>();
+
+    // The deterministic fallback path still validates its color keys against
+    // the real template, even when no LLM API key is configured.
+    if (!actualRegionIds.size) {
+      try {
+        actualRegionIds = new Set(
+          await this.jerseyDesignAgent.getTemplateRegionIds(
+            dto.productType || 'sportswear',
+          ),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Could not inspect fallback template regions: ${this.getErrorMessage(error)}`,
+        );
+        actualRegionIds = new Set(Object.keys(result.jerseyColors || {}));
+      }
+    }
+    delete result._actualRegionIds;
+
+    const allowedColorIds = new Set(
+      (dto.availableColorParts || []).map((part) => part.id),
+    );
+    const allowedColorKeys = new Set([
+      ...allowedColorIds,
+      ...actualRegionIds,
+      ...Object.keys(COLOR_REGION_METADATA),
+    ]);
+    result.jerseyColors = Object.fromEntries(
+      Object.entries(result.jerseyColors || {}).filter(([colorId]) =>
+        allowedColorKeys.has(colorId),
+      ),
+    );
+    const defaultBaseColorId = allowedColorIds.has('COLOUR_BASE')
+      ? 'COLOUR_BASE'
+      : allowedColorIds.has('FRONT_BODY')
+        ? 'FRONT_BODY'
+        : null;
+    if (defaultBaseColorId && !result.jerseyColors[defaultBaseColorId]) {
+      result.jerseyColors[defaultBaseColorId] = '#f5f5f7';
+    }
+
+    const designBlueprint = result.designBlueprint || result.designDocument?.metadata?.designBlueprint;
+    const approvedPatternRegionIds = new Set(
+      (designBlueprint?.regionTreatments || [])
+        .filter((item: any) => item.primaryTreatment === 'pattern')
+        .map((item: any) => item.regionId),
+    );
+    const requestedPatterns = designBlueprint?.regionTreatments?.length
+      ? (result.patterns || []).flatMap((pattern: any) => {
+          const targets = pattern.targetMode === 'all'
+            ? Array.from(approvedPatternRegionIds)
+            : (pattern.targetPartIds || []).filter((regionId: string) => approvedPatternRegionIds.has(regionId));
+          if (!targets.length) return [];
+          return [{ ...pattern, targetMode: 'parts' as const, targetPartIds: targets }];
+        })
+      : (result.patterns || []);
+    if ((result.patterns || []).length !== requestedPatterns.length) {
+      this.logger.log(`[AI Design][${taskId}] removed patterns that conflict with blueprint region treatments`);
+    }
+    result.patterns = await this.traceStep(taskId, 'resolve/generate patterns', () =>
+      this.resolveDesignPatterns(
+        requestedPatterns,
+        dto,
+        actualRegionIds,
+        taskId,
+        designBlueprint,
+      ),
+    );
+
+    // Generate one independent image for every decal and persist it before
+    // returning the design document. Each decal owns its own assetUrl.
+    const decalBoundary = await this.traceStep(taskId, 'read decal slot positions', () =>
+      this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
+    );
+    const decalSlots = decalBoundary.imageSlots || [];
+    const decalViewBox = decalBoundary.viewBox;
+    const generatedDecals: Array<Record<string, any>> = [];
+    for (const [index, decal] of (result.decals || []).entries()) {
+      const slot = decalSlots.find((item) => item.id === decal.targetSlotId);
+      const positionedDecal = {
+        ...decal,
+        leftRatio: slot && decalViewBox
+          ? this.clampNumber((slot.x + slot.width / 2 - decalViewBox.x) / decalViewBox.width, 0, 1, 0.5)
+          : decal.leftRatio ?? 0.5,
+        topRatio: slot && decalViewBox
+          ? this.clampNumber((slot.y + slot.height / 2 - decalViewBox.y) / decalViewBox.height, 0, 1, 0.42)
+          : decal.topRatio ?? 0.42,
+      };
+      if (!dto.generateCustomDecal) {
+        generatedDecals.push({ ...positionedDecal, status: 'not_requested' });
+        continue;
+      }
+      try {
+        const decalBlueprint = result.designBlueprint || result.designDocument?.metadata?.designBlueprint;
+        const decalPalette = decalBlueprint?.palette?.map((entry: any) => ({
+          role: entry.role,
+          color: entry.color,
+        })) || [];
+        const imagePrompt = [
+          'Create ONE isolated, standalone sportswear emblem/decal asset on a square digital canvas. The output is the decal artwork itself, not a picture of a jersey or a product wearing the decal.',
+          'SUBJECT: ' + (positionedDecal.designIdea || positionedDecal.role || 'team crest'),
+          'Use a centered emblem composition occupying approximately 60-75% of the square canvas, with a clean silhouette and generous empty margin around it.',
+          'The emblem may be a shield, crest, patch, monogram, mascot head, or other single independent team mark when requested. It must remain a self-contained graphic object that could be placed onto a garment as a separate decal.',
+          'ABSOLUTELY DO NOT draw a jersey, shirt, basketball uniform, vest, clothing silhouette, garment outline, torso, sleeves, neckline, armholes, hem, seams, stitches, mannequin, person wearing clothing, folded apparel, apparel mockup, front/back product view, or any complete garment. Do not make the emblem itself shaped like a full shirt.',
+          'Transparent background if supported; otherwise a clean plain white background. No scene, no fabric texture, no product photography, no perspective, no cast shadow, no watermark, and no unrelated second logo.',
+          'Intentional, legible lettering is allowed INSIDE THE EMBLEM when requested: team initials, monograms, short team-name lettering, badge text, and identity numbers. Do not add unrelated slogans, captions, random words, pseudo-text, or illegible glyphs. Do not independently repeat the jersey team name, player name, or jersey number unless the decal brief explicitly requests it inside the emblem.',
+          'Use only this restrained jersey palette when appropriate: ' + JSON.stringify(decalPalette) + '. Do not copy the full garment composition or any panel artwork into the decal.',
+          'Decal-specific design brief: ' + positionedDecal.imagenPrompt,
+          'FINAL OUTPUT RULE: one isolated emblem/decal only, centered on a plain square canvas. No garment, no clothing, no jersey mockup, no person, no full uniform, and no surrounding product scene. The result must be usable as a transparent or white-background image layer placed independently onto an existing jersey template.',
+        ].join(' ');
+        const dataUrl = await this.traceStep(taskId, `generate decal image ${index + 1}/${(result.decals || []).length} [${decal.id || decal.role}]`, () =>
+          this.generateImageDataUrl(imagePrompt, '1:1'),
+        );
+        const assetUrl = await this.persistConceptImage(dataUrl, 'decals');
+        generatedDecals.push({
+          ...positionedDecal,
+          assetUrl,
+          mimeType: dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png',
+          status: 'completed',
+        });
+      } catch (error) {
+        this.logger.warn(`[AI Design][${taskId}] decal image failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
+        generatedDecals.push({
+          ...positionedDecal,
+          status: 'failed',
+          generationError: this.getErrorMessage(error),
+        });
+      }
+    }
+    result.decals = generatedDecals;
+
+    if (result.designDocument) {
+      this.logger.log(`[AI Design][${taskId}] Validating returned designDocument`);
+      result.designDocument = JerseyDesignDocumentSchema.parse({
+        ...result.designDocument,
+        layers: {
+          ...result.designDocument.layers,
+          colorControls: result.jerseyColors,
+          patterns: result.patterns || [],
+          decals: result.decals || [],
+          texts: result.texts || [],
+          regionLayers: result.regionLayers || [],
+          panelOverlays: result.panelOverlays || [],
+          panelImages: result.panelImages || result.designDocument.layers.panelImages || [],
+        },
+        metadata: {
+          ...result.designDocument.metadata,
+          explanation: result.explanation || result.designDocument.metadata.explanation,
+          colorsRationale: result.colorsRationale || result.designDocument.metadata.colorsRationale,
+        },
+      });
+    } else {
+      const resolvedProductType = this.jerseyDesignAgent.resolveProductType(
+        dto.productType || 'basketball',
+      );
+      result.designDocument = await this.traceStep(taskId, 'create designDocument', () =>
+        this.createDesignDocument(result, resolvedProductType),
+      );
+    }
+
+    if (result.designDocumentV2) {
+      result.designDocumentV2 = JerseyDesignDocumentV2Schema.parse({
+        ...result.designDocumentV2,
+        layers: {
+          ...result.designDocumentV2.layers,
+          colorControls: result.jerseyColors || result.designDocumentV2.layers.colorControls,
+          patterns: result.patterns || [],
+          decals: result.decals || [],
+          texts: result.texts || [],
+        },
+        metadata: {
+          ...result.designDocumentV2.metadata,
+          explanation: result.explanation || result.designDocumentV2.metadata.explanation,
+          colorsRationale: result.colorsRationale || result.designDocumentV2.metadata.colorsRationale,
+        },
+      });
+    }
+
+    // Generate independent rectangular artwork assets only after the editable
+    // text/color/decal layers are ready. Geometry remains owned by the SVG template.
+    result.additionalCostPoints = 0;
+    if (result.designDocumentV2) {
+      result.additionalCostPoints = generatedPanelAssets.length * AI_COSTS.pattern;
+      result.panelImages = result.designDocument?.layers?.panelImages || [];
+      result.panelArtwork = { status: result.panelImages.length ? 'ready' : 'managed_by_agent' };
+    } else if (this.hasZhipuKey()) {
+      try {
+        const template = await this.traceStep(taskId, 'read panel artwork template regions', () =>
+          this.jerseyDesignAgent.getTemplateBoundary(dto.productType || 'jersey'),
+        );
+        const availableRegions = template.garmentRegions.map((region) => ({
+          id: region.id,
+          name: region.name,
+          description: region.description,
+        }));
+        const plannedRegions = designBlueprint?.regionTreatments?.length
+          ? await this.traceStep(taskId, 'Agent plan panel artwork from approved blueprint', () =>
+              this.jerseyDesignAgent.planPanelImageRegions(dto.prompt, availableRegions, designBlueprint),
+            )
+          : [];
+        const panelImages: Array<Record<string, unknown>> = [];
+        const failedPanelRegions: Array<{ regionId: string; error: string }> = [];
+        for (const region of plannedRegions) {
+          try {
+            const generated = await this.generatePanelImage(userId, {
+              prompt: region.prompt,
+              targetRegion: region.regionId,
+            });
+            panelImages.push({
+              id: 'panel-image-' + region.regionId.toLowerCase(),
+              regionId: region.regionId,
+              assetUrl: generated.result.assetUrl,
+              prompt: region.prompt,
+              aspectRatio: generated.result.aspectRatio,
+              fit: 'cover',
+            });
+          } catch (error) {
+            failedPanelRegions.push({ regionId: region.regionId, error: this.getErrorMessage(error) });
+            this.logger.warn(`[AI Design][${taskId}] panel artwork failed region=${region.regionId}: ${this.getErrorMessage(error)}`);
+          }
+        }
+        result.panelImages = panelImages;
+        result.panelArtwork = {
+          status: panelImages.length ? 'ready' : plannedRegions.length ? 'failed' : 'not_needed',
+          plan: plannedRegions,
+          failedRegions: failedPanelRegions,
+        };
+        result.additionalCostPoints = panelImages.length * AI_COSTS.pattern;
+        result.designDocument = JerseyDesignDocumentSchema.parse({
+          ...result.designDocument,
+          layers: {
+            ...result.designDocument.layers,
+            panelImages,
+          },
+        });
+        this.logger.log(`[AI Design][${taskId}] panel artwork complete generated=${panelImages.length} failed=${failedPanelRegions.length} extraCost=${result.additionalCostPoints}`);
+      } catch (error) {
+        result.panelImages = [];
+        result.panelArtwork = {
+          status: 'planning_failed',
+          error: this.getErrorMessage(error),
+        };
+        this.logger.warn(`[AI Design][${taskId}] panel artwork planning skipped: ${this.getErrorMessage(error)}`);
+      }
+    } else {
+      result.panelImages = [];
+      result.panelArtwork = { status: 'skipped_no_model_key' };
+    }
+
+    this.logger.log(`[AI Design][${taskId}] Design result assembled`);
+    return result;
   }
 
   /**
-   * V2 tool-driven execution. The V2 document is authoritative; failures
-   * propagate to the HTTP layer instead of invoking another design path.
+   * V2 tool-driven execution. Failures propagate instead of invoking another design path.
    */
   private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string) {
     const startedAt = Date.now();
