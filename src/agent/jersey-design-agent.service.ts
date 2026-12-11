@@ -166,6 +166,19 @@ export class JerseyDesignAgent {
     if (Array.isArray(normalized.points)) {
       normalized.points = normalized.points.map((point) => normalizeCoordinateObject(point));
     }
+    // Zhipu sometimes omits the discriminant even when the remaining
+    // arguments unambiguously describe an editable polygon overlay.
+    // Infer only this safe case; do not guess image/svg/template-shape.
+    if (
+      normalized.type === undefined &&
+      normalized.shape === 'polygon' &&
+      Array.isArray(normalized.points) &&
+      typeof normalized.fill === 'string'
+    ) {
+      normalized.type = 'shape';
+      changedFields.push('type');
+    }
+
     if (normalized.type === 'shape' && normalized.shape === undefined) {
       normalized.shape = 'polygon';
       changedFields.push('shape');
