@@ -1,6 +1,5 @@
 import { JerseyDesignTools } from './jersey-design.tools';
 import { ResourcesService } from '../../resources/resources.service';
-import { ImageGenerationService } from '../../image-generation/image-generation.service';
 
 describe('JerseyDesignTools', () => {
   const resources = {
@@ -18,25 +17,21 @@ describe('JerseyDesignTools', () => {
       ],
     }),
   };
-  const imageGeneration = {
-    generateImage: jest.fn().mockResolvedValue('data:image/png;base64,generated'),
-  };
 
   let service: JerseyDesignTools;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new JerseyDesignTools(
-      resources as unknown as ResourcesService,
-      imageGeneration as unknown as ImageGenerationService,
-    );
+    service = new JerseyDesignTools(resources as unknown as ResourcesService);
   });
 
-  it('searches the reusable asset library and returns compact metadata', async () => {
-    const [searchAssets] = service.getLangChainTools();
-    const searchTool = searchAssets as any;
+  it('exposes the reusable asset search tool without legacy generation tools', async () => {
+    const tools = service.getLangChainTools();
+    expect(tools).toHaveLength(1);
+
+    const [searchAssets] = tools;
     const result = JSON.parse(
-      String(await searchTool.invoke({ keyword: 'falcon', limit: 3 })),
+      String(await (searchAssets as any).invoke({ keyword: 'falcon', limit: 3 })),
     );
 
     expect(resources.searchResources).toHaveBeenCalledWith('falcon', 1, 3);
@@ -47,33 +42,5 @@ describe('JerseyDesignTools', () => {
       hasPng: true,
     });
     expect(result.items[0].svgUrl).toContain('/resources/mascot/falcon.svg');
-  });
-
-  it('generates a badge without returning image bytes to the model', async () => {
-    const [, generateBadge] = service.getLangChainTools();
-    const generateBadgeTool = generateBadge as any;
-    const result = JSON.parse(
-      String(
-        await generateBadgeTool.invoke({
-          prompt: 'A fierce falcon crest with angular wings',
-          aspectRatio: '1:1',
-        }),
-      ),
-    );
-
-    expect(imageGeneration.generateImage).toHaveBeenCalledWith(
-      expect.stringContaining('A fierce falcon crest'),
-      '1:1',
-    );
-    expect(result).toMatchObject({
-      mimeType: 'image/png',
-      status: 'generated',
-    });
-    expect(result.assetId).toBeTruthy();
-    expect(JSON.stringify(result)).not.toContain('base64');
-
-    const asset = service.consumeGeneratedAsset(result.assetId);
-    expect(asset?.dataUrl).toBe('data:image/png;base64,generated');
-    expect(service.consumeGeneratedAsset(result.assetId)).toBeUndefined();
   });
 });
