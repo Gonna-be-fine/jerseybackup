@@ -23,6 +23,7 @@ import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
+import { AiRealizeImageDto } from './dto/ai-realize-image.dto';
 import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
@@ -984,6 +985,136 @@ export class AiService {
         `Failed to convert selected concept into editable design: ${this.getErrorMessage(error)}`,
       );
       throw error;
+    }
+  }
+
+  /**
+   * "就按这张图做" as a standalone tool: rebuild ANY reference image (user
+   * upload or an earlier preview) as an editable design. Same pipeline as
+   * selectDesignConcept (vision -> compiler -> design Agent + reference
+   * artwork) but not tied to a concept session, and it returns the
+   * intermediate results so the reconstruction quality can be inspected.
+   */
+  async realizeReferenceImage(userId: number, dto: AiRealizeImageDto) {
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dto.imageDataUrl || '');
+    if (!match) {
+      throw new BadRequestException('请上传 PNG / JPG / WEBP 格式的参考图片。');
+    }
+    const image = { mimeType: match[1], data: match[2] };
+    const productType = this.jerseyDesignAgent.resolveProductType(dto.productType || 'jersey');
+    const primaryText = dto.primaryText?.trim() || undefined;
+    const prompt = dto.prompt?.trim() || 'Recreate the uploaded reference jersey as an editable design.';
+    const analysisOnly = Boolean(dto.analysisOnly);
+    const cost = analysisOnly ? 0 : AI_COSTS.design;
+
+    const task = await this.createTask(userId, 'ai_design_reference', prompt, cost);
+    const traceId = `reference-${task.id}`;
+    const startedAt = Date.now();
+    const timings: Record<string, number> = {};
+    const timed = async <T>(stage: string, action: () => Promise<T>): Promise<T> => {
+      const stageStartedAt = Date.now();
+      try {
+        return await this.traceStep(traceId, stage, action);
+      } finally {
+        timings[stage] = Date.now() - stageStartedAt;
+      }
+    };
+
+    let charged = false;
+    this.imageGenerationService.beginDesignRequest();
+    try {
+      const referenceImageUrl = await timed('persist reference image', () =>
+        this.persistConceptImage(dto.imageDataUrl, 'concepts'),
+      );
+      const visualAnalysis = await timed('vision analysis', () => this.analyzeConceptImagePart(image));
+      const compiled = compileReferenceAnalysis(visualAnalysis);
+
+      if (analysisOnly) {
+        timings.total = Date.now() - startedAt;
+        const result = {
+          status: 'analysis_ready' as const,
+          referenceImageUrl,
+          message: '已完成视觉解析和编译（未调用设计 Agent，未扣积分）。',
+          visualAnalysis,
+          compiled,
+          timings,
+        };
+        await this.completeTask(task, result);
+        const balance = await this.pointsService.getBalance(userId);
+        return { costPoints: 0, pointsBalance: balance.pointsBalance, result };
+      }
+
+      await timed('charge points', () => this.chargeForTask(userId, cost, 'ai_design'));
+      charged = true;
+
+      const designPrompt = this.buildConceptRealizationPrompt(
+        prompt,
+        visualAnalysis,
+        { name: 'reference image' },
+        {},
+        primaryText,
+      );
+
+      // Complex prints run alongside the Agent; a failure there must never
+      // sink the vector part of the design.
+      const noArtwork = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
+      const artworkPromise = dto.skipArtwork
+        ? Promise.resolve(noArtwork)
+        : timed('reference artwork', () => this.buildReferenceArtworkOverlays(image, visualAnalysis, traceId))
+          .catch((error) => ({
+            ...noArtwork,
+            skipped: [{ description: 'reference artwork', reason: this.getErrorMessage(error) }],
+          }));
+
+      const design = await timed('design agent', () => this.buildDesignResult(
+        {
+          workflow: 'legacy',
+          conversationId: traceId,
+          prompt: designPrompt,
+          productType,
+          primaryText,
+          availableColorParts: dto.availableColorParts || [],
+          currentColors: dto.currentColors || {},
+          generateCustomDecal: false,
+        },
+        userId,
+        traceId,
+        true,
+      ));
+      this.mergeReferenceArtwork(design, await artworkPromise);
+      if (dto.skipArtwork && design.referenceArtwork) {
+        design.referenceArtwork.disabledByRequest = true;
+      }
+
+      const designDocument = await this.createDesignDocument(design, productType);
+      timings.total = Date.now() - startedAt;
+      const result = {
+        status: 'design_ready' as const,
+        referenceImageUrl,
+        message: '已根据参考图完成视觉解析，并转换为可编辑的球衣设计数据。',
+        design,
+        designDocument,
+        visualAnalysis,
+        compiled,
+        designPrompt,
+        timings,
+      };
+      await this.completeTask(task, result);
+      const balance = await this.pointsService.getBalance(userId);
+      return {
+        costPoints: cost + Number(design.additionalCostPoints || 0),
+        pointsBalance: balance.pointsBalance,
+        result,
+      };
+    } catch (error) {
+      this.logger.error(`[AI Design][${traceId}] reference realization failed: ${this.getErrorMessage(error)}`);
+      if (charged) {
+        await this.refundForFailedTask(userId, cost, 'ai_design');
+      }
+      await this.failTask(task, error);
+      throw error;
+    } finally {
+      await this.imageGenerationService.endDesignRequest();
     }
   }
 

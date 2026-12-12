@@ -1,0 +1,74 @@
+import {
+  IsArray,
+  IsBoolean,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+/**
+ * "就按这张图做": rebuild an arbitrary reference image (uploaded by the user,
+ * or a preview generated earlier) as an editable jersey design.
+ */
+export class AiRealizeImageDto {
+  @ApiProperty({
+    description: '参考图片，data URL 格式（PNG / JPG / WEBP）。可以是商品平铺图，也可以是穿着照片。',
+    example: 'data:image/png;base64,iVBORw0KGgo...',
+  })
+  @IsString()
+  @MaxLength(20 * 1024 * 1024)
+  @Matches(/^data:image\/(png|jpeg|webp);base64,/, {
+    message: 'imageDataUrl 必须是 PNG / JPG / WEBP 的 data URL。',
+  })
+  imageDataUrl: string;
+
+  @ApiPropertyOptional({
+    description: '可选的补充说明，例如“参考快船队主场球衣”。只作为 Agent 的背景信息，不会覆盖图片内容。',
+    maxLength: 1000,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  prompt?: string;
+
+  @ApiPropertyOptional({ description: '产品/模板类型。', example: 'jersey', maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  productType?: string;
+
+  @ApiPropertyOptional({ description: '需要加到设计里的文字（队名/号码）。不传则不加文字。', maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  primaryText?: string;
+
+  @ApiPropertyOptional({
+    description: '只做视觉解析和编译，不调用设计 Agent、不生成图片、不扣积分。用于单独测试“看图拆解”的准确度。',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  analysisOnly?: boolean;
+
+  @ApiPropertyOptional({
+    description: '跳过复杂图案（迷彩、大理石等）的图片生成，只还原矢量部分。没有 ComfyUI 时可以打开。',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  skipArtwork?: boolean;
+
+  @ApiPropertyOptional({ description: '前端当前可修改的颜色区域。', type: 'array' })
+  @IsOptional()
+  @IsArray()
+  availableColorParts?: Array<{ id: string; name?: string; color?: string }>;
+
+  @ApiPropertyOptional({ description: '前端当前各颜色区域的颜色。', type: 'object' })
+  @IsOptional()
+  @IsObject()
+  currentColors?: Record<string, string>;
+}

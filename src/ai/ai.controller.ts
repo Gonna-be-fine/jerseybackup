@@ -23,6 +23,7 @@ import { AiModelPreviewDto } from './dto/ai-model-preview.dto';
 import { AiPatternGenerateDto } from './dto/ai-pattern-generate.dto';
 import { AiPanelImageDto } from './dto/ai-panel-image.dto';
 import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
+import { AiRealizeImageDto } from './dto/ai-realize-image.dto';
 import { getTypographyCatalog } from './config/typography.catalog';
 
 @ApiTags('AI')
@@ -140,6 +141,19 @@ export class AiController {
   })
   generateDesign(@Request() req, @Body() dto: AiDesignDto) {
     return this.aiService.generateDesign(this.getAuthenticatedUserId(req), dto);
+  }
+
+  @Post('realize-image')
+  @ApiOperation({
+    summary: '按参考图还原可编辑球衣（就按这个做）',
+    description: [
+      '上传任意参考图（商品平铺图或穿着照片），视觉解析 → 编译成图形库调用 → 设计 Agent 落地 → 复杂图案走图片生成。',
+      'analysisOnly=true 时只做视觉解析和编译，不调用 Agent、不扣积分；skipArtwork=true 时跳过复杂图案的图片生成。',
+      '返回 design / designDocument，以及 visualAnalysis、compiled、timings 等中间结果，便于评估还原质量。',
+    ].join('\n'),
+  })
+  realizeReferenceImage(@Request() req, @Body() dto: AiRealizeImageDto) {
+    return this.aiService.realizeReferenceImage(this.getAuthenticatedUserId(req), dto);
   }
 
   @Post('panel-design')
