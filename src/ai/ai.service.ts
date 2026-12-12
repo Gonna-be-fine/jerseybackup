@@ -4,7 +4,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { Repository } from 'typeorm';
-import { ProxyAgent, setGlobalDispatcher } from 'undici';
+import { ProxyAgent, setGlobalDispatcher, fetch as undiciFetch } from 'undici';
+import { describeOutboundProxy, getOutboundDispatcher } from '../common/network';
 import { PointsService } from '../points/points.service';
 import { ResourcesService } from '../resources/resources.service';
 import { JerseyDesignAgent } from '../agent/jersey-design-agent.service';
@@ -2447,18 +2448,29 @@ Constraints & Code Requirements:
     }
 
     const url = `${GEMINI_API_BASE}/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: config,
-      }),
-    });
+    let response: Awaited<ReturnType<typeof undiciFetch>>;
+    try {
+      response = await undiciFetch(url, {
+        method: 'POST',
+        dispatcher: getOutboundDispatcher(),
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: config,
+        }),
+        signal: AbortSignal.timeout(Number(process.env.GEMINI_REQUEST_TIMEOUT_MS) || 180_000),
+      });
+    } catch (error) {
+      const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+      throw new Error(
+        `连不上 Gemini（${model}，${describeOutboundProxy()}）：${cause?.code || ''} ${cause?.message || this.getErrorMessage(error)}。` +
+          '请检查本机代理是否在运行、GEMINI_PROXY_URL 端口是否正确。',
+      );
+    }
 
-    const body = await response.json();
+    const body: any = await response.json().catch(() => ({}));
     if (!response.ok) {
       throw new Error(body?.error?.message || `Gemini request failed: ${response.status}`);
     }
