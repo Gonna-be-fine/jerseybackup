@@ -711,37 +711,49 @@ export class AiService {
     }
     const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
     const canEdit = this.imageGenerationService.supportsReferenceEdit();
-    const results = await Promise.all(jobs.map(async (job) => {
+    const runJob = (job: (typeof jobs)[number]) =>
+      canEdit && job.crop
+        ? this.imageGenerationService.editImage({
+            referenceDataUrl,
+            prompt: job.prompt,
+            negativePrompt: job.negativePrompt,
+            width: job.width,
+            height: job.height,
+            crop: job.crop,
+            fallbackPrompt: job.fallbackPrompt,
+          })
+        : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1');
+    // Sequential: ComfyUI queues anyway and free-tier APIs rate-limit parallel calls.
+    const results: Array<{ job: (typeof jobs)[number]; url?: string; mimeType?: string; dataUrl?: string; error?: string }> = [];
+    for (const job of jobs) {
       try {
-        const dataUrl = await this.traceStep(traceId, `reference artwork [${job.id}] ${job.printKind}`, () =>
-          canEdit && job.crop
-            ? this.imageGenerationService.editImage({
-                referenceDataUrl,
-                prompt: job.prompt,
-                negativePrompt: job.negativePrompt,
-                width: job.width,
-                height: job.height,
-                crop: job.crop,
-                fallbackPrompt: job.fallbackPrompt,
-              })
-            : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1'),
-        );
+        const dataUrl = await this.traceStep(traceId, `reference artwork [${job.id}] ${job.printKind}`, async () => {
+          try {
+            return await runJob(job);
+          } catch (error) {
+            if (!/429|rate|quota|速率|频率/i.test(this.getErrorMessage(error))) throw error;
+            const waitMs = Number(process.env.REFERENCE_ARTWORK_RETRY_MS) || 5000;
+            this.logger.warn(`[AI Design][${traceId}] reference artwork ${job.id} rate limited, retrying in ${waitMs}ms`);
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+            return runJob(job);
+          }
+        });
         const url = await this.persistConceptImage(dataUrl, 'panel-overlays');
         const mimeType = dataUrl.match(/^data:([^;]+);/)?.[1] || 'image/png';
-        return { job, url, mimeType, dataUrl };
+        results.push({ job, url, mimeType, dataUrl });
       } catch (error) {
         this.logger.warn(`[AI Design][${traceId}] reference artwork ${job.id} failed: ${this.getErrorMessage(error)}`);
-        return { job, error: this.getErrorMessage(error) };
+        results.push({ job, error: this.getErrorMessage(error) });
       }
-    }));
+    }
 
     const overlays: Array<Record<string, any>> = [];
     const skipped: Array<{ description: string; reason: string }> = [];
     const previews: Record<string, string> = {};
     let generated = 0;
     for (const r of results) {
-      if (!('url' in r) || !r.url) {
-        skipped.push({ description: r.job.description, reason: String((r as any).error || 'failed') });
+      if (!r.url || !r.dataUrl) {
+        skipped.push({ description: r.job.description, reason: String(r.error || 'failed') });
         continue;
       }
       generated += 1;

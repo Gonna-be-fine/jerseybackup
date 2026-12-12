@@ -124,7 +124,7 @@ async function main() {
       { workflow: 'legacy', prompt: designPrompt, productType, primaryText, currentColors: {} },
       `concept-${stamp}`,
     ));
-    const artwork = await artworkPromise;
+    const artwork: any = await artworkPromise;
     ai.mergeReferenceArtwork(result, artwork);
     for (const o of result.designDocumentV2.layers.overlays) {
       if (o.asset?.url && artwork.previews[o.asset.url]) {
