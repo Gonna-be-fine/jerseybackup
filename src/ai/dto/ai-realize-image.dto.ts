@@ -62,12 +62,28 @@ export class AiRealizeImageDto {
   @IsBoolean()
   skipArtwork?: boolean;
 
-  @ApiPropertyOptional({ description: '前端当前可修改的颜色区域。', type: 'array' })
+  @ApiPropertyOptional({
+    description: '前端当前可修改的颜色区域。',
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '颜色区域 ID，必填' },
+        name: { type: 'string', description: '区域名称' },
+        color: { type: 'string', description: '当前颜色，HEX 格式' },
+      },
+      required: ['id'],
+    },
+  })
   @IsOptional()
   @IsArray()
   availableColorParts?: Array<{ id: string; name?: string; color?: string }>;
 
-  @ApiPropertyOptional({ description: '前端当前各颜色区域的颜色。', type: 'object' })
+  @ApiPropertyOptional({
+    description: '前端当前各颜色区域的颜色。key 为区域 ID，value 为 HEX 颜色。',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
   @IsOptional()
   @IsObject()
   currentColors?: Record<string, string>;
