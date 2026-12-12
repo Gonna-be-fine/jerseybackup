@@ -91,7 +91,9 @@ async function main() {
   }
 
   // 2. Read the image back.
-  const analysis = await step('vision analysis', () => ai.analyzeConceptImagePart({ data: match[2], mimeType: match[1] }));
+  const analysis = process.env.VERIFY_ANALYSIS
+    ? JSON.parse(await fs.readFile(process.env.VERIFY_ANALYSIS, 'utf8'))
+    : await step('vision analysis', () => ai.analyzeConceptImagePart({ data: match[2], mimeType: match[1] }));
   await fs.writeFile(path.join(outDir, 'analysis.json'), JSON.stringify(analysis, null, 2), 'utf8');
   console.log(`[verify-concept] ANALYSIS ${JSON.stringify(analysis)}`);
   if (process.env.ANALYSIS_ONLY) {
@@ -102,6 +104,19 @@ async function main() {
   // 3. Build the editable design from it.
   const designPrompt = ai.buildConceptRealizationPrompt(prompt, analysis, concept, brief, primaryText);
   await fs.writeFile(path.join(outDir, 'design-prompt.txt'), designPrompt, 'utf8');
+  // Reference artwork fallback (complex prints) runs in parallel, like selectDesignConcept.
+  // Images are written into outDir instead of RESOURCE_BASE_DIR.
+  const assetsFromArtwork = new Map<string, string>();
+  let artworkIndex = 0;
+  ai.persistConceptImage = async (dataUrl: string) => {
+    const m = /^data:image\/(\w+);base64,(.+)$/s.exec(dataUrl);
+    const file = `artwork-${++artworkIndex}.${m?.[1] === 'jpeg' ? 'jpg' : m?.[1] || 'png'}`;
+    if (m) await fs.writeFile(path.join(outDir, file), Buffer.from(m[2], 'base64'));
+    return `file://${file}`;
+  };
+  const artworkPromise = process.env.SKIP_ARTWORK
+    ? Promise.resolve({ overlays: [], generated: 0, skipped: [], previews: {} })
+    : step('reference artwork', () => ai.buildReferenceArtworkOverlays({ data: match[2], mimeType: match[1] }, analysis, `concept-${stamp}`));
   imageGeneration.beginDesignRequest?.();
   let result: any;
   try {
@@ -109,18 +124,30 @@ async function main() {
       { workflow: 'legacy', prompt: designPrompt, productType, primaryText, currentColors: {} },
       `concept-${stamp}`,
     ));
+    const artwork = await artworkPromise;
+    ai.mergeReferenceArtwork(result, artwork);
+    for (const o of result.designDocumentV2.layers.overlays) {
+      if (o.asset?.url && artwork.previews[o.asset.url]) {
+        assetsFromArtwork.set(o.asset.url, artwork.previews[o.asset.url]);
+      }
+    }
   } finally {
     await imageGeneration.endDesignRequest?.();
   }
 
   const assets = new Map<string, string>();
   for (const asset of result._generatedAssets || []) assets.set(asset.id, asset.dataUrl);
-  const doc = result.designDocumentV2;
+  // The preview SVG embeds artwork as data URLs.
+  const doc = JSON.parse(JSON.stringify(result.designDocumentV2));
+  for (const o of doc.layers.overlays) {
+    if (o.asset?.url && assetsFromArtwork.has(o.asset.url)) o.asset.url = assetsFromArtwork.get(o.asset.url);
+  }
   const boundary = await boundaryService.getBoundary(agent.resolveProductType(productType));
   await fs.writeFile(path.join(outDir, 'preview.svg'), renderPreview(doc, boundary, assets), 'utf8');
   await fs.writeFile(path.join(outDir, 'result.json'), JSON.stringify({
     prompt, primaryText, timings, concept: { name: concept.name, palette: concept.palette, imagePrompt },
     explanation: result.explanation, designRuleReport: result.designRuleReport,
+    referenceArtwork: result.referenceArtwork,
     graphics: doc.layers.graphics, colorControls: doc.layers.colorControls,
     texts: doc.layers.texts.map((t: any) => ({ targetPathId: t.targetPathId, text: t.text, fill: t.fill })),
     overlayTypes: doc.layers.overlays.reduce((acc: any, o: any) => ({ ...acc, [o.type]: (acc[o.type] || 0) + 1 }), {}),

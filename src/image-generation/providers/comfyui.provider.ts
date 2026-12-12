@@ -5,9 +5,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { OnModuleDestroy } from '@nestjs/common';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { Agent, FormData, fetch as undiciFetch } from 'undici';
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { boxToPixels, getImageSize, parseDataUrl, type ImageEditRequest } from '../image-edit.types';
 
 type ComfyUiImage = {
   filename: string;
@@ -40,6 +41,68 @@ export class ComfyUiProvider implements OnModuleDestroy {
       this.logger.error(`[ComfyUI][${traceId}] REQUEST failed after ${Date.now() - startedAt}ms: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
+  }
+
+  /**
+   * Reference-image edit with the FLUX.2 Klein edit workflow
+   * (COMFYUI_EDIT_WORKFLOW_PATH). The reference is uploaded to ComfyUI and,
+   * when a crop is given, an ImageCrop node is inserted after LoadImage.
+   */
+  async editImage(request: ImageEditRequest): Promise<string> {
+    const traceId = randomUUID().slice(0, 8);
+    const startedAt = Date.now();
+    const baseUrl = (process.env.COMFYUI_BASE_URL || 'http://127.0.0.1:8188').replace(/\/$/, '');
+    const workflowPath = process.env.COMFYUI_EDIT_WORKFLOW_PATH?.trim() || 'workflows/flux2-klein-4b-edit-api.json';
+    const workflow = JSON.parse(await fs.readFile(path.resolve(process.cwd(), workflowPath), 'utf8')) as Record<string, any>;
+    const refNodeId = process.env.COMFYUI_REFERENCE_IMAGE_NODE_ID || '80';
+    if (!workflow[refNodeId]?.inputs || !('image' in workflow[refNodeId].inputs)) {
+      throw new Error(`ComfyUI edit workflow has no LoadImage node "${refNodeId}" (set COMFYUI_REFERENCE_IMAGE_NODE_ID).`);
+    }
+    this.logger.log(`[ComfyUI][${traceId}] START edit ${request.width}x${request.height} crop=${request.crop ? 'yes' : 'no'}`);
+
+    const { mimeType, buffer } = parseDataUrl(request.referenceDataUrl);
+    workflow[refNodeId].inputs.image = await this.uploadImage(baseUrl, buffer, mimeType, traceId);
+
+    if (request.crop) {
+      const px = boxToPixels(request.crop, getImageSize(buffer));
+      const cropNodeId = `${refNodeId}_crop`;
+      // Rewire every consumer of the loaded image to the cropped image.
+      for (const node of Object.values(workflow)) {
+        for (const [key, value] of Object.entries((node as any).inputs || {})) {
+          if (Array.isArray(value) && value[0] === refNodeId && value[1] === 0) (node as any).inputs[key] = [cropNodeId, 0];
+        }
+      }
+      workflow[cropNodeId] = { class_type: 'ImageCrop', inputs: { image: [refNodeId, 0], ...px } };
+    }
+
+    this.setNodeInput(workflow, process.env.COMFYUI_PROMPT_NODE_ID, process.env.COMFYUI_PROMPT_INPUT || 'text', request.prompt, true);
+    this.setNodeInput(workflow, process.env.COMFYUI_NEGATIVE_PROMPT_NODE_ID, process.env.COMFYUI_NEGATIVE_PROMPT_INPUT || 'text',
+      request.negativePrompt ?? process.env.COMFYUI_NEGATIVE_PROMPT ?? '', false);
+    this.setNodeInput(workflow, process.env.COMFYUI_SEED_NODE_ID, process.env.COMFYUI_SEED_INPUT || 'seed', Math.floor(Math.random() * 2 ** 31), false);
+    const snap = (v: number) => Math.max(64, Math.round(v / 64) * 64);
+    this.setNodeInput(workflow, process.env.COMFYUI_WIDTH_NODE_ID, process.env.COMFYUI_WIDTH_INPUT || 'width', snap(request.width), false);
+    this.setNodeInput(workflow, process.env.COMFYUI_HEIGHT_NODE_ID, process.env.COMFYUI_HEIGHT_INPUT || 'height', snap(request.height), false);
+
+    try {
+      const result = await this.executeWorkflow(baseUrl, workflow, traceId);
+      this.logger.log(`[ComfyUI][${traceId}] DONE edit total=${Date.now() - startedAt}ms`);
+      return result;
+    } catch (error) {
+      this.logger.error(`[ComfyUI][${traceId}] edit failed after ${Date.now() - startedAt}ms: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }
+
+  private async uploadImage(baseUrl: string, buffer: Buffer, mimeType: string, traceId: string): Promise<string> {
+    const ext = mimeType.includes('jpeg') ? 'jpg' : mimeType.includes('webp') ? 'webp' : 'png';
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(buffer)], { type: mimeType }), `jersey-ref-${randomUUID()}.${ext}`);
+    form.append('overwrite', 'true');
+    const response = await this.request(`${baseUrl}/upload/image`, { method: 'POST', body: form });
+    const body = (await response.json().catch(() => ({}))) as { name?: string; subfolder?: string };
+    if (!response.ok || !body.name) throw new Error(`ComfyUI image upload failed: HTTP ${response.status}`);
+    this.logger.log(`[ComfyUI][${traceId}] uploaded reference ${body.name}`);
+    return body.subfolder ? `${body.subfolder}/${body.name}` : body.name;
   }
 
   async releaseModelMemory(traceId = randomUUID().slice(0, 8)): Promise<void> {
@@ -120,6 +183,10 @@ export class ComfyUiProvider implements OnModuleDestroy {
       false,
     );
 
+    return this.executeWorkflow(baseUrl, workflow, traceId);
+  }
+
+  private async executeWorkflow(baseUrl: string, workflow: Record<string, any>, traceId: string): Promise<string> {
     const clientId = randomUUID();
     const submitStartedAt = Date.now();
     this.logger.log(`[ComfyUI][${traceId}] START submit workflow`);

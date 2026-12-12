@@ -11,7 +11,7 @@ export interface CompiledReference {
   colors: Record<string, string>;
   graphics: GraphicSpec[];
   /** Elements the library cannot express; passed to the Agent as free text. */
-  unresolved: Array<{ side: 'front' | 'back'; type: string; color?: string; description: string }>;
+  unresolved: Array<{ side: 'front' | 'back'; type: string; color?: string; description: string; hints?: Record<string, unknown> }>;
   notes: string[];
 }
 
@@ -238,7 +238,13 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
     elements.forEach((element, index) => {
       const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId);
       if (spec) specs.push(spec);
-      else unresolved.push({ side, type: String(element?.type || 'unknown'), color: normalizeHexColor(element?.color), description: String(element?.description || '') });
+      else unresolved.push({
+        side,
+        type: String(element?.type || 'unknown'),
+        color: normalizeHexColor(element?.color),
+        description: String(element?.description || ''),
+        hints: element?.hints && typeof element.hints === 'object' ? element.hints : undefined,
+      });
     });
     return specs;
   };

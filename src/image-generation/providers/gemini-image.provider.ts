@@ -5,6 +5,17 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Agent, Dispatcher, ProxyAgent, fetch as undiciFetch } from 'undici';
+import { parseDataUrl, type ImageEditRequest } from '../image-edit.types';
+
+const SUPPORTED_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
+function nearestAspectRatio(width: number, height: number): string {
+  const target = width / Math.max(1, height);
+  return SUPPORTED_RATIOS.reduce((best, r) => {
+    const [a, b] = r.split(':').map(Number);
+    const [ba, bb] = best.split(':').map(Number);
+    return Math.abs(Math.log(a / b / target)) < Math.abs(Math.log(ba / bb / target)) ? r : best;
+  }, '1:1');
+}
 
 const REQUEST_TIMEOUT_MS = Number(process.env.GEMINI_IMAGE_TIMEOUT_MS) || 180_000;
 const CONNECT_TIMEOUT_MS = Number(process.env.GEMINI_CONNECT_TIMEOUT_MS) || 30_000;
@@ -51,6 +62,24 @@ export class GeminiImageProvider implements OnModuleDestroy {
   }
 
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
+    return this.requestImage([{ text: prompt }], aspectRatio);
+  }
+
+  /** Reference edit: the image is sent inline; a crop is described in words. */
+  async editImage(request: ImageEditRequest): Promise<string> {
+    const { mimeType, buffer } = parseDataUrl(request.referenceDataUrl);
+    const c = request.crop;
+    const region = c
+      ? ` Use ONLY the region of the photo from ${Math.round(c.x * 100)}% to ${Math.round((c.x + c.width) * 100)}% horizontally and ${Math.round(c.y * 100)}% to ${Math.round((c.y + c.height) * 100)}% vertically (measured from the top-left); ignore everything outside it.`
+      : '';
+    const avoid = request.negativePrompt ? ` Avoid: ${request.negativePrompt}.` : '';
+    return this.requestImage([
+      { text: request.prompt + region + avoid },
+      { inlineData: { mimeType, data: buffer.toString('base64') } },
+    ], nearestAspectRatio(request.width, request.height));
+  }
+
+  private async requestImage(parts: unknown[], aspectRatio: string): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException('GEMINI_API_KEY is not configured.');
@@ -63,7 +92,7 @@ export class GeminiImageProvider implements OnModuleDestroy {
     const url = `${baseUrl}/models/${model}:generateContent?key=${apiKey}`;
 
     const payload = JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [{ parts }],
       generationConfig: {
         imageConfig: { aspectRatio },
       },

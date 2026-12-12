@@ -1,0 +1,75 @@
+import { planReferenceArtwork, toBox, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { compileReferenceAnalysis } from './reference-compiler';
+import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
+
+const plan = (analysis: any) => planReferenceArtwork(compileReferenceAnalysis(analysis), analysis);
+
+describe('reference artwork planner', () => {
+  it('plans a repeat print from a front-only photo onto both panels', () => {
+    const jobs = plan({
+      backVisible: false,
+      front: { baseColor: '#FFFFFF', elements: [{
+        type: 'complex-artwork', color: '#B9B4C9', description: 'Full-coverage fluid marble swirl texture',
+        hints: { printKind: 'repeat', bbox: [0.55, 0.38, 0.85, 0.56] },
+      }] },
+    });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ printKind: 'repeat', regionIds: ['FRONT_BODY', 'BACK_BODY'], width: 1024, height: 1024, prompt: REPEAT_PRINT_PROMPT });
+    expect(jobs[0].crop!.x).toBeCloseTo(0.55);
+    expect(jobs[0].crop!.width).toBeCloseTo(0.3);
+  });
+
+  it('uses the single-composition prompt and a portrait canvas for placement prints', () => {
+    const jobs = plan({
+      backVisible: true,
+      front: { baseColor: '#1D3FBF', elements: [{ type: 'complex-artwork', color: '#38C8F0', description: 'Abstract radial sunburst of cyan rays across the full front', hints: { bbox: [0.18, 0.13, 0.47, 0.56] } }] },
+      back: { baseColor: '#1D3FBF', elements: [{ type: 'complex-artwork', color: '#38C8F0', description: 'Matching radial burst across the back', hints: {} }] },
+    });
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({ printKind: 'placement', width: 768, height: 1216, prompt: PLACEMENT_PRINT_PROMPT, regionIds: ['FRONT_BODY'] });
+    expect(jobs[1].crop).toBeUndefined(); // no bbox -> text-only generation
+    expect(jobs[1].regionIds).toEqual(['BACK_BODY']);
+  });
+
+  it('reuses one repeat texture for a matching back element and ignores vector elements', () => {
+    const jobs = plan({
+      backVisible: true,
+      front: { baseColor: '#5A0F1E', elements: [
+        { type: 'side-panel', color: '#111111', hints: {} },
+        { type: 'complex-artwork', color: '#6B1426', description: 'Subtle tone-on-tone damask floral pattern covering the front body', hints: { printKind: 'repeat', bbox: [0.1, 0.5, 0.4, 0.7] } },
+      ] },
+      back: { baseColor: '#5A0F1E', elements: [
+        { type: 'complex-artwork', color: '#6B1426', description: 'Subtle tone-on-tone damask pattern matching the front body', hints: { printKind: 'repeat' } },
+      ] },
+    });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
+  });
+
+  it('normalizes percent and object boxes and rejects degenerate ones', () => {
+    expect(toBox([10, 20, 60, 80])).toEqual({ x: 0.1, y: 0.2, width: 0.5, height: 0.6 });
+    expect(toBox({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 })).toEqual({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 });
+    expect(toBox([0.5, 0.5, 0.51, 0.9])).toBeUndefined();
+    expect(toBox('nope')).toBeUndefined();
+  });
+});
+
+describe('image size helpers', () => {
+  it('reads PNG and JPEG sizes from headers', () => {
+    const png = Buffer.alloc(32);
+    png.writeUInt32BE(0x89504e47, 0);
+    png.writeUInt32BE(735, 16);
+    png.writeUInt32BE(746, 20);
+    expect(getImageSize(png)).toEqual({ width: 735, height: 746 });
+
+    const jpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+      0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0xea, 0x02, 0xdf, 0x03, 0, 0, 0, 0, 0, 0,
+    ]);
+    expect(getImageSize(jpeg)).toEqual({ width: 735, height: 746 });
+  });
+
+  it('converts a normalized box to pixels', () => {
+    expect(boxToPixels({ x: 0.5, y: 0.25, width: 0.5, height: 0.5 }, { width: 800, height: 400 })).toEqual({ x: 400, y: 100, width: 400, height: 200 });
+  });
+});

@@ -27,6 +27,7 @@ import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
+import { planReferenceArtwork } from '../agent/graphics/reference-artwork';
 
 const AI_COSTS = {
   design: 8,
@@ -540,6 +541,7 @@ export class AiService {
       'A pattern of many small diamonds or dots is ALWAYS halftone, never custom-shape.',
       'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem (viewer perspective), width narrow|medium|wide; pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide, cut straight|angled, edgeColor (hex of a thin piping line along its inner edge, if any); chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched; hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v; gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt, count, size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined); slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
       'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
+      'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
       'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
@@ -654,6 +656,8 @@ export class AiService {
   ): string {
     const compiled = compileReferenceAnalysis(visualAnalysis);
     const colorCalls = Object.entries(compiled.colors).map(([regionId, color]) => ({ regionId, color }));
+    const artworks = compiled.unresolved.filter((u) => u.type === 'complex-artwork');
+    const shapes = compiled.unresolved.filter((u) => u.type !== 'complex-artwork').map(({ hints, ...rest }) => rest);
     const hasRequiredText = Boolean(requiredText?.trim());
     return [
       'Recreate the reference image the customer selected as an editable jersey. Fidelity to the reference is the goal: do not redesign, add or remove elements.',
@@ -664,9 +668,12 @@ export class AiService {
       'The reference has already been analysed and compiled into exact tool calls. Make exactly these calls, in this order, with these arguments:',
       '1. set_region_color for each of: ' + JSON.stringify(colorCalls),
       '2. add_graphic for each of: ' + JSON.stringify(compiled.graphics),
-      compiled.unresolved.length
-        ? '3. These elements are not covered by the graphics library. Build each with add_panel_overlay (a clean polygon) if it is a single shape, or generate_panel_overlay if it is complex artwork and that tool is available; otherwise skip it and mention it: ' + JSON.stringify(compiled.unresolved)
-        : '3. Nothing else needs to be built.',
+      shapes.length
+        ? '3. These single shapes are not covered by the graphics library. Build each with add_panel_overlay as a clean polygon: ' + JSON.stringify(shapes)
+        : '3. No other shapes need to be built.',
+      artworks.length
+        ? 'Complex artwork (' + artworks.map((a) => a.description).join('; ') + ') is added by the backend as image layers from the reference photo. Do NOT recreate it with overlays, patterns or generate_panel_overlay; just mention it in your explanation.'
+        : '',
       'Call set_visual_design_system first using these colors as the palette. Do not change the arguments above unless a tool rejects them; if it does, fix only the rejected field.',
       'Do not add any other graphic, overlay, pattern or decal.',
       hasRequiredText
@@ -677,6 +684,120 @@ export class AiService {
       'Reference analysis (for your explanation only): ' + JSON.stringify(visualAnalysis),
       concept?.name && concept.name !== 'reference image' ? 'Concept name: ' + concept.name + '. Brief: ' + JSON.stringify(brief) : '',
     ].filter(Boolean).join('\n');
+  }
+
+  /**
+   * Image fallback for reference elements the graphics library cannot draw.
+   * Each job crops its element from the reference photo, the image provider
+   * flattens it into print artwork (text-only providers use the description),
+   * and the result becomes an image overlay on the panel. Failures are
+   * reported, never fatal: the vector part of the design still ships.
+   */
+  async buildReferenceArtworkOverlays(
+    image: { data: string; mimeType: string },
+    visualAnalysis: Record<string, unknown>,
+    traceId: string,
+  ): Promise<{
+    overlays: Array<Record<string, any>>;
+    generated: number;
+    skipped: Array<{ description: string; reason: string }>;
+    previews: Record<string, string>;
+  }> {
+    const jobs = planReferenceArtwork(compileReferenceAnalysis(visualAnalysis), visualAnalysis as Record<string, any>);
+    const empty = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
+    if (!jobs.length) return empty;
+    if (!this.imageGenerationService.isEnabled()) {
+      return { ...empty, skipped: jobs.map((j) => ({ description: j.description, reason: 'image generation disabled' })) };
+    }
+    const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
+    const canEdit = this.imageGenerationService.supportsReferenceEdit();
+    const results = await Promise.all(jobs.map(async (job) => {
+      try {
+        const dataUrl = await this.traceStep(traceId, `reference artwork [${job.id}] ${job.printKind}`, () =>
+          canEdit && job.crop
+            ? this.imageGenerationService.editImage({
+                referenceDataUrl,
+                prompt: job.prompt,
+                negativePrompt: job.negativePrompt,
+                width: job.width,
+                height: job.height,
+                crop: job.crop,
+                fallbackPrompt: job.fallbackPrompt,
+              })
+            : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1'),
+        );
+        const url = await this.persistConceptImage(dataUrl, 'panel-overlays');
+        const mimeType = dataUrl.match(/^data:([^;]+);/)?.[1] || 'image/png';
+        return { job, url, mimeType, dataUrl };
+      } catch (error) {
+        this.logger.warn(`[AI Design][${traceId}] reference artwork ${job.id} failed: ${this.getErrorMessage(error)}`);
+        return { job, error: this.getErrorMessage(error) };
+      }
+    }));
+
+    const overlays: Array<Record<string, any>> = [];
+    const skipped: Array<{ description: string; reason: string }> = [];
+    const previews: Record<string, string> = {};
+    let generated = 0;
+    for (const r of results) {
+      if (!('url' in r) || !r.url) {
+        skipped.push({ description: r.job.description, reason: String((r as any).error || 'failed') });
+        continue;
+      }
+      generated += 1;
+      previews[r.url] = r.dataUrl;
+      for (const regionId of r.job.regionIds) {
+        overlays.push({
+          id: `${r.job.id}-${regionId === 'FRONT_BODY' ? 'f' : 'b'}`,
+          groupId: r.job.id,
+          type: 'image',
+          regionId,
+          asset: { url: r.url, mimeType: r.mimeType },
+          position: r.job.panelBox,
+          fit: 'cover',
+          rotation: 0,
+          opacity: 1,
+          // Above the base color, below every vector graphic and text.
+          zIndex: -1,
+        });
+      }
+    }
+    return { overlays, generated, skipped, previews };
+  }
+
+  /** Add reference artwork overlays to both the V2 document and the V1 projection. */
+  private mergeReferenceArtwork(
+    design: Record<string, any>,
+    artwork: { overlays: Array<Record<string, any>>; generated: number; skipped: Array<{ description: string; reason: string }> },
+  ) {
+    if (artwork.overlays.length) {
+      if (design.designDocumentV2?.layers) {
+        design.designDocumentV2 = JerseyDesignDocumentV2Schema.parse({
+          ...design.designDocumentV2,
+          layers: { ...design.designDocumentV2.layers, overlays: [...artwork.overlays, ...design.designDocumentV2.layers.overlays] },
+        });
+      }
+      const panelImages = artwork.overlays.map((o) => ({
+        id: o.id,
+        regionId: o.regionId,
+        assetUrl: o.asset.url,
+        prompt: '',
+        fit: o.fit,
+        position: o.position,
+        rotation: o.rotation,
+        opacity: o.opacity,
+        zIndex: o.zIndex,
+      }));
+      if (design.designDocument?.layers) {
+        design.designDocument = JerseyDesignDocumentSchema.parse({
+          ...design.designDocument,
+          layers: { ...design.designDocument.layers, panelImages: [...panelImages, ...(design.designDocument.layers.panelImages || [])] },
+        });
+      }
+      design.panelImages = [...panelImages, ...(design.panelImages || [])];
+      design.additionalCostPoints = Number(design.additionalCostPoints || 0) + artwork.generated * AI_COSTS.pattern;
+    }
+    design.referenceArtwork = { generated: artwork.generated, skipped: artwork.skipped };
   }
 
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
@@ -794,6 +915,8 @@ export class AiService {
     );
 
     try {
+      const referenceImage = await this.loadConceptImagePart(selectedConcept.imageUrl);
+      const artworkPromise = this.buildReferenceArtworkOverlays(referenceImage, visualAnalysis, String(sessionTask.id));
       const design = await this.buildDesignResult(
         {
           ...dto,
@@ -810,6 +933,7 @@ export class AiService {
         String(sessionTask.id),
         true,
       );
+      this.mergeReferenceArtwork(design, await artworkPromise);
 
       const designDocument = await this.createDesignDocument(
         design,
