@@ -1,0 +1,103 @@
+import { compileReferenceAnalysis, normalizeHexColor } from './reference-compiler';
+
+describe('reference compiler', () => {
+  it('normalizes hex colors without #', () => {
+    expect(normalizeHexColor('0066cc')).toBe('#0066CC');
+    expect(normalizeHexColor('#fff')).toBe('#FFFFFF');
+    expect(normalizeHexColor('blue')).toBeUndefined();
+  });
+
+  it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        baseColor: 'FFFFFF', collarColor: 'FFFFFF', trimColor: '111111',
+        elements: [{ type: 'halftone', color: '1E4FD8', hints: { motif: 'diamond', largestAt: 'top', sizeChange: 'shrinking', coverage: 'full', density: 'medium' } }],
+      },
+    });
+    expect(compiled.colors).toEqual({
+      FRONT_BODY: '#FFFFFF', BACK_BODY: '#FFFFFF', COLLAR: '#FFFFFF', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111',
+    });
+    expect(compiled.graphics).toHaveLength(1);
+    expect(compiled.graphics[0]).toMatchObject({
+      primitive: 'halftone', dotShape: 'diamond', solidEdge: 'top', extent: 1, columns: 11, counterpart: 'same', color: '#1E4FD8',
+    });
+  });
+
+  it('reclassifies a repeated diamond "custom-shape" as halftone', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#FFFFFF', elements: [{ type: 'custom-shape', color: '#0066CC', description: 'Repeating blue diamond pattern covering entire front' }] },
+    });
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'halftone', dotShape: 'diamond', extent: 1 });
+    expect(compiled.unresolved).toHaveLength(0);
+  });
+
+  it('merges matching front/back elements and keeps true singles', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: true,
+      front: { baseColor: '#1D428A', elements: [
+        { type: 'sash', color: '#C8102E', hints: { from: 'left-shoulder', to: 'right-hem', width: 'wide' } },
+        { type: 'custom-shape', color: '#FFFFFF', description: 'single star on chest' },
+      ] },
+      back: { baseColor: '#1D428A', elements: [
+        { type: 'sash', color: '#C8102E', hints: {} },
+        { type: 'hem-band', color: '#FFFFFF', hints: { count: 2 } },
+      ] },
+    });
+    const prims = compiled.graphics.map((g) => `${g.primitive}:${g.regionId}:${g.counterpart}`);
+    expect(prims).toEqual(['sash:FRONT_BODY:same', 'hem-band:BACK_BODY:none']);
+    expect(compiled.graphics[0].width).toBe(0.22);
+    expect(compiled.unresolved).toEqual([expect.objectContaining({ type: 'custom-shape', side: 'front' })]);
+  });
+
+  it('keeps the sash direction the back view shows', () => {
+    // covered below
+  });
+
+  it('maps side-panel piping and an arched chest band', () => {
+    // (see below)
+  });
+
+  it('maps stars and lightning along the flanks to side-symbols', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#0B1F3A', elements: [
+        { type: 'complex-artwork', color: '#F2E6C9', description: 'Vertical column of cream five-pointed stars aligned vertically down each side panel', hints: {} },
+        { type: 'custom-shape', color: '#FFFFFF', description: 'Bold white jagged lightning bolt graphic running vertically along both side seams from shoulders to hem.', hints: {} },
+        { type: 'custom-shape', color: '#FFFFFF', description: 'Large partial five-pointed star positioned along each flank, outlined in red', secondaryColor: '#C8102E', hints: {} },
+        { type: 'custom-shape', color: '#FFFFFF', description: 'Large partial five-pointed star along each flank at the mid-torso/ribcage, filled with white and outlined in gold', hints: {} },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'side-symbols', symbol: 'star', count: 5, sides: 'both' });
+    expect(compiled.graphics[1]).toMatchObject({ primitive: 'side-symbols', symbol: 'bolt', count: 1, length: 0.8 });
+    expect(compiled.graphics[2]).toMatchObject({ primitive: 'side-symbols', symbol: 'star', count: 1, width: 0.24, secondaryColor: '#C8102E' });
+    expect(compiled.graphics[3]).toMatchObject({ primitive: 'side-symbols', secondaryColor: '#D4AF37', y: 0.42 });
+  });
+
+  it('maps side-panel piping and an arched chest band (fields)', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1F2633', elements: [
+        { type: 'side-panel', color: '#FFFFFF', secondaryColor: '#C8102E', description: 'White side stripe with red edge', hints: { width: 'narrow' } },
+        { type: 'custom-shape', color: '#FFFFFF', description: 'Horizontal arched white band across the upper chest', hints: {} },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'side-panel', secondaryColor: '#C8102E', width: 0.08 });
+    expect(compiled.graphics[1]).toMatchObject({ primitive: 'chest-band', curve: 0.08, y: 0.3 });
+  });
+
+  it('keeps the sash direction the back view shows (same/mirror)', () => {
+    const sash = { type: 'sash', color: '#AB2C36', hints: { from: 'right-shoulder', to: 'left-hem', width: 'wide' } };
+    const same = compileReferenceAnalysis({ backVisible: true, front: { baseColor: '#1F2633', elements: [sash] }, back: { baseColor: '#1F2633', elements: [sash] } });
+    expect(same.graphics[0].counterpart).toBe('same');
+    const flipped = compileReferenceAnalysis({
+      backVisible: true,
+      front: { baseColor: '#1F2633', elements: [sash] },
+      back: { baseColor: '#1F2633', elements: [{ ...sash, hints: { from: 'left-shoulder', to: 'right-hem' } }] },
+    });
+    expect(flipped.graphics[0].counterpart).toBe('mirror');
+  });
+});

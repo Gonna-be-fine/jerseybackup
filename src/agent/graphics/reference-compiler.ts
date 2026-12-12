@@ -1,0 +1,276 @@
+import { GraphicSpecSchema, GRAPHIC_ANCHORS, mirrorGraphicSpec, type GraphicSpec } from './garment-graphics';
+
+/**
+ * Deterministic compiler: vision analysis of a reference image -> exact
+ * region colors and add_graphic specs. Keeping this in code (instead of
+ * letting the Agent reinterpret free text) is what makes "build it like this
+ * picture" reproducible.
+ */
+
+export interface CompiledReference {
+  colors: Record<string, string>;
+  graphics: GraphicSpec[];
+  /** Elements the library cannot express; passed to the Agent as free text. */
+  unresolved: Array<{ side: 'front' | 'back'; type: string; color?: string; description: string }>;
+  notes: string[];
+}
+
+type AnyRecord = Record<string, any>;
+
+export function normalizeHexColor(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const m = value.trim().match(/^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/);
+  if (!m) return undefined;
+  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return `#${hex.toUpperCase()}`;
+}
+
+const WIDTH = { narrow: 0.08, medium: 0.14, wide: 0.22 } as const;
+const CHEVRON_Y = { 'upper-chest': 0.35, mid: 0.55, lower: 0.75 } as const;
+const DENSITY_COLUMNS = { sparse: 8, medium: 11, dense: 15 } as const;
+const COVERAGE_EXTENT: Record<string, number> = { full: 1, most: 0.8, half: 0.5, partial: 0.3 };
+const EDGES = ['top', 'bottom', 'left', 'right'] as const;
+const CHEST_BAND_Y: Record<string, number> = { 'upper-chest': 0.3, chest: 0.4, mid: 0.5 };
+const SLASH_LENGTH: Record<string, number> = { short: 0.18, medium: 0.3, long: 0.45 };
+const SYMBOL_SIZE: Record<string, number> = { small: 0.05, medium: 0.08, large: 0.14, huge: 0.24 };
+
+const NAMED_COLORS: Record<string, string> = {
+  gold: '#D4AF37', golden: '#D4AF37', silver: '#C0C0C0', white: '#FFFFFF', black: '#111111',
+  red: '#C8102E', navy: '#1D2A4D', blue: '#1D4ED8', yellow: '#F2C94C', orange: '#F26B1D', green: '#1E7B3A', purple: '#5B2A86',
+};
+
+/** Color name mentioned after outline/border words, e.g. "outlined in gold". */
+function namedColorIn(text: string): string | undefined {
+  const m = /(outline[ds]?|border(?:ed)?|stroke[ds]?)\s+(?:in|with)?\s*([a-z]+)/.exec(text);
+  return (m && NAMED_COLORS[m[2]]) || undefined;
+}
+
+function looksLikeSideSymbol(element: AnyRecord): boolean {
+  const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
+  return /(star|bolt|lightning|星|闪电)/.test(text) && /(side|flank|seam|rib|panel|侧)/.test(text);
+}
+const SLASH_WIDTH: Record<string, number> = { thin: 0.018, medium: 0.03, thick: 0.05 };
+const BAND_HEIGHT: Record<string, number> = { thin: 0.03, narrow: 0.03, medium: 0.045, wide: 0.07 };
+
+function looksLikeChestBand(element: AnyRecord): boolean {
+  const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
+  return /(band|stripe|panel|条|带)/.test(text) && /(chest|across|horizontal|arch|arc|胸|横)/.test(text);
+}
+
+const pick = <T extends Record<string, unknown>>(table: T, key: unknown, fallback: T[keyof T]): T[keyof T] =>
+  (typeof key === 'string' && key.trim().toLowerCase() in table ? table[key.trim().toLowerCase() as keyof T] : fallback);
+const anchor = (value: unknown, fallback: (typeof GRAPHIC_ANCHORS)[number]) =>
+  (typeof value === 'string' && (GRAPHIC_ANCHORS as readonly string[]).includes(value) ? value : fallback) as (typeof GRAPHIC_ANCHORS)[number];
+const edge = (value: unknown, fallback: (typeof EDGES)[number]) =>
+  (typeof value === 'string' && (EDGES as readonly string[]).includes(value) ? value : fallback) as (typeof EDGES)[number];
+const num = (value: unknown, min: number, max: number) => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
+};
+
+/** Repeated small motifs that the vision model sometimes labels custom-shape. */
+function looksLikeRepeatedMotif(element: AnyRecord): string | null {
+  const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
+  if (!/(pattern|repeat|repeating|grid|all-over|allover|scattered|图案|重复|满印|密集)/.test(text)) return null;
+  if (/(diamond|rhomb|菱形)/.test(text)) return 'diamond';
+  if (/(square|方块|方形)/.test(text)) return 'square';
+  if (/(dot|circle|圆点|波点)/.test(text)) return 'circle';
+  return null;
+}
+
+function elementToSpec(element: AnyRecord, id: string, regionId: string): GraphicSpec | null {
+  const color = normalizeHexColor(element.color);
+  if (!color) return null;
+  const hints: AnyRecord = element.hints && typeof element.hints === 'object' ? element.hints : {};
+  const secondaryColor = normalizeHexColor(element.secondaryColor);
+  let type = String(element.type || '').toLowerCase();
+  const motif = type === 'custom-shape' ? looksLikeRepeatedMotif(element) : null;
+  if (motif) type = 'halftone';
+  if (type === 'custom-shape' && looksLikeChestBand(element)) type = 'chest-band';
+  const sideSymbol = looksLikeSideSymbol(element);
+  if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
+  const text = `${element.description || ''}`.toLowerCase();
+
+  const base = { id, regionId, color, opacity: 1, counterpart: 'none' as const };
+  let raw: AnyRecord | null = null;
+  switch (type) {
+    case 'sash':
+      raw = { ...base, primitive: 'sash', from: anchor(hints.from, 'left-shoulder'), to: anchor(hints.to, 'right-hem'), width: pick(WIDTH, hints.width, WIDTH.medium) };
+      break;
+    case 'pinstripes':
+      raw = { ...base, primitive: 'pinstripes', count: num(hints.count, 1, 16) ?? 9, angle: num(hints.angle, -40, 40) ?? 0 };
+      break;
+    case 'side-panel': {
+      raw = { ...base, primitive: 'side-panel', width: pick(WIDTH, hints.width, WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
+      const edgeColor = normalizeHexColor(hints.edgeColor) || normalizeHexColor(hints.trimColor)
+        || (/(edge|border|piping|trim|outline|滚边|描边|细边)/.test(text) ? secondaryColor : undefined);
+      if (edgeColor && edgeColor !== color) raw.secondaryColor = edgeColor;
+      break;
+    }
+    case 'chest-band':
+      raw = {
+        ...base,
+        primitive: 'chest-band',
+        y: pick(CHEST_BAND_Y, hints.position, CHEST_BAND_Y['upper-chest']),
+        // The description is often more specific than the hint ("broad arched band").
+        height: /(broad|wide|thick|宽|粗)/.test(text)
+          ? Math.max(BAND_HEIGHT.wide, pick(BAND_HEIGHT, hints.thickness ?? hints.width, BAND_HEIGHT.wide))
+          : pick(BAND_HEIGHT, hints.thickness ?? hints.width, BAND_HEIGHT.medium),
+        curve: /(straight|flat|直)/.test(String(hints.shape || '')) ? 0 : /(arch|arc|curve|弧)/.test(`${hints.shape || ''} ${text}`) ? 0.08 : 0.03,
+      };
+      // "band overlapping the sash" -> draw it above the sash.
+      if (/(overlap|over the|on top|覆盖|压)/.test(text)) raw.zIndex = 5;
+      if (secondaryColor && secondaryColor !== color && /(line|stripe|edge|trim|细线|描边)/.test(text)) raw.secondaryColor = secondaryColor;
+      break;
+    case 'hem-band':
+      raw = { ...base, primitive: 'hem-band', count: num(hints.count, 1, 3) ?? 1 };
+      break;
+    case 'chevron':
+      raw = { ...base, primitive: 'chevron', y: pick(CHEVRON_Y, hints.position, CHEVRON_Y.mid), direction: hints.direction === 'up' ? 'up' : 'down', count: num(hints.count, 1, 3) ?? 1 };
+      break;
+    case 'shoulder-yoke':
+      raw = { ...base, primitive: 'shoulder-yoke', edgeShape: ['flat', 'arc', 'v'].includes(hints.edgeShape) ? hints.edgeShape : 'arc' };
+      break;
+    case 'gradient-fade': {
+      const stops = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      raw = {
+        ...base,
+        primitive: 'gradient-fade',
+        solidEdge: edge(hints.solidEdge ?? hints.largestAt, 'bottom'),
+        extent: pick(COVERAGE_EXTENT, hints.coverage, 0.45),
+      };
+      if (stops.length >= 2) raw.colors = stops.slice(0, 5);
+      // "solid block that softens into the body" -> hold the color before fading.
+      const hold = num(hints.solidPortion, 0, 0.9);
+      if (hold !== undefined) raw.hold = hold;
+      else if (/(block|solid|色块|实色)/.test(text) && !raw.colors) raw.hold = 0.5;
+      break;
+    }
+    case 'side-symbols': {
+      const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
+      const symbol = hints.symbol === 'bolt' || /(bolt|lightning|闪电)/.test(desc) ? 'bolt' : 'star';
+      const pos = String(hints.position || '').toLowerCase();
+      let count = num(hints.count, 1, 12) ?? (/(column|row|series|stack|一列|一排)/.test(desc) ? 5 : 1);
+      if (/(single|one |large|huge|partial|big|大)/.test(desc) && hints.count === undefined) count = 1;
+      const bigDefault = count === 1 && symbol === 'star' ? 'huge' : 'medium';
+      raw = {
+        ...base,
+        primitive: 'side-symbols',
+        symbol,
+        count,
+        width: pick(SYMBOL_SIZE, hints.size, SYMBOL_SIZE[bigDefault]),
+        sides: ['left', 'right', 'both'].includes(hints.sides) ? hints.sides : /(left|right)\b/.test(pos) && !/both/.test(desc) ? (/right/.test(pos) ? 'right' : 'left') : 'both',
+        y: /(upper|top|chest|rib|armpit|上)/.test(`${pos} ${text}`) ? 0.42 : /(lower|bottom|hem|下)/.test(pos) ? 0.78 : 0.62,
+        length: symbol === 'bolt' && count === 1 ? (/(full|shoulder|hem|整)/.test(`${pos} ${desc}`) ? 0.8 : 0.5) : /(full|整)/.test(pos) ? 0.7 : 0.5,
+      };
+      // A big star straddling the seam reads as "partial": centre it on the seam.
+      raw.x = count === 1 && symbol === 'star' ? 0.03 : 0.07;
+      const outlineColor = normalizeHexColor(hints.outlineColor)
+        || (/(outline|border|stroke|描边)/.test(desc) ? secondaryColor || namedColorIn(desc) : undefined);
+      if (outlineColor && outlineColor !== color) raw.secondaryColor = outlineColor;
+      break;
+    }
+    case 'slash-strokes': {
+      const pos = String(hints.position || '').toLowerCase();
+      const posX = /right/.test(pos) ? 0.78 : /center|middle|中/.test(pos) ? 0.5 : 0.22;
+      const posY = /(upper|top|chest|shoulder|上)/.test(pos) ? 0.35 : /(mid|waist|中)/.test(pos) ? 0.55 : 0.72;
+      raw = {
+        ...base,
+        primitive: 'slash-strokes',
+        count: num(hints.count, 1, 5) ?? 3,
+        angle: num(hints.angle, -80, 80) ?? 55,
+        x: posX,
+        y: posY,
+        length: pick(SLASH_LENGTH, hints.length, SLASH_LENGTH.medium),
+        width: pick(SLASH_WIDTH, hints.thickness ?? hints.width, SLASH_WIDTH.medium),
+        sides: ['left', 'right', 'both'].includes(hints.sides) ? hints.sides : /(both|each|pair|两侧|对称)/.test(`${pos} ${text}`) ? 'both' : 'left',
+      };
+      break;
+    }
+    case 'halftone': {
+      const uniform = String(hints.sizeChange || '').toLowerCase() === 'uniform';
+      raw = {
+        ...base,
+        primitive: 'halftone',
+        dotShape: ['circle', 'diamond', 'square'].includes(hints.motif) ? hints.motif : motif || 'circle',
+        solidEdge: edge(hints.largestAt ?? hints.solidEdge, 'top'),
+        extent: typeof hints.coverage === 'number' ? num(hints.coverage, 0.1, 1) : pick(COVERAGE_EXTENT, hints.coverage, motif ? 1 : 0.45),
+        columns: pick(DENSITY_COLUMNS, hints.density, motif ? DENSITY_COLUMNS.medium : DENSITY_COLUMNS.sparse),
+        minDotScale: uniform ? 1 : 0.25,
+      };
+      break;
+    }
+    default:
+      return null;
+  }
+  if (secondaryColor && ['sash', 'chevron', 'shoulder-yoke'].includes(raw.primitive) && hints.accentLines) raw.secondaryColor = secondaryColor;
+  const parsed = GraphicSpecSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Two elements describe the same motif on front and back. */
+function sameMotif(a: GraphicSpec, b: GraphicSpec) {
+  return a.primitive === b.primitive && a.color === b.color;
+}
+
+export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference {
+  const front: AnyRecord = analysis?.front || {};
+  const backVisible = analysis?.backVisible !== false && Array.isArray(analysis?.back?.elements);
+  const back: AnyRecord = backVisible ? analysis.back || {} : front;
+  const notes: string[] = [];
+  if (!backVisible) notes.push('Only the front is visible in the reference; the back reuses the front design.');
+
+  const colors: Record<string, string> = {};
+  const set = (region: string, value: unknown) => {
+    const hex = normalizeHexColor(value);
+    if (hex) colors[region] = hex;
+  };
+  set('FRONT_BODY', front.baseColor);
+  set('BACK_BODY', back.baseColor ?? front.baseColor);
+  set('COLLAR', front.collarColor ?? front.baseColor);
+  set('LEFT_SLEEVE', front.trimColor ?? front.collarColor ?? front.baseColor);
+  set('RIGHT_SLEEVE', front.trimColor ?? front.collarColor ?? front.baseColor);
+
+  const unresolved: CompiledReference['unresolved'] = [];
+  const build = (side: 'front' | 'back', regionId: string) => {
+    const specs: GraphicSpec[] = [];
+    const elements: AnyRecord[] = Array.isArray((side === 'front' ? front : back).elements) ? (side === 'front' ? front : back).elements : [];
+    elements.forEach((element, index) => {
+      const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId);
+      if (spec) specs.push(spec);
+      else unresolved.push({ side, type: String(element?.type || 'unknown'), color: normalizeHexColor(element?.color), description: String(element?.description || '') });
+    });
+    return specs;
+  };
+  const frontSpecs = build('front', 'FRONT_BODY');
+  const backSpecs = backVisible ? build('back', 'BACK_BODY') : [];
+
+  // Merge motifs that appear on both sides into one graphic with a counterpart.
+  const graphics: GraphicSpec[] = [];
+  const usedBack = new Set<number>();
+  for (const spec of frontSpecs) {
+    const matchIndex = backVisible ? backSpecs.findIndex((b, i) => !usedBack.has(i) && sameMotif(spec, b)) : -1;
+    if (!backVisible || matchIndex >= 0) {
+      if (matchIndex >= 0) usedBack.add(matchIndex);
+      const backSpec = matchIndex >= 0 ? backSpecs[matchIndex] : undefined;
+      let counterpart: 'same' | 'mirror';
+      if (backSpec && spec.primitive === 'sash') {
+        // Trust what the back view shows: same anchors -> same, flipped anchors -> mirror.
+        const flipped = mirrorGraphicSpec(spec);
+        const sameDir = backSpec.from === spec.from && backSpec.to === spec.to;
+        const mirrorDir = backSpec.from === flipped.from && backSpec.to === flipped.to;
+        counterpart = sameDir ? 'same' : mirrorDir ? 'mirror' : 'mirror';
+      } else if (backSpec && spec.primitive === 'side-panel' && spec.sides !== 'both') {
+        counterpart = backSpec.sides === spec.sides ? 'same' : 'mirror';
+      } else {
+        const asymmetric = spec.primitive === 'sash' || (spec.primitive === 'side-panel' && spec.sides !== 'both');
+        counterpart = asymmetric ? 'mirror' : 'same';
+      }
+      graphics.push({ ...spec, id: spec.id.replace('ref-front', 'ref'), counterpart });
+    } else {
+      graphics.push(spec);
+    }
+  }
+  backSpecs.forEach((spec, i) => { if (!usedBack.has(i)) graphics.push(spec); });
+  return { colors, graphics, unresolved, notes };
+}

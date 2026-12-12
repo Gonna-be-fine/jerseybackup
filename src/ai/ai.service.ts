@@ -26,6 +26,7 @@ import { AiPanelDesignDto } from './dto/ai-panel-design.dto';
 import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
+import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
 
 const AI_COSTS = {
   design: 8,
@@ -414,12 +415,11 @@ export class AiService {
       const concepts: Array<Record<string, unknown>> = [];
       for (const concept of plan.concepts) {
         const conceptId = randomUUID();
+        // Layout rules first: some providers (CogView) truncate long prompts.
         const imagePrompt = [
+          'Flat product catalog image of ONE sleeveless sports jersey shown twice: front view on the left, back view on the right, same design and colors on both.',
+          'Clean light grey background, even studio light, no people, no mannequin, no shorts, no text, no numbers, no logos.',
           concept.imagePrompt,
-          'Product-only sportswear catalog presentation. Show exactly two views in this single image: front view on the left and back view on the right.',
-          'Both views must depict the same garment design, matching panel geometry, colors, trim and stripe placement.',
-          'Use a clean light neutral background, soft studio lighting, realistic sports fabric, crisp garment silhouette.',
-          'No people, no mannequin, no shorts, no extra garments, no readable text, no numbers, no logos, no watermark.',
         ].join(' ');
 
         const imageDataUrl = await this.imageGenerationService.generateImage(
@@ -521,37 +521,90 @@ export class AiService {
    */
   private async analyzeSelectedConceptImage(imageUrl: string): Promise<Record<string, unknown>> {
     const image = await this.loadConceptImagePart(imageUrl);
+    return this.analyzeConceptImagePart(image);
+  }
+
+  /**
+   * Visual teardown of a preview image, expressed in the parametric graphics
+   * vocabulary (sash, side-panel, hem-band, ...) so the design Agent can
+   * rebuild it with add_graphic instead of guessed polygons.
+   */
+  async analyzeConceptImagePart(image: { data: string; mimeType: string }): Promise<Record<string, unknown>> {
+    const elementTypes = 'sash | pinstripes | side-panel | hem-band | chevron | shoulder-yoke | chest-band | gradient-fade | slash-strokes | side-symbols | halftone | custom-shape | complex-artwork';
     const prompt = [
-      'You are a senior sportswear technical designer performing a visual teardown of a selected sports jersey concept.',
-      'Analyze the supplied reference image itself. It contains front view on the left and back view on the right.',
-      'Return JSON only. Do not redesign, embellish, simplify, or invent details that are not visible.',
-      'Describe the garment separately for front and back. Identify dominant/base colors, secondary colors, accent colors, collar trim, armhole trim, side panels, hem details, large color-block shapes, diagonal bands, chevrons, stripes, and repeated fabric textures.',
-      'For each large panel graphic, explain its exact visual path in plain language: where it starts and ends relative to the garment body, its direction, approximate width, edge shape, and whether it crosses the front/back continuously. Also provide normalizedPoints as 3-12 polygon points, each x/y from 0 to 1 relative to the visible torso/body bounding rectangle (x=left to right, y=top to bottom), tracing the color block boundary clockwise. Do not include the garment outside silhouette.',
-      'Distinguish true cut-and-sew color panels from printed graphics and from all-over repeat textures.',
-      'If the image shows a diagonal sash or large geometric color block, it MUST be listed under majorPanelGraphics, never classified as an all-over pattern.',
-      'Do not infer readable text or logos if they are absent. Ignore background decorations and presentation props.',
-      'Use this exact JSON structure: {"overallStyle":"...","colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"...","normalizedPoints":[{"x":0.1,"y":0.2},{"x":0.8,"y":0.3},{"x":0.7,"y":0.5}]}],"trimDetails":["..."],"texture":"..."},"back":{"baseColor":"#112233","majorPanelGraphics":[{"description":"...","color":"#112233","shape":"...","placement":"...","direction":"...","edgeTreatment":"...","normalizedPoints":[{"x":0.1,"y":0.2},{"x":0.8,"y":0.3},{"x":0.7,"y":0.5}]}],"trimDetails":["..."],"texture":"..."},"crossViewConsistency":["..."],"mustPreserve":["..."],"uncertainties":["..."]}.',
-      'Keep descriptions concrete and concise. Hex colors must be sampled/estimated from the image, not chosen from a new palette.',
-    ].join(' ');
+      'You are a senior sportswear technical designer. Analyze the jersey in this image so it can be rebuilt as a print design.',
+      'The image may be a catalog shot (front view left, back view right) OR a photo of a person wearing it (usually only the front is visible). If the back is not visible, set "backVisible": false and leave back.elements empty.',
+      'Describe ONLY the garment print. Ignore the person, background, shadows, fabric folds, shorts, watermarks, logos and any text.',
+      'Break each visible side into a base color plus graphic elements. Classify every element with exactly one type from: ' + elementTypes + '.',
+      'Type guide: sash = one straight diagonal band across the body; pinstripes = several thin parallel lines; side-panel = color panel along the side seam from armpit to hem; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = solid color block over the shoulders/upper chest; chest-band = a horizontal band (straight or arched) running across the chest from side to side; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = stars or lightning bolts placed along the side seams/flanks (a column of small ones, one big partial one, or one tall bolt); halftone = MANY small repeated motifs (dots, diamonds, squares) in a grid, whether they shrink gradually or stay the same size; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = illustration, camouflage, marble, floral, brush texture, radial burst or any all-over texture.',
+      'A pattern of many small diamonds or dots is ALWAYS halftone, never custom-shape.',
+      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem (viewer perspective), width narrow|medium|wide; pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide, cut straight|angled, edgeColor (hex of a thin piping line along its inner edge, if any); chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched; hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v; gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt, count, size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined); slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
+      'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
+      'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+    ].join('\n');
 
-    const visionModelName = GEMINI_VISION_MODEL;
-    this.logger.log(
-      `Analyzing selected concept image with Gemini vision model: ${visionModelName}`,
-    );
+    const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
+    if (provider === 'zhipu') {
+      const text = await this.generateZhipuVisionText(prompt, image);
+      return this.parseJsonObject(text);
+    }
 
-    const response = await this.generateGeminiContent(visionModelName, [
+    this.logger.log(`Analyzing concept image with Gemini vision model: ${GEMINI_VISION_MODEL}`);
+    const response = await this.generateGeminiContent(GEMINI_VISION_MODEL, [
       { text: prompt },
-      {
-        inlineData: {
-          data: image.data,
-          mimeType: image.mimeType,
-        },
-      },
+      { inlineData: { data: image.data, mimeType: image.mimeType } },
     ], {
       responseMimeType: 'application/json',
     });
-
     return this.parseJsonObject(this.extractText(response));
+  }
+
+  /**
+   * Zhipu GLM vision (free glm-4.6v-flash, falling back to glm-4v-flash when
+   * the free tier is rate limited).
+   */
+  private async generateZhipuVisionText(prompt: string, image: { data: string; mimeType: string }): Promise<string> {
+    const apiKey = process.env.ZHIPUAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('VISION_PROVIDER=zhipu requires ZHIPUAI_API_KEY.');
+    const baseUrl = (process.env.ZHIPU_BASE_URL?.trim() || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '');
+    const models = (process.env.ZHIPU_VISION_MODELS || 'glm-4.6v-flash,glm-4v-flash')
+      .split(',').map((item) => item.trim()).filter(Boolean);
+    const errors: string[] = [];
+    for (const model of models) {
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const startedAt = Date.now();
+        const response = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            messages: [{
+              role: 'user',
+              content: [
+                { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.data}` } },
+                { type: 'text', text: prompt },
+              ],
+            }],
+            thinking: { type: 'disabled' },
+            temperature: 0.2,
+          }),
+          signal: AbortSignal.timeout(Number(process.env.ZHIPU_TIMEOUT_MS) || 180_000),
+        });
+        const body: any = await response.json().catch(() => ({}));
+        const text = body?.choices?.[0]?.message?.content;
+        if (response.ok && typeof text === 'string' && text.trim()) {
+          this.logger.log(`Concept image analyzed with Zhipu ${model} (${Date.now() - startedAt}ms)`);
+          return text;
+        }
+        const reason = `${model} HTTP ${response.status}: ${body?.error?.message || 'empty response'}`;
+        errors.push(reason);
+        this.logger.warn(`Zhipu vision attempt ${attempt} failed: ${reason}`);
+        if (response.status !== 429) break; // only rate limits are worth retrying on the same model
+        await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+      }
+    }
+    throw new Error(`Zhipu vision analysis failed: ${errors.join(' | ')}`);
   }
 
   private async createDesignDocument(
@@ -585,6 +638,45 @@ export class AiService {
       },
     };
     return JerseyDesignDocumentSchema.parse(document);
+  }
+
+  /**
+   * Prompt that turns a selected preview image into an editable design.
+   * The visual analysis is expressed in graphics-library terms, so every
+   * element maps onto a concrete tool call.
+   */
+  buildConceptRealizationPrompt(
+    originalPrompt: string,
+    visualAnalysis: Record<string, unknown>,
+    concept: Record<string, any>,
+    brief: Record<string, unknown>,
+    requiredText?: string,
+  ): string {
+    const compiled = compileReferenceAnalysis(visualAnalysis);
+    const colorCalls = Object.entries(compiled.colors).map(([regionId, color]) => ({ regionId, color }));
+    const hasRequiredText = Boolean(requiredText?.trim());
+    return [
+      'Recreate the reference image the customer selected as an editable jersey. Fidelity to the reference is the goal: do not redesign, add or remove elements.',
+      '',
+      'Original customer request:',
+      originalPrompt,
+      '',
+      'The reference has already been analysed and compiled into exact tool calls. Make exactly these calls, in this order, with these arguments:',
+      '1. set_region_color for each of: ' + JSON.stringify(colorCalls),
+      '2. add_graphic for each of: ' + JSON.stringify(compiled.graphics),
+      compiled.unresolved.length
+        ? '3. These elements are not covered by the graphics library. Build each with add_panel_overlay (a clean polygon) if it is a single shape, or generate_panel_overlay if it is complex artwork and that tool is available; otherwise skip it and mention it: ' + JSON.stringify(compiled.unresolved)
+        : '3. Nothing else needs to be built.',
+      'Call set_visual_design_system first using these colors as the palette. Do not change the arguments above unless a tool rejects them; if it does, fix only the rejected field.',
+      'Do not add any other graphic, overlay, pattern or decal.',
+      hasRequiredText
+        ? 'Text: add the customer text exactly ("' + requiredText + '") with add_text, in a color that contrasts with the base color.'
+        : 'Text: the reference has no lettering and the customer gave no required text, so do NOT call add_text.',
+      compiled.notes.length ? 'Notes: ' + compiled.notes.join(' ') : '',
+      '',
+      'Reference analysis (for your explanation only): ' + JSON.stringify(visualAnalysis),
+      concept?.name && concept.name !== 'reference image' ? 'Concept name: ' + concept.name + '. Brief: ' + JSON.stringify(brief) : '',
+    ].filter(Boolean).join('\n');
   }
 
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
@@ -693,32 +785,13 @@ export class AiService {
     // text-only concept brief is supplementary and must never override it.
     const visualAnalysis = await this.analyzeSelectedConceptImage(selectedConcept.imageUrl);
 
-    const designPrompt = [
-      'Original customer request:',
+    const designPrompt = this.buildConceptRealizationPrompt(
       sessionTask.prompt,
-      '',
-      'VISUAL SOURCE OF TRUTH — analysis of the exact image selected by the customer:',
-      JSON.stringify(visualAnalysis),
-      'You MUST preserve the visible front/back composition, major panel graphics, color relationships, trim and texture described above. Do not reinterpret the concept as a different jersey.',
-      'Large diagonal bands and geometric color blocks are panel graphics, not repeating patterns. Do not replace them with all-over textures.',
-      '',
-      'Selected concept text brief (supplementary only; image analysis takes priority):',
-      JSON.stringify({
-        name: selectedConcept.name,
-        designDirection: selectedConcept.designDirection,
-        visualFocalPoint: selectedConcept.visualFocalPoint,
-        tagline: selectedConcept.tagline,
-        designPhilosophy: selectedConcept.designPhilosophy,
-        palette: selectedConcept.palette,
-        visualLanguage: selectedConcept.visualLanguage,
-        panelIdeas: selectedConcept.panelIdeas,
-        graphicIdeas: selectedConcept.graphicIdeas,
-      }),
-      '',
-      'Design brief:',
-      JSON.stringify(savedResult.brief || {}),
-      'Do not create a different concept. Convert the selected image into practical editable colors, text, decals, panelImages, repeating patterns and supported semantic region layers. Use panelImages for large or complex major panel graphics. Use panelOverlays only for a simple, precisely defined vector shape that genuinely needs editable geometry; do not automatically convert every majorPanelGraphic into a panelOverlay. If no such shape is essential, return panelOverlays as an empty array.',
-    ].join('\n');
+      visualAnalysis,
+      selectedConcept,
+      savedResult.brief || {},
+      primaryText,
+    );
 
     try {
       const design = await this.buildDesignResult(
@@ -794,7 +867,7 @@ export class AiService {
     const resourceBaseDir =
       process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py';
     const rootDir = path.resolve(resourceBaseDir);
-    if (!['concepts', 'panel-images', 'decals'].includes(folder)) {
+    if (!['concepts', 'panel-images', 'panel-overlays', 'decals'].includes(folder)) {
       throw new Error('Invalid generated image folder.');
     }
     const outputDir = path.resolve(rootDir, 'ai-generated', folder);
@@ -2232,6 +2305,9 @@ Constraints & Code Requirements:
     if (provider === 'gemini') {
       return this.hasGeminiKey();
     }
+    if (provider === 'zhipu') {
+      return this.hasZhipuKey();
+    }
     return true;
   }
 
@@ -2243,3 +2319,4 @@ Constraints & Code Requirements:
     return error instanceof Error ? error.message : String(error);
   }
 }
+

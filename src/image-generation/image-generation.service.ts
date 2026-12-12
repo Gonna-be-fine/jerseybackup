@@ -2,6 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { randomUUID } from 'crypto';
 import { ComfyUiProvider } from './providers/comfyui.provider';
 import { GeminiImageProvider } from './providers/gemini-image.provider';
+import { ZhipuImageProvider } from './providers/zhipu-image.provider';
 
 @Injectable()
 export class ImageGenerationService {
@@ -11,6 +12,7 @@ export class ImageGenerationService {
   constructor(
     private readonly geminiProvider: GeminiImageProvider,
     private readonly comfyUiProvider: ComfyUiProvider,
+    private readonly zhipuProvider: ZhipuImageProvider,
   ) {}
 
   private getProvider(): string {
@@ -61,9 +63,12 @@ export class ImageGenerationService {
         case 'comfyui':
           result = await this.comfyUiProvider.generateImage(prompt, aspectRatio);
           break;
+        case 'zhipu':
+          result = await this.zhipuProvider.generateImage(prompt, aspectRatio);
+          break;
         default:
           throw new ServiceUnavailableException(
-            `Unsupported IMAGE_GENERATION_PROVIDER "${provider}". Use "gemini", "comfyui" or "none".`,
+            `Unsupported IMAGE_GENERATION_PROVIDER "${provider}". Use "gemini", "comfyui", "zhipu" or "none".`,
           );
       }
       this.logger.log(`[Image Generation][${traceId}] DONE provider=${provider} (${Date.now() - startedAt}ms)`);

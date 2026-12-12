@@ -1,5 +1,6 @@
 import { svgPathProperties } from 'svg-path-properties';
 import { z } from 'zod';
+import type { PanelOverlayV2 } from '../schemas/jersey-design-document-v2.schema';
 
 /**
  * Parametric garment graphics.
@@ -25,6 +26,9 @@ export const GRAPHIC_PRIMITIVES = [
   'shoulder-yoke',
   'gradient-fade',
   'halftone',
+  'chest-band',
+  'slash-strokes',
+  'side-symbols',
 ] as const;
 export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
 
@@ -32,7 +36,7 @@ export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
 export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone'];
 
 /** Halftone dots are one overlay each; keep a single graphic reasonable. */
-export const MAX_HALFTONE_DOTS = 60;
+export const MAX_HALFTONE_DOTS = 900;
 
 export const GRAPHIC_ANCHORS = [
   'left-shoulder',
@@ -76,8 +80,8 @@ export const GraphicSpecSchema = z.object({
   // pinstripes
   count: z.number().int().min(1).max(16).optional()
     .describe('pinstripes line count / hem-band or chevron band count (max 3).'),
-  angle: z.number().min(-40).max(40).optional()
-    .describe('Degrees. pinstripes: 0 = vertical. hem-band / gradient-fade / halftone: tilt, 0 = straight. chevron: arm angle from horizontal (default 22).'),
+  angle: z.number().min(-80).max(80).optional()
+    .describe('Degrees. pinstripes: 0 = vertical (max 40). hem-band / gradient-fade / halftone: tilt, 0 = straight (max 40). chevron: arm angle from horizontal (default 22). slash-strokes: angle from horizontal, positive rises to the right (default 55).'),
   xStart: z.number().min(0).max(1).optional().describe('pinstripes coverage start (default 0.04).'),
   xEnd: z.number().min(0).max(1).optional().describe('pinstripes coverage end (default 0.96).'),
   // side panel
@@ -90,7 +94,10 @@ export const GraphicSpecSchema = z.object({
   offset: z.number().min(0).max(0.5).optional()
     .describe('hem-band distance from the hem, fraction of region height. Default 0 = flush with the hem edge; values below 0.04 are snapped flush. Use >= 0.06 only for a stripe deliberately floating above the hem.'),
   // chevron
-  y: z.number().min(0).max(1).optional().describe('chevron apex vertical position, fraction of region height (default 0.55).'),
+  x: z.number().min(0).max(1).optional().describe('slash-strokes / side-symbols: horizontal centre of the group, fraction of region width (slash default 0.25, symbols default 0.07 = on the side seam).'),
+  symbol: z.enum(['star', 'bolt']).optional().describe('side-symbols: motif shape (default star).'),
+  y: z.number().min(0).max(1).optional().describe('chevron apex / chest-band centre / slash-strokes group centre, fraction of region height.'),
+  length: z.number().min(0.05).max(0.9).optional().describe('slash-strokes: stroke length; side-symbols: length of the column the symbols are spread over (fraction of region height, default 0.5).'),
   direction: z.enum(['down', 'up']).optional().describe('chevron: V points down (default) or up.'),
   // shoulder yoke
   depth: z.number().min(0.05).max(0.7).optional()
@@ -103,9 +110,18 @@ export const GraphicSpecSchema = z.object({
     .describe('gradient-fade / halftone: edge where the color is strongest (default bottom).'),
   extent: z.number().min(0.1).max(1).optional()
     .describe('gradient-fade / halftone: how far the effect reaches from solidEdge, fraction of the region (default 0.45).'),
-  steps: z.number().int().min(3).max(12).optional().describe('gradient-fade band count (default 7).'),
-  columns: z.number().int().min(3).max(12).optional().describe('halftone dots per row (default 9). columns x rows <= 60.'),
-  rows: z.number().int().min(2).max(8).optional().describe('halftone rows (default 5).'),
+  steps: z.number().int().min(3).max(12).optional().describe('deprecated: gradients are now smooth.'),
+  colors: z.array(HexColor).min(2).max(5).optional()
+    .describe('gradient-fade: multi-color gradient stops, listed from solidEdge outward (overrides color). Omit for a single color fading to transparent.'),
+  hold: z.number().min(0).max(0.9).optional()
+    .describe('gradient-fade: fraction of the extent that stays fully solid before the fade starts (default 0; 0.5 = solid block with a soft edge).'),
+  columns: z.number().int().min(3).max(24).optional().describe('halftone dots per row (default 9; 12-16 for an all-over print). columns x rows <= 900.'),
+  rows: z.number().int().min(2).max(48).optional().describe('halftone rows (default: a tight lattice over the extent).'),
+  dotShape: z.enum(['circle', 'diamond', 'square']).optional().describe('halftone motif shape (default circle).'),
+  minDotScale: z.number().min(0.05).max(1).optional()
+    .describe('halftone size of the smallest dots relative to the largest (default 0.15; 1 = uniform repeat).'),
+  edgeWidth: z.number().min(0.004).max(0.05).optional()
+    .describe('side-panel: thickness of the inner edge piping in secondaryColor (default 0.012).'),
   dotSize: z.number().min(0.01).max(0.1).optional()
     .describe('halftone largest dot diameter, fraction of region width (default fills ~90% of the grid cell).'),
 });
@@ -131,6 +147,9 @@ export interface RegionGeometryInput {
   matrix: { a: number; b: number; c: number; d: number; e: number; f: number };
   geometryBounds: { x: number; y: number; width: number; height: number } | null;
 }
+
+/** Overlays produced by the graphics library (a subset of the V2 overlay union). */
+export type GraphicOverlay = Extract<PanelOverlayV2, { type: 'shape' | 'svg' }>;
 
 export interface GraphicPolygon {
   points: Point[];
@@ -396,7 +415,7 @@ function buildPinstripes(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   const xStart = spec.xStart ?? 0.04;
   const xEnd = spec.xEnd ?? 0.96;
   const half = ((spec.width ?? 0.012) * shape.width) / 2;
-  const rad = ((spec.angle ?? 0) * Math.PI) / 180;
+  const rad = (clampAngle(spec.angle) * Math.PI) / 180;
   const dir = { x: Math.sin(rad), y: Math.cos(rad) };
   const reach = shape.height * 0.9;
   const polygons: GraphicPolygon[] = [];
@@ -431,29 +450,47 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   // from that curve made the top bulge into a spike, so measure from the side
   // seam just below the armpit; the region clip trims anything above it.
   const seamAt = (y: number) => edgesAt(shape, Math.max(y, shape.armpitY + 0.005));
+  // Optional piping along the inner edge (e.g. white panel with a red edge).
+  const edgeLines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
+  const edgeThickness = spec.edgeWidth ?? 0.012;
 
-  const make = (side: 'left' | 'right'): GraphicPolygon => {
+  const innerEdge = (side: 'left' | 'right', extra: number): Point[] => {
+    const sign = side === 'left' ? 1 : -1;
+    const pts: Point[] = [];
+    if (angled) {
+      const e = seamAt(innerStartY);
+      pts.push({ x: (side === 'left' ? e.left : e.right) + sign * (widthAt(innerStartY) + extra), y: innerStartY });
+    }
+    for (const y of ys) {
+      if (y < innerStartY - 1e-9) continue;
+      const e = seamAt(y);
+      pts.push({ x: (side === 'left' ? e.left : e.right) + sign * (widthAt(y) + extra), y });
+    }
+    return pts;
+  };
+
+  const make = (side: 'left' | 'right'): GraphicPolygon[] => {
     const outer: Point[] = [];
-    const inner: Point[] = [];
     const sign = side === 'left' ? 1 : -1;
     for (const y of ys) {
       const e = seamAt(y);
-      const edge = side === 'left' ? e.left : e.right;
-      outer.push({ x: edge - sign * 0.05, y });
-      if (y >= innerStartY - 1e-9) inner.push({ x: edge + sign * widthAt(y), y });
+      outer.push({ x: (side === 'left' ? e.left : e.right) - sign * 0.05, y });
     }
-    if (angled) {
-      const e = seamAt(innerStartY);
-      const edge = side === 'left' ? e.left : e.right;
-      inner.unshift({ x: edge + sign * widthAt(innerStartY), y: innerStartY });
-    }
-    return { points: [...outer, ...inner.reverse()], fill: spec.color, role: `${side}-panel` };
+    const panel: GraphicPolygon = {
+      points: [...outer, ...innerEdge(side, 0).reverse()],
+      fill: spec.color,
+      role: `${side}-panel`,
+    };
+    if (edgeLines < 1) return [panel];
+    const a = innerEdge(side, 0);
+    const b = innerEdge(side, edgeThickness).reverse();
+    return [panel, { points: [...a, ...b], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge` }];
   };
 
   const sides = spec.sides || 'both';
   const polygons: GraphicPolygon[] = [];
-  if (sides === 'both' || sides === 'left') polygons.push(make('left'));
-  if (sides === 'both' || sides === 'right') polygons.push(make('right'));
+  if (sides === 'both' || sides === 'left') polygons.push(...make('left'));
+  if (sides === 'both' || sides === 'right') polygons.push(...make('right'));
   return polygons;
 }
 
@@ -466,7 +503,7 @@ function buildHemBands(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] 
   // A gap of a few percent reads as a misplacement, so small offsets snap flush.
   const offset = spec.offset ?? 0;
   const flush = offset < 0.04;
-  const rad = ((spec.angle ?? 0) * Math.PI) / 180;
+  const rad = (clampAngle(spec.angle) * Math.PI) / 180;
   const dir = { x: Math.cos(rad), y: -Math.sin(rad) }; // positive angle rises to the right
   const polygons: GraphicPolygon[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -609,32 +646,238 @@ function buildGradientFade(spec: GraphicSpec, shape: RegionShape): GraphicPolygo
 
 function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
   const columns = spec.columns ?? 9;
-  const rows = spec.rows ?? 5;
+  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, clampAngle(spec.angle));
+  const length = (spec.extent ?? 0.45) * full;
+  const colStep = across / columns;
+  const dotShape = spec.dotShape || 'circle';
+  // Diamonds tile as a 45-degree lattice: staggered rows half a column apart,
+  // so neighbouring diamonds almost touch edge to edge (classic sublimated print).
+  const latticeStep = dotShape === 'diamond' ? colStep / 2 : colStep;
+  const rows = spec.rows ?? Math.max(2, Math.min(48, Math.round(length / latticeStep)));
   if (columns * rows > MAX_HALFTONE_DOTS) {
     throw new Error(`halftone columns x rows = ${columns * rows} exceeds ${MAX_HALFTONE_DOTS}; reduce columns or rows.`);
   }
-  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, spec.angle ?? 0);
-  const length = (spec.extent ?? 0.45) * full;
   const rowStep = length / rows;
-  const colStep = across / columns;
-  const maxDiameter = spec.dotSize ? spec.dotSize * shape.width : Math.min(rowStep, colStep) * 0.9;
+  const maxDiameter = spec.dotSize
+    ? spec.dotSize * shape.width
+    : dotShape === 'diamond'
+      ? Math.min(colStep, rowStep * 2) * 0.72
+      : Math.min(rowStep, colStep) * 0.9;
+  const minScale = spec.minDotScale ?? 0.2;
   const polygons: GraphicPolygon[] = [];
   for (let r = 0; r < rows; r += 1) {
-    const diameter = maxDiameter * (1 - r / rows);
-    if (diameter < maxDiameter * 0.18) continue;
+    // Eased: motifs stay large near the solid edge, then shrink faster.
+    const t = rows > 1 ? Math.pow(r / (rows - 1), 1.15) : 0;
+    const diameter = maxDiameter * (1 - (1 - minScale) * t);
+    if (diameter < shape.width * 0.003) continue;
     const stagger = r % 2 ? colStep / 2 : 0;
-    for (let c = 0; c < columns; c += 1) {
+    // One extra column so the staggered rows still reach both side seams.
+    for (let c = -1; c <= columns; c += 1) {
       const offset = -across / 2 + colStep * (c + 0.5) + stagger;
-      if (offset > across / 2) continue;
+      if (offset < -across / 2 - colStep || offset > across / 2 + colStep) continue;
       const centre = add(add(origin, mul(axis, rowStep * (r + 0.5))), mul(perp, offset));
-      const points: V[] = [];
-      for (let k = 0; k < 8; k += 1) {
-        const t = (Math.PI * 2 * k) / 8 + Math.PI / 8;
-        points.push({ x: centre.x + (Math.cos(t) * diameter) / 2, y: centre.y + (Math.sin(t) * diameter) / 2 });
+      const half = diameter / 2;
+      let points: V[];
+      if (dotShape === 'diamond') {
+        points = [
+          { x: centre.x, y: centre.y - half },
+          { x: centre.x + half, y: centre.y },
+          { x: centre.x, y: centre.y + half },
+          { x: centre.x - half, y: centre.y },
+        ];
+      } else if (dotShape === 'square') {
+        const s = half * 0.8;
+        points = [
+          { x: centre.x - s, y: centre.y - s },
+          { x: centre.x + s, y: centre.y - s },
+          { x: centre.x + s, y: centre.y + s },
+          { x: centre.x - s, y: centre.y + s },
+        ];
+      } else {
+        points = [];
+        for (let k = 0; k < 8; k += 1) {
+          const a = (Math.PI * 2 * k) / 8 + Math.PI / 8;
+          points.push({ x: centre.x + Math.cos(a) * half, y: centre.y + Math.sin(a) * half });
+        }
       }
       polygons.push({ points: points.map((p) => fromPx(shape, p)), fill: spec.color, role: 'dot' });
     }
   }
+  return polygons;
+}
+
+/**
+ * Horizontal (optionally arched) band across the chest, e.g. the classic
+ * white yoke stripe under the neckline. y = band centre, height = thickness,
+ * curve > 0 arches the band upward in the middle.
+ */
+function buildChestBand(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const y = spec.y ?? Math.min(0.5, shape.armpitY + 0.02);
+  const height = spec.height ?? 0.045;
+  const curve = spec.curve ?? 0.04;
+  const n = 12;
+  const xs: number[] = [];
+  for (let i = 0; i <= n; i += 1) xs.push(-0.05 + (1.1 * i) / n);
+  const centreAt = (x: number) => {
+    const t = (x - 0.5) / 0.55;
+    return y - curve * (1 - t * t);
+  };
+  const strip = (offset: number, thickness: number, fill: string, role: string): GraphicPolygon => {
+    const top = xs.map((x) => ({ x, y: centreAt(x) + offset - thickness / 2 }));
+    const bottom = [...xs].reverse().map((x) => ({ x, y: centreAt(x) + offset + thickness / 2 }));
+    return { points: [...top, ...bottom], fill, role };
+  };
+  const polygons = [strip(0, height, spec.color, 'band')];
+  const lines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
+  if (lines > 0) {
+    const t = Math.max(0.008, height * 0.22);
+    const gap = Math.max(0.006, height * 0.18);
+    const accent = spec.secondaryColor || spec.color;
+    polygons.push(strip(height / 2 + gap + t / 2, t, accent, 'band-accent'));
+    if (lines > 1) polygons.push(strip(-(height / 2 + gap + t / 2), t, accent, 'band-accent'));
+  }
+  return polygons;
+}
+
+const clampAngle = (deg: number | undefined, max = 40) => Math.max(-max, Math.min(max, deg ?? 0));
+
+/** Smooth gradient as one SVG layer (linearGradient in region pixels). */
+function buildGradientSvg(spec: GraphicSpec, shape: RegionShape): string {
+  const w = Math.max(1, Math.round(shape.width));
+  const h = Math.max(1, Math.round(shape.height));
+  const { origin, axis, full } = edgeFrame(shape, spec.solidEdge, clampAngle(spec.angle));
+  const length = (spec.extent ?? 0.45) * full;
+  const end = add(origin, mul(axis, length));
+  const hold = Math.min(0.9, Math.max(0, spec.hold ?? 0));
+  let stops: string;
+  if (spec.colors && spec.colors.length >= 2) {
+    const n = spec.colors.length;
+    stops = spec.colors
+      .map((c, i) => `<stop offset="${(hold + ((1 - hold) * i) / (n - 1)).toFixed(3)}" stop-color="${c}"/>`)
+      .join('');
+    if (hold > 0) stops = `<stop offset="0" stop-color="${spec.colors[0]}"/>` + stops;
+  } else {
+    // Single color: solid for `hold`, then an eased fade (no visible bands).
+    const fade = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+      const offset = hold + (1 - hold) * t;
+      const alpha = Math.pow(1 - t, 1.6);
+      return `<stop offset="${offset.toFixed(3)}" stop-color="${spec.color}" stop-opacity="${alpha.toFixed(3)}"/>`;
+    }).join('');
+    stops = `<stop offset="0" stop-color="${spec.color}" stop-opacity="1"/>` + fade;
+  }
+  const grad = `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${origin.x.toFixed(1)}" y1="${origin.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}">${stops}</linearGradient>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><defs>${grad}</defs><rect x="0" y="0" width="${w}" height="${h}" fill="url(#g)"/></svg>`;
+}
+
+/**
+ * Claw / slash marks: `count` parallel pointed strokes. x/y = group centre,
+ * length = fraction of region height, width = thickness (fraction of width),
+ * angle = from horizontal, taper = tip sharpness, sides both = mirrored pair.
+ */
+function buildSlashStrokes(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const count = Math.min(5, spec.count ?? 3);
+  const thick = (spec.width ?? 0.03) * shape.width;
+  const gap = (spec.gap ?? 0.025) * shape.width;
+  const len = (spec.length ?? 0.3) * shape.height;
+  const rawAngle = spec.angle ?? 55;
+  const angle = Math.max(10, Math.min(80, Math.abs(rawAngle))) * (rawAngle < 0 ? -1 : 1);
+  const taper = Math.max(0, Math.min(0.95, spec.taper ?? 0.8));
+  const groups: Array<{ cx: number; deg: number; side: string }> = [];
+  const cx = spec.x ?? 0.25;
+  if (spec.sides === 'both') {
+    groups.push({ cx, deg: angle, side: 'a' }, { cx: 1 - cx, deg: -angle, side: 'b' });
+  } else {
+    groups.push({ cx: spec.sides === 'right' ? 1 - cx : cx, deg: spec.sides === 'right' ? -angle : angle, side: 'a' });
+  }
+  const polygons: GraphicPolygon[] = [];
+  for (const group of groups) {
+    const rad = (group.deg * Math.PI) / 180;
+    const dir = { x: Math.cos(rad), y: -Math.sin(rad) }; // positive angle rises to the right
+    const normal = { x: -dir.y, y: dir.x };
+    const centre = { x: group.cx * shape.width, y: (spec.y ?? 0.6) * shape.height };
+    for (let i = 0; i < count; i += 1) {
+      const offset = (i - (count - 1) / 2) * (thick + gap);
+      // Outer strokes slightly shorter, like a claw.
+      const l = len * (count > 2 && (i === 0 || i === count - 1) ? 0.85 : 1);
+      const mid = add(centre, mul(normal, offset));
+      const n = 8;
+      const left: V[] = [];
+      const right: V[] = [];
+      for (let k = 0; k <= n; k += 1) {
+        const t = k / n;
+        const p = add(mid, mul(dir, (t - 0.5) * l));
+        const halfW = (thick / 2) * ((1 - taper) + taper * Math.sin(Math.PI * t));
+        left.push(add(p, mul(normal, halfW)));
+        right.push(sub(p, mul(normal, halfW)));
+      }
+      polygons.push({ points: [...left, ...right.reverse()].map((p) => fromPx(shape, p)), fill: spec.color, role: `slash-${group.side}${i + 1}` });
+    }
+  }
+  return polygons;
+}
+
+/** Unit lightning bolt (0..1 box), drawn clockwise. */
+const BOLT_SHAPE: Point[] = [
+  { x: 0.58, y: 0 }, { x: 0.12, y: 0.56 }, { x: 0.46, y: 0.56 }, { x: 0.3, y: 1 },
+  { x: 0.88, y: 0.4 }, { x: 0.54, y: 0.4 }, { x: 0.76, y: 0 },
+];
+
+function symbolPoints(symbol: 'star' | 'bolt', cx: number, cy: number, w: number, h: number, rotDeg: number): V[] {
+  let pts: V[];
+  if (symbol === 'bolt') {
+    pts = BOLT_SHAPE.map((p) => ({ x: cx + (p.x - 0.5) * w, y: cy + (p.y - 0.5) * h }));
+  } else {
+    pts = [];
+    const outer = w / 2;
+    const inner = outer * 0.42;
+    for (let k = 0; k < 10; k += 1) {
+      const a = -Math.PI / 2 + (Math.PI * k) / 5;
+      const r = k % 2 === 0 ? outer : inner;
+      pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+    }
+  }
+  if (!rotDeg) return pts;
+  const r = (rotDeg * Math.PI) / 180;
+  return pts.map((p) => ({
+    x: cx + (p.x - cx) * Math.cos(r) - (p.y - cy) * Math.sin(r),
+    y: cy + (p.x - cx) * Math.sin(r) + (p.y - cy) * Math.cos(r),
+  }));
+}
+
+/**
+ * Stars or lightning bolts placed along the side seams (or anywhere via x).
+ * count = symbols in the column, width = symbol size (fraction of region
+ * width), y/length = column centre and span, angle = rotation, sides both =
+ * mirrored pair, secondaryColor = outline. A single bolt with a long length
+ * becomes one tall jagged bolt running down the flank.
+ */
+function buildSideSymbols(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const symbol = spec.symbol || 'star';
+  const count = Math.max(1, Math.min(12, spec.count ?? 5));
+  const size = (spec.width ?? 0.07) * shape.width;
+  const span = (spec.length ?? 0.5) * shape.height;
+  const cy = (spec.y ?? 0.62) * shape.height;
+  const rot = spec.angle ?? 0;
+  const xs = spec.sides === 'both'
+    ? [spec.x ?? 0.07, 1 - (spec.x ?? 0.07)]
+    : [spec.sides === 'right' ? 1 - (spec.x ?? 0.07) : spec.x ?? 0.07];
+  const outline = spec.secondaryColor && spec.secondaryColor !== spec.color ? spec.secondaryColor : undefined;
+  const polygons: GraphicPolygon[] = [];
+  xs.forEach((fx, sideIndex) => {
+    const cx = fx * shape.width;
+    const r = sideIndex === 1 ? -rot : rot;
+    for (let i = 0; i < count; i += 1) {
+      const y = count === 1 ? cy : cy - span / 2 + (span * i) / (count - 1);
+      // A lone bolt stretches over the whole span; otherwise symbols stay square-ish.
+      const w = size;
+      const h = symbol === 'bolt' ? (count === 1 ? span : size * 1.7) : size;
+      if (outline) {
+        const grow = Math.max(shape.width * 0.008, size * 0.12);
+        polygons.push({ points: symbolPoints(symbol, cx, y, w + grow * 2, h + grow * 2, r).map((p) => fromPx(shape, p)), fill: outline, role: `${symbol}-outline` });
+      }
+      polygons.push({ points: symbolPoints(symbol, cx, y, w, h, r).map((p) => fromPx(shape, p)), fill: spec.color, role: symbol });
+    }
+  });
   return polygons;
 }
 
@@ -647,6 +890,9 @@ const DEFAULT_Z: Record<GraphicPrimitive, number> = {
   'shoulder-yoke': 2,
   chevron: 4,
   sash: 4,
+  'chest-band': 3,
+  'slash-strokes': 4,
+  'side-symbols': 4,
 };
 
 const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape) => GraphicPolygon[]> = {
@@ -658,6 +904,9 @@ const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape)
   'shoulder-yoke': buildShoulderYoke,
   'gradient-fade': buildGradientFade,
   halftone: buildHalftone,
+  'chest-band': buildChestBand,
+  'slash-strokes': buildSlashStrokes,
+  'side-symbols': buildSideSymbols,
 };
 
 export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
@@ -670,9 +919,49 @@ export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): Gra
 }
 
 /** Overlays for one region. Ids: `${spec.id}-${suffix}${n}`; all share groupId = spec.id. */
-export function buildGraphicOverlays(spec: GraphicSpec, shape: RegionShape, suffix = '') {
+export function buildGraphicOverlays(spec: GraphicSpec, shape: RegionShape, suffix = ''): GraphicOverlay[] {
   const zIndex = spec.zIndex ?? DEFAULT_Z[spec.primitive];
-  return buildGraphicPolygons(spec, shape).map((polygon, index) => ({
+  const polygons = buildGraphicPolygons(spec, shape);
+  const opacity = Math.round((spec.opacity ?? 1) * 1000) / 1000;
+
+  if (spec.primitive === 'gradient-fade') {
+    const svg = buildGradientSvg(spec, shape);
+    return [{
+      id: `${spec.id}-${suffix}1`,
+      groupId: spec.id,
+      type: 'svg' as const,
+      regionId: shape.id,
+      asset: { url: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`, mimeType: 'image/svg+xml' as const },
+      position: { x: 0, y: 0, width: 1, height: 1 },
+      rotation: 0,
+      opacity,
+      zIndex,
+    }];
+  }
+
+  // Dense dot fields would be hundreds of Fabric polygons; ship them as one
+  // SVG layer instead (rendered and clipped by the frontend like any SVG).
+  if (spec.primitive === 'halftone' && polygons.length) {
+    const w = Math.max(1, Math.round(shape.width));
+    const h = Math.max(1, Math.round(shape.height));
+    const body = polygons
+      .map((p) => `<polygon points="${p.points.map((pt) => `${(pt.x * w).toFixed(1)},${(pt.y * h).toFixed(1)}`).join(' ')}"/>`)
+      .join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><g fill="${spec.color}">${body}</g></svg>`;
+    return [{
+      id: `${spec.id}-${suffix}1`,
+      groupId: spec.id,
+      type: 'svg' as const,
+      regionId: shape.id,
+      asset: { url: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`, mimeType: 'image/svg+xml' as const },
+      position: { x: 0, y: 0, width: 1, height: 1 },
+      rotation: 0,
+      opacity,
+      zIndex,
+    }];
+  }
+
+  return polygons.map((polygon, index) => ({
     id: `${spec.id}-${suffix}${index + 1}`,
     groupId: spec.id,
     type: 'shape' as const,
@@ -703,6 +992,7 @@ export function mirrorGraphicSpec(spec: GraphicSpec): GraphicSpec {
     from: flip(spec.from || 'left-shoulder'),
     to: flip(spec.to || 'right-hem'),
     angle: spec.angle === undefined ? undefined : -spec.angle,
+    x: spec.x === undefined ? undefined : 1 - spec.x,
     sides: spec.sides === 'left' ? 'right' : spec.sides === 'right' ? 'left' : spec.sides,
     solidEdge: spec.solidEdge === 'left' ? 'right' : spec.solidEdge === 'right' ? 'left' : spec.solidEdge,
     xStart: hasRange ? 1 - (spec.xEnd ?? 0.96) : undefined,
@@ -712,7 +1002,7 @@ export function mirrorGraphicSpec(spec: GraphicSpec): GraphicSpec {
 
 /** Fraction of a rectangle (region-normalized) covered by any of the polygons. */
 export function coverageOfRect(
-  polygons: Array<{ points: Point[] }>,
+  polygons: ReadonlyArray<object>,
   rect: { x: number; y: number; width: number; height: number },
 ): number {
   let hit = 0;
@@ -722,7 +1012,10 @@ export function coverageOfRect(
       const x = rect.x + (rect.width * (i + 0.5)) / 8;
       const y = rect.y + (rect.height * (j + 0.5)) / 6;
       total += 1;
-      if (polygons.some((p) => pointInPolygon(x, y, p.points))) hit += 1;
+      if (polygons.some((p) => {
+        const points = (p as { points?: Point[] }).points;
+        return Boolean(points && pointInPolygon(x, y, points));
+      })) hit += 1;
     }
   }
   return total ? hit / total : 0;
@@ -737,6 +1030,8 @@ function pointInPolygon(x: number, y: number, polygon: Point[]): boolean {
   }
   return inside;
 }
+
+
 
 
 

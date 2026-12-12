@@ -112,6 +112,33 @@ describe('garment graphics (basketball template)', () => {
   });
 
   it('clips polygons to the unit square', () => {
+    expect(clipToUnitSquare([{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.2 }, { x: 0.5, y: 0.8 }])).toHaveLength(3);
+  });
+
+  it('side panels can carry an inner edge piping line', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const polys = buildGraphicPolygons(spec({ primitive: 'side-panel', width: 0.08, secondaryColor: '#C8102E' }), shape);
+    expect(polys.map((p) => p.role)).toEqual(['left-panel', 'left-panel-edge', 'right-panel', 'right-panel-edge']);
+    const edge = polys[1];
+    expect(edge.fill).toBe('#C8102E');
+    // The piping sits just inside the panel's inner edge on the left side.
+    const xs = edge.points.map((p) => p.x);
+    expect(Math.min(...xs)).toBeGreaterThan(0.05);
+    expect(Math.max(...xs)).toBeLessThan(0.12);
+    expect(polys[1].points.length).toBeLessThanOrEqual(32);
+  });
+
+  it('builds an arched chest band with an accent line', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const polys = buildGraphicPolygons(spec({ primitive: 'chest-band', y: 0.4, height: 0.05, curve: 0.05, secondaryColor: '#C8102E' }), shape);
+    expect(polys.map((p) => p.role)).toEqual(['band', 'band-accent']);
+    polys.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32));
+    // Arched upward: covered higher at the centre than at the sides.
+    expect(coverageOfRect([polys[0]], { x: 0.48, y: 0.33, width: 0.04, height: 0.01 })).toBe(1);
+    expect(coverageOfRect([polys[0]], { x: 0.01, y: 0.33, width: 0.03, height: 0.01 })).toBe(0);
+  });
+
+  it('clips polygons to the unit square (outside)', () => {
     const clipped = clipToUnitSquare([{ x: -1, y: 0.5 }, { x: 2, y: 0.5 }, { x: 2, y: 2 }, { x: -1, y: 2 }]);
     expect(inUnit(clipped)).toBe(true);
     expect(clipped.length).toBeGreaterThanOrEqual(4);
@@ -152,31 +179,54 @@ describe('garment graphics (basketball template)', () => {
     expect(coverageOfRect([polys[0]], { x: 0.45, y: 0.5, width: 0.1, height: 0.02 })).toBe(0);
   });
 
-  it('builds a stepped gradient with decreasing opacity', async () => {
-    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
-    const rendered = await graphics.render('basketball', spec({ primitive: 'gradient-fade', steps: 6, extent: 0.4, opacity: 0.8 }));
+  const svgOf = (overlay: any) => Buffer.from(overlay.asset.url.split(',')[1], 'base64').toString('utf8');
+
+  it('renders a smooth single-color gradient as one SVG layer', async () => {
+    const rendered = await graphics.render('basketball', spec({ primitive: 'gradient-fade', extent: 0.4, opacity: 0.8, hold: 0.3 }));
     const front = rendered.overlays.filter((o) => o.regionId === 'FRONT_BODY');
-    expect(front).toHaveLength(6);
-    const opacities = front.map((o) => o.opacity);
-    expect(opacities[0]).toBeCloseTo(0.8, 3);
-    for (let i = 1; i < opacities.length; i += 1) expect(opacities[i]).toBeLessThan(opacities[i - 1]);
-    // Nothing above the extent.
-    expect(coverageOfRect(front, { x: 0.3, y: 0.3, width: 0.4, height: 0.2 })).toBe(0);
-    expect(shape.hemY).toBeGreaterThan(0.95);
+    expect(front).toHaveLength(1);
+    expect(front[0].type).toBe('svg');
+    expect(front[0].opacity).toBeCloseTo(0.8, 3);
+    const svg = svgOf(front[0]);
+    expect(svg).toContain('<linearGradient');
+    expect(svg).toContain('offset="0.300" stop-color="#E8B430" stop-opacity="1.000"'); // solid until hold
+    expect(svg).toContain('stop-opacity="0.000"');
+  });
+
+  it('renders a multi-color gradient with all stops', async () => {
+    const rendered = await graphics.render('basketball', spec({
+      primitive: 'gradient-fade', solidEdge: 'left', extent: 1, colors: ['#00E5FF', '#7C4DFF', '#FF2BD6'],
+    }));
+    const svg = svgOf(rendered.overlays[0]);
+    for (const c of ['#00E5FF', '#7C4DFF', '#FF2BD6']) expect(svg).toContain(`stop-color="${c}"`);
+    expect(svg).not.toContain('stop-opacity');
   });
 
   it('builds halftone dots that shrink away from the solid edge and caps the count', async () => {
     const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
     const dots = buildGraphicPolygons(spec({ primitive: 'halftone', columns: 8, rows: 5, extent: 0.4 }), shape);
     expect(dots.length).toBeGreaterThan(20);
-    expect(dots.length).toBeLessThanOrEqual(40);
+    expect(dots.length).toBeLessThanOrEqual(55); // includes the edge columns that reach the seams
     const size = (p: { points: Array<{ x: number }> }) => Math.max(...p.points.map((q) => q.x)) - Math.min(...p.points.map((q) => q.x));
     const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
     const central = dots.filter((d) => cx(d) > 0.12 && cx(d) < 0.88); // edge dots are clipped by the panel
     const bottom = central.filter((d) => d.points[0].y > 0.9);
     const top = central.filter((d) => d.points[0].y < 0.75);
     expect(Math.min(...bottom.map(size))).toBeGreaterThan(Math.max(...top.map(size)));
-    expect(() => buildGraphicPolygons(spec({ primitive: 'halftone', columns: 12, rows: 8 }), shape)).toThrow(/exceeds/);
+    expect(() => buildGraphicPolygons(spec({ primitive: 'halftone', columns: 24, rows: 40 }), shape)).toThrow(/exceeds/);
+  });
+
+  it('renders halftone as one SVG layer with diamond dots over the whole panel', async () => {
+    const rendered = await graphics.render('basketball', spec({
+      primitive: 'halftone', dotShape: 'diamond', solidEdge: 'top', extent: 1, columns: 14, minDotScale: 0.25, counterpart: 'same',
+    }));
+    expect(rendered.overlays).toHaveLength(2);
+    for (const overlay of rendered.overlays) {
+      expect(overlay.type).toBe('svg');
+      const svg = Buffer.from((overlay as any).asset.url.split(',')[1], 'base64').toString('utf8');
+      expect((svg.match(/<polygon/g) || []).length).toBeGreaterThan(150);
+      expect(svg).toContain('fill="#E8B430"');
+    }
   });
 
   it('mirrors a side-anchored gradient onto the opposite edge of the back', async () => {
@@ -184,8 +234,41 @@ describe('garment graphics (basketball template)', () => {
       'basketball',
       spec({ primitive: 'gradient-fade', solidEdge: 'left', extent: 0.3, counterpart: 'mirror' }),
     );
-    const back = rendered.overlays.filter((o) => o.regionId === 'BACK_BODY');
-    const strongest = back.reduce((a, b) => (a.opacity >= b.opacity ? a : b));
-    expect(Math.min(...strongest.points.map((p) => p.x))).toBeGreaterThan(0.8);
+    const back = rendered.overlays.find((o) => o.regionId === 'BACK_BODY')!;
+    const m = /x1="([\d.]+)"[^>]*x2="([\d.]+)"/.exec(svgOf(back))!;
+    expect(Number(m[1])).toBeGreaterThan(Number(m[2])); // starts at the right edge
+  });
+
+  it('builds mirrored claw slash strokes', async () => {
+    // (see below)
+  });
+
+  it('builds a column of outlined stars on both seams and a tall bolt', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const stars = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol: 'star', count: 5, sides: 'both', secondaryColor: '#111111' }), shape);
+    expect(stars).toHaveLength(20); // 5 x 2 sides x (outline + fill)
+    expect(stars[0].role).toBe('star-outline');
+    expect(stars[1].fill).toBe('#E8B430');
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(stars.filter((p) => p.role === 'star').filter((p) => cx(p) < 0.2)).toHaveLength(5);
+    const bolt = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol: 'bolt', count: 1, length: 0.8, width: 0.12, sides: 'left' }), shape);
+    expect(bolt).toHaveLength(1);
+    const ys = bolt[0].points.map((p) => p.y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.6);
+  });
+
+  it('builds mirrored claw slash strokes (pair)', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const polys = buildGraphicPolygons(spec({ primitive: 'slash-strokes', count: 3, sides: 'both', x: 0.2, y: 0.7, angle: 60, length: 0.25 }), shape);
+    expect(polys).toHaveLength(6);
+    polys.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32));
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(polys.slice(0, 3).every((p) => cx(p) < 0.4)).toBe(true);
+    expect(polys.slice(3).every((p) => cx(p) > 0.6)).toBe(true);
+    // Rises to the right: the topmost point of a left stroke is right of its bottom point.
+    const s0 = polys[1].points;
+    const top = s0.reduce((a, b) => (a.y < b.y ? a : b));
+    const bottom = s0.reduce((a, b) => (a.y > b.y ? a : b));
+    expect(top.x).toBeGreaterThan(bottom.x);
   });
 });

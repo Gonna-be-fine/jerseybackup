@@ -41,6 +41,9 @@ const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
   'shoulder-yoke',
   'gradient-fade',
   'halftone',
+  'chest-band',
+  'slash-strokes',
+  'side-symbols',
 ];
 
 const BODY_PAIRS = {
