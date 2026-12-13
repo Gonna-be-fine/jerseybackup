@@ -1,4 +1,4 @@
-import { planReferenceArtwork, toBox, validGarmentBoxes, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { planReferenceArtwork, toBox, validGarmentBoxes, GARMENT_PLACEMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -63,11 +63,9 @@ describe('reference artwork planner', () => {
       }] },
     });
     expect(jobs[0].cropSource).toBe('garment');
-    // Trimmed to fabric: inside the side seams, below collar and armholes.
-    expect(jobs[0].crop!.x).toBeCloseTo(0.095);
-    expect(jobs[0].crop!.width).toBeCloseTo(0.36);
-    expect(jobs[0].crop!.y).toBeCloseTo(0.1925);
-    expect(jobs[0].crop!.height).toBeCloseTo(0.4104);
+    // Whole garment kept; the garment prompt asks for a full-bleed print.
+    expect(jobs[0].crop).toEqual({ x: 0.05, y: 0.05, width: 0.45, height: 0.57 });
+    expect(jobs[0].prompt.startsWith(GARMENT_PLACEMENT_PRINT_PROMPT)).toBe(true);
     expect(jobs[0].panelBox).toEqual({ x: 0, y: 0, width: 1, height: 1 });
     // No garmentBox on the back -> falls back to the element bbox.
     expect(jobs[1].cropSource).toBe('element');

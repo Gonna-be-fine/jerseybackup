@@ -48,6 +48,20 @@ export const PLACEMENT_PRINT_PROMPT =
   'Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
 
 const BASE_NEGATIVE = 'person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry';
+
+/**
+ * Placement print from a WHOLE-garment crop. The photo still shows the jersey
+ * outline, collar, armholes and some background; the model must unwrap only
+ * the print into a full-bleed rectangle and paint over everything else.
+ */
+export const GARMENT_PLACEMENT_PRINT_PROMPT =
+  'This photo shows one jersey panel (front or back view) with its collar, armholes and some background around it. ' +
+  'Extract ONLY the printed pattern on the fabric and output it as ONE flat, full-bleed rectangular print texture, as if the panel were cut open and laid flat: ' +
+  'the pattern fills 100% of the canvas edge to edge, every pixel is part of the print. ' +
+  'Wherever the photo shows background, the collar or neck trim, armholes, sleeve trim, side seams or any object lying on the jersey, continue the surrounding pattern there instead. ' +
+  'Do NOT draw the jersey outline, a silhouette, a neckline, armholes, trim, or any white, grey or empty background. ' +
+  'Keep the composition in the same place relative to the panel (a focal point at the neckline stays at the top centre of the canvas), with the same shapes, angles, line widths, density and colors. ' +
+  'One continuous composition, not tiled, not split, no vertical seam. Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
 const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, white background, empty background, isolated object, border, frame, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves, shorts, waistband, drawstring, hem band`;
 
 /** Composition hint from the vision description (e.g. where a radial burst starts). */
@@ -218,8 +232,11 @@ export function planReferenceArtwork(
     const chosen = placement ? garmentBox || elementBox : elementBox || garmentBox;
     const cropSource: ReferenceArtworkJob['cropSource'] = !chosen ? 'none' : chosen === garmentBox ? 'garment' : 'element';
     const occluded = cropSource === 'garment' && visibleFraction !== undefined;
-    // Whole-garment crops are trimmed to printed fabric only (no collar, armholes, background).
-    const crop = cropSource === 'garment' && chosen ? fabricBoxOf(chosen, occluded) : chosen;
+    // Keep the whole garment by default so the composition is not lost; the
+    // prompt removes the outline. REFERENCE_FABRIC_TRIM=1 crops fabric only.
+    const trim = process.env.REFERENCE_FABRIC_TRIM === '1';
+    const crop = cropSource === 'garment' && chosen && trim ? fabricBoxOf(chosen, occluded) : chosen;
+    const placementPrompt = cropSource === 'garment' && !trim ? GARMENT_PLACEMENT_PRINT_PROMPT : PLACEMENT_PRINT_PROMPT;
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
@@ -231,7 +248,7 @@ export function planReferenceArtwork(
       occluded,
       // A whole-garment crop already maps onto the whole panel.
       panelBox: cropSource === 'garment' ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
-      prompt: (placement ? PLACEMENT_PRINT_PROMPT + compositionPrompt(item.description) : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
+      prompt: (placement ? placementPrompt + compositionPrompt(item.description) : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
       negativePrompt: placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
       fallbackPrompt: placement
         ? `Full-bleed flat sublimation print texture covering the whole canvas edge to edge, one continuous composition, not tiled: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment, no silhouette, no background.`
