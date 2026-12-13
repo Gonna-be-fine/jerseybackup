@@ -24,6 +24,10 @@ export interface ReferenceArtworkJob {
   cropSource: 'garment' | 'element' | 'none';
   /** The crop shows only the top of the panel; the prompt asks to extend it to the hem. */
   occluded: boolean;
+  /** Share of the garment height the crop shows (1 when nothing covers the hem). */
+  visibleFraction: number;
+  /** Prompt used when the crop was pre-processed into pure fabric (no silhouette). */
+  fabricPrompt: string;
   /** Where the artwork sits on the panel (region-normalized). */
   panelBox: NormalizedBox;
   prompt: string;
@@ -342,6 +346,8 @@ export function planReferenceArtwork(
       crop,
       cropSource,
       occluded,
+      visibleFraction: visibleFraction ?? 1,
+      fabricPrompt: PLACEMENT_PRINT_PROMPT + descriptionPrompt(item.description) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
       // A whole-garment crop already maps onto the whole panel.
       panelBox: garmentMode ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
       prompt: basePrompt + (garmentMode ? descriptionPrompt(item.description) : '') + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),

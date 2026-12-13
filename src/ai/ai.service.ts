@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'fs';
@@ -29,8 +29,11 @@ import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
-import { planReferenceArtwork, routeReferenceAnalysis, validGarmentBoxes } from '../agent/graphics/reference-artwork';
+import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes } from '../agent/graphics/reference-artwork';
+import type { NormalizedBox } from '../image-generation/image-edit.types';
 import { getImageSize } from '../image-generation/image-edit.types';
+import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
+import { prepareFabricImage } from '../agent/graphics/reference-prep';
 
 const AI_COSTS = {
   design: 8,
@@ -130,6 +133,7 @@ export class AiService {
     private readonly jerseyDesignAgent: JerseyDesignAgent,
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
+    @Optional() private readonly garmentGraphics?: GarmentGraphicsService,
   ) {}
 
   /**
@@ -549,7 +553,8 @@ export class AiService {
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
       'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
       'occluderTop = if another object (shorts, a brand logo, the other view) is placed OVER the lower part of this jersey, the y (0-1, whole image) where that object starts covering the jersey; otherwise null. Do not shrink garmentBox for it.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","libraryFit":"exact","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'textBoxes = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every piece of lettering, number, logo, crest or sponsor mark printed on that view (team name, player name, numbers, brand logos); [] if none. These are NOT elements.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","libraryFit":"exact","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -716,6 +721,7 @@ export class AiService {
     image: { data: string; mimeType: string },
     visualAnalysis: Record<string, unknown>,
     traceId: string,
+    productType = 'basketball',
   ): Promise<{
     overlays: Array<Record<string, any>>;
     generated: number;
@@ -734,19 +740,63 @@ export class AiService {
     for (const r of boxCheck.rejected) {
       this.logger.warn(`[AI Design][${traceId}] garmentBox ${r.side} ignored: ${r.reason}`);
     }
-    const jobs = planReferenceArtwork(compileReferenceAnalysis(visualAnalysis), visualAnalysis as Record<string, any>, undefined, imageAspect);
+    const compiled = compileReferenceAnalysis(visualAnalysis);
+    const jobs = planReferenceArtwork(compiled, visualAnalysis as Record<string, any>, undefined, imageAspect);
     const empty = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {}, jobs: [] as Array<Record<string, any>> };
     if (!jobs.length) return empty;
     if (!this.imageGenerationService.isEnabled()) {
       return { ...empty, skipped: jobs.map((j) => ({ description: j.description, reason: 'image generation disabled' })) };
     }
     const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
+    const referenceBuffer = Buffer.from(image.data, 'base64');
     const canEdit = this.imageGenerationService.supportsReferenceEdit();
     for (const job of jobs) {
       this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} cropSource=${job.cropSource} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
     }
-    const runJob = (job: (typeof jobs)[number]) =>
-      canEdit && job.crop
+
+    // Whole-garment crops are turned into pure fabric first (no silhouette,
+    // collar, armholes or vector side panels), so the model outputs a texture.
+    const prepared = new Map<string, { dataUrl: string; inputUrl?: string; keptRatio: number }>();
+    if (canEdit && process.env.REFERENCE_FABRIC_PREP !== '0') {
+      for (const job of jobs) {
+        if (job.cropSource !== 'garment' || !job.crop) continue;
+        try {
+          const regionId = job.side === 'back' ? 'BACK_BODY' : 'FRONT_BODY';
+          const outline = this.garmentGraphics
+            ? (await this.garmentGraphics.getRegionShape(productType, regionId).catch(() => null))?.outline
+            : undefined;
+          const sidePanels = compiled.graphics
+            .filter((g) => g.primitive === 'side-panel' && (g.regionId === regionId || (g.counterpart && g.counterpart !== 'none')))
+            .map((g) => {
+              const sides = g.sides || 'both';
+              const flipped = g.regionId !== regionId && g.counterpart === 'mirror';
+              return { width: Math.max(g.width ?? 0.08, (g.width ?? 0.08) * (1 + Math.max(0, g.taper ?? 0))), sides: flipped ? (sides === 'left' ? 'right' : sides === 'right' ? 'left' : sides) : sides } as const;
+            });
+          const viewTextBoxes = (visualAnalysis as Record<string, any>)?.[job.side]?.textBoxes;
+          const textBoxes = (Array.isArray(viewTextBoxes) ? viewTextBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
+          const result = await prepareFabricImage(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
+          const inputUrl = await this.persistConceptImage(result.dataUrl, 'panel-overlays').catch(() => undefined);
+          prepared.set(job.id, { dataUrl: result.dataUrl, inputUrl, keptRatio: result.keptRatio });
+          this.logger.log(`[AI Design][${traceId}] fabric prep ${job.id}: kept ${(result.keptRatio * 100).toFixed(0)}% print, ${sidePanels.length} side panel(s) masked, outline=${outline ? 'template' : 'generic'}`);
+        } catch (error) {
+          this.logger.warn(`[AI Design][${traceId}] fabric prep ${job.id} failed, sending the raw crop: ${this.getErrorMessage(error)}`);
+        }
+      }
+    }
+
+    const runJob = (job: (typeof jobs)[number]) => {
+      const prep = prepared.get(job.id);
+      if (canEdit && prep) {
+        return this.imageGenerationService.editImage({
+          referenceDataUrl: prep.dataUrl,
+          prompt: job.fabricPrompt,
+          negativePrompt: job.negativePrompt,
+          width: job.width,
+          height: job.height,
+          fallbackPrompt: job.fallbackPrompt,
+        });
+      }
+      return canEdit && job.crop
         ? this.imageGenerationService.editImage({
             referenceDataUrl,
             prompt: job.prompt,
@@ -757,6 +807,7 @@ export class AiService {
             fallbackPrompt: job.fallbackPrompt,
           })
         : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1');
+    };
     // Sequential: ComfyUI queues anyway and free-tier APIs rate-limit parallel calls.
     const results: Array<{ job: (typeof jobs)[number]; url?: string; mimeType?: string; dataUrl?: string; error?: string; elapsedMs: number }> = [];
     for (const job of jobs) {
@@ -810,23 +861,28 @@ export class AiService {
       }
     }
     // Per-job report so a bad result can be traced to the crop, the mode or the model.
-    const jobReport = results.map((r) => ({
-      id: r.job.id,
-      side: r.job.side,
-      printKind: r.job.printKind,
-      mode: canEdit && r.job.crop ? 'edit' : 'text-only',
-      regionIds: r.job.regionIds,
-      crop: r.job.crop || null,
-      cropSource: r.job.cropSource,
-      occluded: r.job.occluded,
-      panelBox: r.job.panelBox,
-      size: { width: r.job.width, height: r.job.height },
-      description: r.job.description,
-      prompt: canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
-      url: r.url || null,
-      error: r.error || null,
-      elapsedMs: r.elapsedMs,
-    }));
+    const jobReport = results.map((r) => {
+      const prep = prepared.get(r.job.id);
+      return {
+        id: r.job.id,
+        side: r.job.side,
+        printKind: r.job.printKind,
+        mode: canEdit && r.job.crop ? (prep ? 'edit-fabric' : 'edit') : 'text-only',
+        regionIds: r.job.regionIds,
+        crop: r.job.crop || null,
+        cropSource: r.job.cropSource,
+        occluded: r.job.occluded,
+        panelBox: r.job.panelBox,
+        size: { width: r.job.width, height: r.job.height },
+        description: r.job.description,
+        prompt: prep ? r.job.fabricPrompt : canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
+        inputUrl: prep?.inputUrl || null,
+        keptRatio: prep ? Math.round(prep.keptRatio * 100) / 100 : null,
+        url: r.url || null,
+        error: r.error || null,
+        elapsedMs: r.elapsedMs,
+      };
+    });
     return { overlays, generated, skipped, previews, jobs: jobReport };
   }
 
@@ -981,7 +1037,7 @@ export class AiService {
 
     try {
       const referenceImage = await this.loadConceptImagePart(selectedConcept.imageUrl);
-      const artworkPromise = this.buildReferenceArtworkOverlays(referenceImage, visualAnalysis, String(sessionTask.id));
+      const artworkPromise = this.buildReferenceArtworkOverlays(referenceImage, visualAnalysis, String(sessionTask.id), resolvedProductType);
       const design = await this.buildDesignResult(
         {
           ...dto,
@@ -1112,7 +1168,7 @@ export class AiService {
       const noArtwork = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
       const artworkPromise = dto.skipArtwork
         ? Promise.resolve(noArtwork)
-        : timed('reference artwork', () => this.buildReferenceArtworkOverlays(image, visualAnalysis, traceId))
+        : timed('reference artwork', () => this.buildReferenceArtworkOverlays(image, visualAnalysis, traceId, productType))
           .catch((error) => ({
             ...noArtwork,
             skipped: [{ description: 'reference artwork', reason: this.getErrorMessage(error) }],
@@ -2690,5 +2746,6 @@ Constraints & Code Requirements:
     return error instanceof Error ? error.message : String(error);
   }
 }
+
 
 
