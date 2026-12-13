@@ -46,6 +46,26 @@ describe('reference artwork planner', () => {
     expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
   });
 
+  it('crops the whole garment view for placement prints instead of a small element bbox', () => {
+    // Real KMC case: Gemini gave a 15% x 20% patch of a radial burst.
+    const jobs = plan({
+      backVisible: true,
+      front: { garmentBox: [0.05, 0.05, 0.5, 0.62], baseColor: '#0A3674', elements: [{
+        type: 'complex-artwork', color: '#1CA9E6', description: 'Abstract radial burst of cyan lines originating near the neckline',
+        hints: { printKind: 'placement', bbox: [0.11, 0.42, 0.26, 0.62] },
+      }] },
+      back: { baseColor: '#0A3674', elements: [{
+        type: 'complex-artwork', color: '#1CA9E6', description: 'Radial burst across the back',
+        hints: { printKind: 'placement', bbox: [0.52, 0.48, 0.64, 0.68] },
+      }] },
+    });
+    expect(jobs[0].cropSource).toBe('garment');
+    expect(jobs[0].crop).toEqual({ x: 0.05, y: 0.05, width: 0.45, height: 0.57 });
+    expect(jobs[0].panelBox).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    // No garmentBox on the back -> falls back to the element bbox.
+    expect(jobs[1].cropSource).toBe('element');
+  });
+
   it('normalizes percent and object boxes and rejects degenerate ones', () => {
     expect(toBox([10, 20, 60, 80])).toEqual({ x: 0.1, y: 0.2, width: 0.5, height: 0.6 });
     expect(toBox({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 })).toEqual({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 });

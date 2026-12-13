@@ -545,7 +545,8 @@ export class AiService {
       'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -715,7 +716,7 @@ export class AiService {
     const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
     const canEdit = this.imageGenerationService.supportsReferenceEdit();
     for (const job of jobs) {
-      this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
+      this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} cropSource=${job.cropSource} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
     }
     const runJob = (job: (typeof jobs)[number]) =>
       canEdit && job.crop
@@ -789,6 +790,7 @@ export class AiService {
       mode: canEdit && r.job.crop ? 'edit' : 'text-only',
       regionIds: r.job.regionIds,
       crop: r.job.crop || null,
+      cropSource: r.job.cropSource,
       panelBox: r.job.panelBox,
       size: { width: r.job.width, height: r.job.height },
       description: r.job.description,

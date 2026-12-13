@@ -19,6 +19,8 @@ export interface ReferenceArtworkJob {
   printKind: PrintKind;
   /** Region of the reference image to use; undefined = describe in text only. */
   crop?: NormalizedBox;
+  /** Where the crop came from: the whole garment view, or the element's own bbox. */
+  cropSource: 'garment' | 'element' | 'none';
   /** Where the artwork sits on the panel (region-normalized). */
   panelBox: NormalizedBox;
   prompt: string;
@@ -115,14 +117,24 @@ export function planReferenceArtwork(
     if (jobs.length >= maxJobs) break;
 
     const placement = printKind === 'placement';
+    // A placement print is ONE composition over the whole panel (radial burst,
+    // mascot...). Feeding the model a small element bbox loses the composition
+    // (a corner of a radial burst looks like parallel stripes), so crop the
+    // whole garment view instead. Repeat textures keep the small clean swatch.
+    const garmentBox = toBox(analysis?.[item.side]?.garmentBox);
+    const elementBox = toBox(hints.bbox);
+    const crop = placement ? garmentBox || elementBox : elementBox || garmentBox;
+    const cropSource: ReferenceArtworkJob['cropSource'] = !crop ? 'none' : crop === garmentBox ? 'garment' : 'element';
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
       side: item.side,
       regionIds: !backVisible && item.side === 'front' ? ['FRONT_BODY', 'BACK_BODY'] : [regionId],
       printKind,
-      crop: toBox(hints.bbox),
-      panelBox: toBox(hints.panelBox) || FULL_PANEL,
+      crop,
+      cropSource,
+      // A whole-garment crop already maps onto the whole panel.
+      panelBox: cropSource === 'garment' ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
       prompt: placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT,
       negativePrompt: placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
       fallbackPrompt: placement
