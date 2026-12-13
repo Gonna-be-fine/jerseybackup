@@ -21,6 +21,8 @@ export interface ReferenceArtworkJob {
   crop?: NormalizedBox;
   /** Where the crop came from: the whole garment view, or the element's own bbox. */
   cropSource: 'garment' | 'element' | 'none';
+  /** The crop shows only the top of the panel; the prompt asks to extend it to the hem. */
+  occluded: boolean;
   /** Where the artwork sits on the panel (region-normalized). */
   panelBox: NormalizedBox;
   prompt: string;
@@ -46,7 +48,17 @@ export const PLACEMENT_PRINT_PROMPT =
   'Even flat lighting, front-facing, the artwork fills the whole canvas edge to edge.';
 
 const BASE_NEGATIVE = 'person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry';
-const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves`;
+const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves, shorts, waistband, drawstring, hem band`;
+
+/** Appended when the photo only shows the top of the panel (e.g. shorts cover the hem). */
+export function occludedExtensionPrompt(visibleFraction?: number): string {
+  const share = typeof visibleFraction === 'number' && visibleFraction > 0 && visibleFraction < 1
+    ? `about the top ${Math.round(visibleFraction * 100)}%`
+    : 'only the upper part';
+  return ' The photo shows ' + share + ' of this panel; the rest was hidden behind another object. ' +
+    'Place the visible composition at the top of the canvas and continue the same pattern, rays and colors naturally down to the bottom edge. ' +
+    'Do not draw shorts, a waistband, a drawstring, a hem band or any object that covered the garment.';
+}
 
 const FULL_PANEL: NormalizedBox = { x: 0, y: 0, width: 1, height: 1 };
 
@@ -121,10 +133,13 @@ export function planReferenceArtwork(
     // mascot...). Feeding the model a small element bbox loses the composition
     // (a corner of a radial burst looks like parallel stripes), so crop the
     // whole garment view instead. Repeat textures keep the small clean swatch.
-    const garmentBox = toBox(analysis?.[item.side]?.garmentBox);
+    const view = (analysis?.[item.side] || {}) as Record<string, any>;
+    const garmentBox = toBox(view.garmentBox);
     const elementBox = toBox(hints.bbox);
     const crop = placement ? garmentBox || elementBox : elementBox || garmentBox;
     const cropSource: ReferenceArtworkJob['cropSource'] = !crop ? 'none' : crop === garmentBox ? 'garment' : 'element';
+    const occluded = cropSource === 'garment' && view.occludedBottom === true;
+    const visibleFraction = typeof view.visibleFraction === 'number' ? view.visibleFraction : undefined;
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
@@ -133,9 +148,10 @@ export function planReferenceArtwork(
       printKind,
       crop,
       cropSource,
+      occluded,
       // A whole-garment crop already maps onto the whole panel.
       panelBox: cropSource === 'garment' ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
-      prompt: placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT,
+      prompt: (placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
       negativePrompt: placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
       fallbackPrompt: placement
         ? `Flat sublimation artwork for one jersey panel, one continuous composition, not tiled: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment.`

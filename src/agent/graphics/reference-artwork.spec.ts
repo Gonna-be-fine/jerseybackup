@@ -67,6 +67,27 @@ describe('reference artwork planner', () => {
   });
 
   it('normalizes percent and object boxes and rejects degenerate ones', () => {
+    expect(toBox([0, 0, 1, 1])).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+  });
+
+  it('asks the model to extend the composition when shorts cover the hem', () => {
+    const jobs = plan({
+      backVisible: true,
+      front: { garmentBox: [0.05, 0.05, 0.5, 0.62], occludedBottom: false, baseColor: '#0A3674', elements: [{
+        type: 'complex-artwork', color: '#1CA9E6', description: 'Radial burst from the neckline', hints: { printKind: 'placement' },
+      }] },
+      back: { garmentBox: [0.5, 0.08, 0.92, 0.45], occludedBottom: true, visibleFraction: 0.65, baseColor: '#0A3674', elements: [{
+        type: 'complex-artwork', color: '#1CA9E6', description: 'Radial burst across the back', hints: { printKind: 'placement' },
+      }] },
+    });
+    expect(jobs[0].occluded).toBe(false);
+    expect(jobs[0].prompt).toBe(PLACEMENT_PRINT_PROMPT);
+    expect(jobs[1].occluded).toBe(true);
+    expect(jobs[1].prompt).toContain('top 65%');
+    expect(jobs[1].negativePrompt).toContain('waistband');
+  });
+
+  it('normalizes percent boxes and rejects degenerate ones', () => {
     expect(toBox([10, 20, 60, 80])).toEqual({ x: 0.1, y: 0.2, width: 0.5, height: 0.6 });
     expect(toBox({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 })).toEqual({ x: 0.2, y: 0.1, width: 0.5, height: 0.9 });
     expect(toBox([0.5, 0.5, 0.51, 0.9])).toBeUndefined();
