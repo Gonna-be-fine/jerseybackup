@@ -58,7 +58,7 @@ describe('reference artwork planner', () => {
     }
   });
 
-  it('reuses one repeat texture for a matching back element and ignores vector elements', () => {
+  it('keeps front and back as separate jobs and ignores vector elements', () => {
     const jobs = plan({
       backVisible: true,
       front: { baseColor: '#5A0F1E', elements: [
@@ -69,8 +69,8 @@ describe('reference artwork planner', () => {
         { type: 'complex-artwork', color: '#6B1426', description: 'Subtle tone-on-tone damask pattern matching the front body', hints: { printKind: 'repeat' } },
       ] },
     });
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
+    expect(jobs).toHaveLength(2);
+    expect(jobs.map((j) => j.regionIds)).toEqual([['FRONT_BODY'], ['BACK_BODY']]);
   });
 
   it('prefers the whole garment view over a small element bbox', () => {
