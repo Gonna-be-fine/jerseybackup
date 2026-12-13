@@ -1,4 +1,4 @@
-import { planReferenceArtwork, toBox, validGarmentBoxes, GARMENT_PLACEMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { planReferenceArtwork, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -27,11 +27,34 @@ describe('reference artwork planner', () => {
     });
     expect(jobs).toHaveLength(2);
     expect(jobs[0]).toMatchObject({ printKind: 'placement', width: 768, height: 1216, regionIds: ['FRONT_BODY'] });
-    expect(jobs[0].prompt.startsWith(PLACEMENT_PRINT_PROMPT)).toBe(true);
-    expect(jobs[0].prompt).toContain('exactly ONE radial center');
-    expect(jobs[0].negativePrompt).toContain('white background');
+    expect(jobs[0].prompt).toBe(PLACEMENT_PRINT_PROMPT);
     expect(jobs[1].crop).toBeUndefined(); // no bbox -> text-only generation
     expect(jobs[1].regionIds).toEqual(['BACK_BODY']);
+  });
+
+  it('uses the same whole-garment path for every kind of print, with no pattern-specific rules', () => {
+    const garments = { front: [0.05, 0.05, 0.5, 0.62], back: [0.52, 0.05, 0.95, 0.62] };
+    for (const [printKind, description] of [
+      ['repeat', 'Green and black woodland camouflage over the whole body'],
+      ['placement', 'Large tiger head illustration centred on the chest'],
+      ['placement', 'Abstract radial burst of cyan lines from the neckline'],
+    ] as const) {
+      const jobs = plan({
+        backVisible: true,
+        front: { garmentBox: garments.front, elements: [{ type: 'complex-artwork', description, hints: { printKind, bbox: [0.1, 0.3, 0.3, 0.5] } }] },
+        back: { garmentBox: garments.back, elements: [{ type: 'complex-artwork', description, hints: { printKind } }] },
+      });
+      expect(jobs).toHaveLength(2);
+      for (const job of jobs) {
+        expect(job.cropSource).toBe('garment');
+        expect(job.prompt.startsWith(GARMENT_PRINT_PROMPT)).toBe(true);
+        expect(job.prompt).toContain(description);
+        expect(job.prompt).not.toMatch(/radial center|second center|rays never/i);
+        expect(job.negativePrompt).toContain('white background');
+        expect(job.negativePrompt).not.toContain('repeated pattern');
+        expect(job).toMatchObject({ width: 768, height: 1216 });
+      }
+    }
   });
 
   it('reuses one repeat texture for a matching back element and ignores vector elements', () => {
@@ -49,7 +72,7 @@ describe('reference artwork planner', () => {
     expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
   });
 
-  it('crops the whole garment view for placement prints instead of a small element bbox', () => {
+  it('prefers the whole garment view over a small element bbox', () => {
     // Real KMC case: Gemini gave a 15% x 20% patch of a radial burst.
     const jobs = plan({
       backVisible: true,
@@ -65,7 +88,7 @@ describe('reference artwork planner', () => {
     expect(jobs[0].cropSource).toBe('garment');
     // Whole garment kept; the garment prompt asks for a full-bleed print.
     expect(jobs[0].crop).toEqual({ x: 0.05, y: 0.05, width: 0.45, height: 0.57 });
-    expect(jobs[0].prompt.startsWith(GARMENT_PLACEMENT_PRINT_PROMPT)).toBe(true);
+    expect(jobs[0].prompt.startsWith(GARMENT_PRINT_PROMPT)).toBe(true);
     expect(jobs[0].panelBox).toEqual({ x: 0, y: 0, width: 1, height: 1 });
     // No garmentBox on the back -> falls back to the element bbox.
     expect(jobs[1].cropSource).toBe('element');

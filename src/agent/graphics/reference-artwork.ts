@@ -50,27 +50,27 @@ export const PLACEMENT_PRINT_PROMPT =
 const BASE_NEGATIVE = 'person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry';
 
 /**
- * Placement print from a WHOLE-garment crop. The photo still shows the jersey
- * outline, collar, armholes and some background; the model must unwrap only
- * the print into a full-bleed rectangle and paint over everything else.
+ * Generic prompt for ANY print taken from a whole-garment crop (all-over
+ * texture, placement graphic, gradient art...). The photo still shows the
+ * jersey outline, collar, armholes, background and maybe objects lying on it;
+ * the model must unwrap only the print into a full-bleed rectangle.
+ * Keep this free of pattern-specific rules: it has to work for every image.
  */
-export const GARMENT_PLACEMENT_PRINT_PROMPT =
+export const GARMENT_PRINT_PROMPT =
   'This photo shows one jersey panel (front or back view) with its collar, armholes and some background around it. ' +
   'Extract ONLY the printed pattern on the fabric and output it as ONE flat, full-bleed rectangular print texture, as if the panel were cut open and laid flat: ' +
   'the pattern fills 100% of the canvas edge to edge, every pixel is part of the print. ' +
   'Wherever the photo shows background, the collar or neck trim, armholes, sleeve trim, side seams or any object lying on the jersey, continue the surrounding pattern there instead. ' +
   'Do NOT draw the jersey outline, a silhouette, a neckline, armholes, trim, or any white, grey or empty background. ' +
-  'Keep the composition in the same place relative to the panel (a focal point at the neckline stays at the top centre of the canvas), with the same shapes, angles, line widths, density and colors. ' +
-  'One continuous composition, not tiled, not split, no vertical seam. Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
-const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, white background, empty background, isolated object, border, frame, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves, shorts, waistband, drawstring, hem band`;
+  'Keep every part of the print at the same position relative to the panel as in the photo, with the same shapes, angles, scale, line widths, density and colors. ' +
+  'Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
+const GARMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, white background, grey background, empty background, isolated object, border, frame, split image, two panels, diptych, shorts, waistband, drawstring, hem band`;
+const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves`;
 
-/** Composition hint from the vision description (e.g. where a radial burst starts). */
-function compositionPrompt(description: string): string {
-  const radial = /(radial|burst|sunburst|rays?|放射)/i.test(description);
-  return ' Composition of the original print: ' + description.replace(/\s+/g, ' ').trim().replace(/\.$/, '') + '.' +
-    (radial
-      ? ' There is exactly ONE radial center; every ray keeps spreading outward from it to the canvas edges, rays never converge again and there is no second center. If the center is at the neckline, it sits at or just above the top edge of the canvas.'
-      : '');
+/** The vision model's own description of this print, passed through as-is. */
+function descriptionPrompt(description: string): string {
+  const text = (description || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+  return text ? ` The print in the photo: ${text}.` : '';
 }
 
 /**
@@ -97,7 +97,7 @@ export function occludedExtensionPrompt(visibleFraction?: number): string {
     ? `about the top ${Math.round(visibleFraction * 100)}%`
     : 'only the upper part';
   return ' The photo shows ' + share + ' of this panel; the rest was hidden behind another object. ' +
-    'Place the visible composition at the top of the canvas and continue the same pattern, rays and colors naturally down to the bottom edge. ' +
+    'Place the visible part at the top of the canvas and continue the same pattern and colors naturally down to the bottom edge. ' +
     'Do not draw shorts, a waistband, a drawstring, a hem band or any object that covered the garment.';
 }
 
@@ -199,22 +199,22 @@ export function planReferenceArtwork(
     const hints = (item.hints || {}) as Record<string, any>;
     const printKind = inferPrintKind(hints, item.description);
     const regionId = item.side === 'back' ? 'BACK_BODY' : 'FRONT_BODY';
+    const view = (analysis?.[item.side] || {}) as Record<string, any>;
+    const fullGarmentBox = garmentBoxes[item.side];
 
-    // The same repeat texture on the back reuses the front artwork.
-    const twin = jobs.find((j) => j.printKind === 'repeat' && printKind === 'repeat' && j.side !== item.side && similar(j.description, item.description));
-    if (twin) {
-      if (!twin.regionIds.includes(regionId)) twin.regionIds.push(regionId);
-      continue;
+    // Without a garment box, a matching repeat texture on the back reuses the front swatch.
+    if (!fullGarmentBox) {
+      const twin = jobs.find((j) => j.cropSource !== 'garment' && j.printKind === 'repeat' && printKind === 'repeat' && j.side !== item.side && similar(j.description, item.description));
+      if (twin) {
+        if (!twin.regionIds.includes(regionId)) twin.regionIds.push(regionId);
+        continue;
+      }
     }
     if (jobs.length >= maxJobs) break;
 
-    const placement = printKind === 'placement';
-    // A placement print is ONE composition over the whole panel (radial burst,
-    // mascot...). Feeding the model a small element bbox loses the composition
-    // (a corner of a radial burst looks like parallel stripes), so crop the
-    // whole garment view instead. Repeat textures keep the small clean swatch.
-    const view = (analysis?.[item.side] || {}) as Record<string, any>;
-    const fullGarmentBox = garmentBoxes[item.side];
+    // Same path for every kind of print: crop the whole garment view (keeps
+    // the layout and scale of the print) and let the prompt unwrap it. Only
+    // when no usable garment box exists, fall back to the element bbox.
     // Shorts/logos laid over the hem: crop above them and ask for an extension.
     const occluderTop = typeof view.occluderTop === 'number' ? (view.occluderTop > 1 ? view.occluderTop / 100 : view.occluderTop) : undefined;
     let garmentBox = fullGarmentBox;
@@ -229,15 +229,19 @@ export function planReferenceArtwork(
       }
     }
     const elementBox = toBox(hints.bbox);
-    const chosen = placement ? garmentBox || elementBox : elementBox || garmentBox;
+    const chosen = garmentBox || elementBox;
     const cropSource: ReferenceArtworkJob['cropSource'] = !chosen ? 'none' : chosen === garmentBox ? 'garment' : 'element';
+    const garmentMode = cropSource === 'garment';
+    const placement = printKind === 'placement';
     const occluded = cropSource === 'garment' && visibleFraction !== undefined;
-    // Keep the whole garment by default so the composition is not lost; the
-    // prompt removes the outline. REFERENCE_FABRIC_TRIM=1 crops fabric only.
+    // REFERENCE_FABRIC_TRIM=1 crops fabric only (no collar/armholes) instead.
     const trim = process.env.REFERENCE_FABRIC_TRIM === '1';
-    const crop = cropSource === 'garment' && chosen && trim ? fabricBoxOf(chosen, occluded) : chosen;
-    const placementPrompt = cropSource === 'garment' && !trim ? GARMENT_PLACEMENT_PRINT_PROMPT : PLACEMENT_PRINT_PROMPT;
+    const crop = garmentMode && chosen && trim ? fabricBoxOf(chosen, occluded) : chosen;
+    const basePrompt = garmentMode
+      ? (trim ? PLACEMENT_PRINT_PROMPT : GARMENT_PRINT_PROMPT)
+      : placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT;
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
+    const portrait = garmentMode || placement;
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
       side: item.side,
@@ -247,14 +251,12 @@ export function planReferenceArtwork(
       cropSource,
       occluded,
       // A whole-garment crop already maps onto the whole panel.
-      panelBox: cropSource === 'garment' ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
-      prompt: (placement ? placementPrompt + compositionPrompt(item.description) : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
-      negativePrompt: placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
-      fallbackPrompt: placement
-        ? `Full-bleed flat sublimation print texture covering the whole canvas edge to edge, one continuous composition, not tiled: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment, no silhouette, no background.`
-        : `Seamless flat textile print swatch: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, fills the whole canvas, no text, no garment.`,
-      width: placement ? 768 : 1024,
-      height: placement ? 1216 : 1024,
+      panelBox: garmentMode ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
+      prompt: basePrompt + (garmentMode ? descriptionPrompt(item.description) : '') + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
+      negativePrompt: garmentMode ? GARMENT_NEGATIVE : placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
+      fallbackPrompt: `Full-bleed flat sublimation print texture covering the whole canvas edge to edge: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment, no silhouette, no background.`,
+      width: portrait ? 768 : 1024,
+      height: portrait ? 1216 : 1024,
       description: item.description,
     });
   }
