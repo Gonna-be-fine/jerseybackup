@@ -226,14 +226,16 @@ export function validGarmentBoxes(
 const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'side-stripes', 'symbol-row', 'custom-shape']);
 
 /**
- * Boxes to repaint when a side is inpainted: lettering/logos plus every
- * structural graphic that is redrawn as a vector on top (side panels,
+ * Boxes to repaint when a side is inpainted: lettering/logos, objects lying
+ * over the jersey (shorts, the other view, hands, tags: `occluders`), plus
+ * every structural graphic that is redrawn as a vector on top (side panels,
  * stripes, slash marks...), so the image never contains a second copy of them.
  */
 export function inpaintMaskBoxes(view: Record<string, any> | undefined): NormalizedBox[] {
   if (!view) return [];
   const garment = toBox(view.garmentBox);
   const text = (Array.isArray(view.textBoxes) ? view.textBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
+  const occluders = (Array.isArray(view.occluders) ? view.occluders : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
   // Side panels are masked by their measured width; a box drawn around a
   // left+right pair (or the whole body) would mask everything, so skip it.
   const structural = (Array.isArray(view.elements) ? view.elements : [])
@@ -243,7 +245,7 @@ export function inpaintMaskBoxes(view: Record<string, any> | undefined): Normali
     })
     .map((e: Record<string, any>) => toBox(e?.bbox ?? e?.hints?.bbox))
     .filter((b): b is NormalizedBox => Boolean(b) && (!garment || (b!.width * b!.height) / (garment.width * garment.height) < 0.3));
-  return [...text, ...structural];
+  return [...text, ...occluders, ...structural];
 }
 
 /**
@@ -312,6 +314,60 @@ export function routeReferenceAnalysis(
   return out as Record<string, any> & { routing: Record<string, any> };
 }
 
+/** Relative luminance-ish lightness 0..1 of a hex color. */
+function lightness(hex: string): number {
+  const h = hex.replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Color instructions for a text-only artwork prompt. A bare color list lets
+ * the model pick its own background (the burgundy damask came back black,
+ * the red cloud print came back white), so name the base color of that side
+ * and its share, then the motif colors with the palette's own role names.
+ */
+export function artworkColorPrompt(view: Record<string, any>, analysis: Record<string, any>, colors: unknown, description: string): string {
+  const norm = (c: unknown) => (typeof c === 'string' && /^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(c.trim()) ? `#${c.trim().replace('#', '').toUpperCase()}` : undefined);
+  const palette: Array<{ hex?: string; name?: string; usage?: string }> = Array.isArray(analysis?.colorPalette) ? analysis.colorPalette : [];
+  const label = (hex: string) => {
+    const p = palette.find((e) => norm(e?.hex) === hex);
+    const name = [p?.name, p?.usage].filter(Boolean).join(', ');
+    return name ? `${hex} (${name.slice(0, 60)})` : hex;
+  };
+  const base = norm(view?.baseColor);
+  const motif = Array.from(new Set((Array.isArray(colors) ? colors : []).map(norm).filter((c): c is string => Boolean(c) && c !== base)));
+  if (!base) return motif.length ? `Colors: ${motif.map(label).join(', ')}.` : '';
+  const toneOnTone = /tone[- ]on[- ]tone|同色|暗纹|subtle|faint/i.test(description)
+    || (motif.length > 0 && motif.every((c) => Math.abs(lightness(c) - lightness(base)) < 0.12));
+  const share = toneOnTone ? 85 : 60;
+  const parts = [`The background and dominant color is ${label(base)}, filling about ${share}% of the canvas.`];
+  if (motif.length) parts.push(`The motifs use ${motif.map(label).join(', ')}${toneOnTone ? ', only slightly darker or lighter than the background (subtle tone-on-tone, low contrast)' : ''}.`);
+  parts.push(`Do not change the background to another color.`);
+  return parts.join(' ');
+}
+
+/**
+ * Hidden-hem line from the occluder boxes when the model left occluderTop
+ * empty: a box that reaches the bottom of the garment and spans at least half
+ * its width (shorts laid over the hem) hides everything below its top edge.
+ */
+export function hemOccluderTop(view: Record<string, any>, garment: NormalizedBox | undefined): number | undefined {
+  if (!garment || !Array.isArray(view?.occluders)) return undefined;
+  const bottom = garment.y + garment.height;
+  let top: number | undefined;
+  for (const raw of view.occluders) {
+    const b = toBox(raw);
+    if (!b) continue;
+    const overlap = Math.min(b.x + b.width, garment.x + garment.width) - Math.max(b.x, garment.x);
+    if (b.y + b.height >= bottom - 0.03 && overlap >= garment.width * 0.5 && b.y > garment.y) {
+      top = top === undefined ? b.y : Math.min(top, b.y);
+    }
+  }
+  return top;
+}
+
 export function planReferenceArtwork(
   compiled: CompiledReference,
   analysis: Record<string, any>,
@@ -346,7 +402,7 @@ export function planReferenceArtwork(
     // the layout and scale of the print) and let the prompt unwrap it. Only
     // when no usable garment box exists, fall back to the element bbox.
     // Shorts/logos laid over the hem: crop above them and ask for an extension.
-    const occluderTop = toUnit(view.occluderTop);
+    const occluderTop = toUnit(view.occluderTop) ?? hemOccluderTop(view, fullGarmentBox);
     let garmentBox = fullGarmentBox;
     let visibleFraction: number | undefined;
     if (fullGarmentBox && occluderTop !== undefined) {
@@ -370,7 +426,6 @@ export function planReferenceArtwork(
     const basePrompt = garmentMode
       ? (trim ? PLACEMENT_PRINT_PROMPT : GARMENT_PRINT_PROMPT)
       : placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT;
-    const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     const portrait = garmentMode || placement;
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
@@ -386,7 +441,7 @@ export function planReferenceArtwork(
       panelBox: garmentMode ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
       prompt: basePrompt + (garmentMode ? descriptionPrompt(item.description) : '') + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
       negativePrompt: garmentMode ? GARMENT_NEGATIVE : placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
-      fallbackPrompt: `Full-bleed flat sublimation print texture covering the whole canvas edge to edge: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment, no silhouette, no background.`,
+      fallbackPrompt: `Full-bleed flat sublimation print texture covering the whole canvas edge to edge: ${item.description}. ${artworkColorPrompt(view, analysis, hints.colors ?? (item.color ? [item.color] : []), item.description)} Evenly lit, no text, no garment, no silhouette, no background.`,
       width: portrait ? 768 : 1024,
       height: portrait ? 1216 : 1024,
       description: item.description,

@@ -5,7 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Agent, Dispatcher, ProxyAgent, fetch as undiciFetch } from 'undici';
-import { parseDataUrl, type ImageEditRequest } from '../image-edit.types';
+import { nearestAspectRatio as snapRatio, parseDataUrl, type ImageEditRequest } from '../image-edit.types';
 
 const SUPPORTED_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
 function nearestAspectRatio(width: number, height: number): string {
@@ -62,7 +62,7 @@ export class GeminiImageProvider implements OnModuleDestroy {
   }
 
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
-    return this.requestImage([{ text: prompt }], aspectRatio);
+    return this.requestImage([{ text: prompt }], snapRatio(aspectRatio, SUPPORTED_RATIOS));
   }
 
   /** Reference edit: the image is sent inline; a crop is described in words. */

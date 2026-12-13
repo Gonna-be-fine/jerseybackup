@@ -1,4 +1,4 @@
-import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, INPAINT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { artworkColorPrompt, hemOccluderTop, inpaintMaskBoxes, planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, INPAINT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -224,5 +224,47 @@ describe('image size helpers', () => {
 
   it('converts a normalized box to pixels', () => {
     expect(boxToPixels({ x: 0.5, y: 0.25, width: 0.5, height: 0.5 }, { width: 800, height: 400 })).toEqual({ x: 400, y: 100, width: 400, height: 200 });
+  });
+});
+
+describe('occluders', () => {
+  it('masks occluder boxes and derives the hidden hem from shorts over it', () => {
+    const view = { garmentBox: [0.1, 0.1, 0.5, 0.7], textBoxes: [[0.2, 0.3, 0.3, 0.35]], occluders: [[0.05, 0.6, 0.55, 0.8], [0.4, 0.2, 0.45, 0.25]] };
+    const boxes = inpaintMaskBoxes(view);
+    expect(boxes).toHaveLength(3);
+    expect(boxes[1]).toMatchObject({ x: 0.05, y: 0.6 });
+    expect(hemOccluderTop(view, toBox(view.garmentBox)!)).toBeCloseTo(0.6, 5);
+    // A small tag in the corner does not hide the hem.
+    expect(hemOccluderTop({ occluders: [[0.4, 0.66, 0.45, 0.7]] }, toBox(view.garmentBox)!)).toBeUndefined();
+    expect(hemOccluderTop({}, toBox(view.garmentBox)!)).toBeUndefined();
+  });
+});
+
+describe('artworkColorPrompt', () => {
+  const palette = [
+    { name: 'Maroon', hex: '#4A0E17', usage: 'Main body background color' },
+    { name: 'Dark Burgundy', hex: '#340810', usage: 'Tone-on-tone damask pattern shadow' },
+  ];
+  it('names the base color, its share and tone-on-tone motif colors', () => {
+    const text = artworkColorPrompt({ baseColor: '#4a0e17' }, { colorPalette: palette }, ['#4A0E17', '#340810'], 'Tone-on-tone baroque damask');
+    expect(text).toContain('background and dominant color is #4A0E17 (Maroon');
+    expect(text).toContain('about 85%');
+    expect(text).toContain('#340810 (Dark Burgundy');
+    expect(text).toContain('tone-on-tone');
+    expect(text).not.toMatch(/motifs use #4A0E17/);
+  });
+  it('uses a lower share for contrasting motifs and falls back to a color list without a base', () => {
+    expect(artworkColorPrompt({ baseColor: '#A8161B' }, {}, ['#FFFFFF', '#D1D5DB'], 'clouds')).toContain('about 60%');
+    expect(artworkColorPrompt({}, {}, ['#FFFFFF'], 'clouds')).toBe('Colors: #FFFFFF.');
+  });
+  it('is used in the text-only prompt of a planned job', () => {
+    const analysis = routeReferenceAnalysis({
+      backVisible: false,
+      colorPalette: palette,
+      front: { baseColor: '#4A0E17', artwork: { present: true, description: 'Tone-on-tone damask', printKind: 'repeat', colors: ['#4A0E17', '#340810'] }, elements: [] },
+    });
+    const jobs = plan(analysis);
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs[0].fallbackPrompt).toContain('background and dominant color is #4A0E17');
   });
 });

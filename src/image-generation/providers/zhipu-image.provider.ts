@@ -1,4 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { nearestAspectRatio } from '../image-edit.types';
 
 /**
  * Zhipu CogView image generation (default: the free cogview-3-flash model).
@@ -26,7 +27,7 @@ export class ZhipuImageProvider {
     const model = process.env.ZHIPU_IMAGE_MODEL?.trim() || 'cogview-3-flash';
     const baseUrl = (process.env.ZHIPU_BASE_URL?.trim() || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '');
     const timeoutMs = Number(process.env.ZHIPU_IMAGE_TIMEOUT_MS) || 120_000;
-    const size = SIZE_BY_ASPECT[aspectRatio] || '1024x1024';
+    const size = SIZE_BY_ASPECT[nearestAspectRatio(aspectRatio, Object.keys(SIZE_BY_ASPECT))] || '1024x1024';
 
     let url: string;
     try {

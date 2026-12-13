@@ -42,6 +42,22 @@ export function parseDataUrl(dataUrl: string): { mimeType: string; buffer: Buffe
   return { mimeType: match[1], buffer: Buffer.from(match[2], 'base64') };
 }
 
+/**
+ * Snap any "w:h" ratio (e.g. a template's "1415:2388") to the closest ratio a
+ * provider accepts. Providers with free sizes (ComfyUI, Cloudflare) use the
+ * exact ratio; Gemini / Zhipu only take a fixed list.
+ */
+export function nearestAspectRatio(aspectRatio: string, supported: readonly string[]): string {
+  if (supported.includes(aspectRatio)) return aspectRatio;
+  const [w, h] = String(aspectRatio).split(':').map(Number);
+  const target = w > 0 && h > 0 ? w / h : 1;
+  const ratioOf = (r: string) => {
+    const [a, b] = r.split(':').map(Number);
+    return a / b;
+  };
+  return supported.reduce((best, r) => (Math.abs(Math.log(ratioOf(r) / target)) < Math.abs(Math.log(ratioOf(best) / target)) ? r : best), supported[0]);
+}
+
 /** Pixel size from PNG / JPEG / WebP headers (no image library needed). */
 export function getImageSize(buffer: Buffer): { width: number; height: number } {
   if (buffer.length > 24 && buffer.readUInt32BE(0) === 0x89504e47) {

@@ -14,6 +14,7 @@ import { JerseyDesignDocumentSchema } from '../agent/schemas/jersey-design-docum
 import { JerseyDesignDocumentV2Schema } from '../agent/schemas/jersey-design-document-v2.schema';
 import type { JerseyDesignBlueprint } from '../agent/schemas/jersey-design-blueprint.schema';
 import { ImageGenerationService } from '../image-generation/image-generation.service';
+import { CloudflareImageProvider } from '../image-generation/providers/cloudflare-image.provider';
 import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.service';
 import { AiDesignDto } from './dto/ai-design.dto';
 import { AiDesignPlanDto } from './dto/ai-design-plan.dto';
@@ -555,7 +556,9 @@ export class AiService {
       'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
       'occluderTop = if another object (shorts, a brand logo, the other view) is placed OVER the lower part of this jersey, the y (0-1, whole image) where that object starts covering the jersey; otherwise null. Do not shrink garmentBox for it.',
       'textBoxes = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every piece of lettering, number, logo, crest or sponsor mark printed on that view (team name, player name, numbers, brand logos); [] if none. These are NOT elements.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":true,"description":"tone-on-tone damask ornament over the whole back","printKind":"repeat","colors":["#5A1122","#420C18"],"bbox":[0.55,0.15,0.9,0.6]},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but lies over it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts covering the hem must be listed here even when occluderTop is also set.',
+      'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but covers part of it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts that cover the hem must be listed here even when you also set occluderTop.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"occluders":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":true,"description":"tone-on-tone damask ornament over the whole back","printKind":"repeat","colors":["#5A1122","#420C18"],"bbox":[0.55,0.15,0.9,0.6]},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -750,9 +753,24 @@ export class AiService {
     }
     const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
     const referenceBuffer = Buffer.from(image.data, 'base64');
-    const canEdit = this.imageGenerationService.supportsReferenceEdit();
+    // REFERENCE_ARTWORK_STRATEGY: auto (default) = inpaint / reference edit when
+    // the provider supports it; text = always generate from the vision
+    // description (no reference pixels, nothing composited back);
+    // text-repeat = text for repeat prints, auto for placement prints.
+    const strategy = (process.env.REFERENCE_ARTWORK_STRATEGY || 'auto').trim().toLowerCase();
+    // A hole this large (share of the canvas to repaint) is drawn from the
+    // description instead: whole-image edit + composite leaves a hard-edged
+    // flat block there. REFERENCE_INPAINT_MAX_RATIO (0-1); default 0.6 on
+    // Cloudflare (no mask input), off for providers with real inpainting.
+    const provider = (process.env.IMAGE_GENERATION_PROVIDER || 'gemini').trim().toLowerCase();
+    const ratioEnv = Number(process.env.REFERENCE_INPAINT_MAX_RATIO);
+    const maxInpaintRatio = Number.isFinite(ratioEnv) && ratioEnv > 0 ? ratioEnv : provider === 'cloudflare' ? 0.6 : 1;
+    const largeHoles = new Map<string, number>();
+    const textOnly = (job: (typeof jobs)[number]) => strategy === 'text' || (strategy === 'text-repeat' && job.printKind === 'repeat') || largeHoles.has(job.id);
+    const providerCanEdit = this.imageGenerationService.supportsReferenceEdit();
+    const canEditJob = (job: (typeof jobs)[number]) => providerCanEdit && !textOnly(job);
     for (const job of jobs) {
-      this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} cropSource=${job.cropSource} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
+      this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} strategy=${strategy} mode=${canEditJob(job) && job.crop ? 'edit' : 'text-only'} cropSource=${job.cropSource} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
     }
 
     // Whole-garment crops are inpainted: a mask covers everything that is not
@@ -763,7 +781,7 @@ export class AiService {
     const canInpaint = this.imageGenerationService.supportsInpaint();
     if (canInpaint) {
       for (const job of jobs) {
-        if (job.cropSource !== 'garment' || !job.crop) continue;
+        if (job.cropSource !== 'garment' || !job.crop || textOnly(job)) continue;
         try {
           const regionId = job.side === 'back' ? 'BACK_BODY' : 'FRONT_BODY';
           const outline = this.garmentGraphics
@@ -778,6 +796,11 @@ export class AiService {
             });
           const textBoxes = inpaintMaskBoxes((visualAnalysis as Record<string, any>)?.[job.side]);
           const inputs = await prepareInpaintInputs(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
+          if (inputs.maskedRatio > maxInpaintRatio) {
+            largeHoles.set(job.id, inputs.maskedRatio);
+            this.logger.log(`[AI Design][${traceId}] ${job.id}: repaint ${(inputs.maskedRatio * 100).toFixed(0)}% > ${(maxInpaintRatio * 100).toFixed(0)}%, generating from the description instead`);
+            continue;
+          }
           const inputUrl = await this.persistConceptImage(inputs.previewDataUrl, 'panel-overlays').catch(() => undefined);
           prepared.set(job.id, { ...inputs, inputUrl });
           this.logger.log(`[AI Design][${traceId}] inpaint inputs ${job.id}: ${inputs.width}x${inputs.height}, repaint ${(inputs.maskedRatio * 100).toFixed(0)}%, ${sidePanels.length} side panel(s), ${textBoxes.length} masked box(es), outline=${outline ? 'template' : 'generic'}`);
@@ -787,7 +810,23 @@ export class AiService {
       }
     }
 
-    const runJob = (job: (typeof jobs)[number]) => {
+    // Text-only artwork is generated at the template panel's own ratio
+    // (front 1415x2282, back 1415x2388 on the basketball template, times the
+    // panelBox it covers), so fit:'cover' crops almost nothing when it is laid
+    // on the panel. Providers with a fixed ratio list snap to the closest one.
+    const textAspect = new Map<string, string>();
+    const textAspectOf = async (job: (typeof jobs)[number]): Promise<string> => {
+      const fallback = job.printKind === 'placement' ? '2:3' : '1:1';
+      const regionId = job.regionIds[0] || (job.side === 'back' ? 'BACK_BODY' : 'FRONT_BODY');
+      const shape = this.garmentGraphics ? await this.garmentGraphics.getRegionShape(productType, regionId).catch(() => null) : null;
+      if (!shape?.width || !shape?.height) return fallback;
+      const box = job.panelBox || { width: 1, height: 1 };
+      const w = Math.round(shape.width * Math.max(0.05, box.width));
+      const h = Math.round(shape.height * Math.max(0.05, box.height));
+      return w > 0 && h > 0 ? `${w}:${h}` : fallback;
+    };
+
+    const runJob = async (job: (typeof jobs)[number]) => {
       const prep = prepared.get(job.id);
       if (prep) {
         return this.imageGenerationService.inpaintImage({
@@ -799,7 +838,7 @@ export class AiService {
           height: prep.height,
         });
       }
-      return canEdit && job.crop
+      return canEditJob(job) && job.crop
         ? this.imageGenerationService.editImage({
             referenceDataUrl,
             prompt: job.prompt,
@@ -809,7 +848,10 @@ export class AiService {
             crop: job.crop,
             fallbackPrompt: job.fallbackPrompt,
           })
-        : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1');
+        : this.imageGenerationService.generateImage(job.fallbackPrompt, await (async () => {
+          if (!textAspect.has(job.id)) textAspect.set(job.id, await textAspectOf(job));
+          return textAspect.get(job.id)!;
+        })());
     };
     // Sequential: ComfyUI queues anyway and free-tier APIs rate-limit parallel calls.
     const results: Array<{ job: (typeof jobs)[number]; url?: string; mimeType?: string; dataUrl?: string; error?: string; elapsedMs: number }> = [];
@@ -870,7 +912,7 @@ export class AiService {
         id: r.job.id,
         side: r.job.side,
         printKind: r.job.printKind,
-        mode: prep ? 'inpaint' : canEdit && r.job.crop ? 'edit' : 'text-only',
+        mode: prep ? 'inpaint' : canEditJob(r.job) && r.job.crop ? 'edit' : 'text-only',
         regionIds: r.job.regionIds,
         crop: r.job.crop || null,
         cropSource: r.job.cropSource,
@@ -878,9 +920,11 @@ export class AiService {
         panelBox: r.job.panelBox,
         size: { width: r.job.width, height: r.job.height },
         description: r.job.description,
-        prompt: prep ? r.job.inpaintPrompt : canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
+        prompt: prep ? r.job.inpaintPrompt : canEditJob(r.job) && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
         inputUrl: prep?.inputUrl || null,
-        maskedRatio: prep ? Math.round(prep.maskedRatio * 100) / 100 : null,
+        maskedRatio: prep ? Math.round(prep.maskedRatio * 100) / 100 : largeHoles.has(r.job.id) ? Math.round(largeHoles.get(r.job.id)! * 100) / 100 : null,
+        aspectRatio: textAspect.get(r.job.id) || null,
+        textReason: largeHoles.has(r.job.id) ? 'large-hole' : strategy !== 'auto' && textOnly(r.job) ? `strategy=${strategy}` : null,
         url: r.url || null,
         error: r.error || null,
         elapsedMs: r.elapsedMs,
@@ -2737,6 +2781,9 @@ Constraints & Code Requirements:
     }
     if (provider === 'zhipu') {
       return this.hasZhipuKey();
+    }
+    if (provider === 'cloudflare') {
+      return CloudflareImageProvider.isConfigured();
     }
     return true;
   }
