@@ -704,15 +704,19 @@ export class AiService {
     generated: number;
     skipped: Array<{ description: string; reason: string }>;
     previews: Record<string, string>;
+    jobs: Array<Record<string, any>>;
   }> {
     const jobs = planReferenceArtwork(compileReferenceAnalysis(visualAnalysis), visualAnalysis as Record<string, any>);
-    const empty = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
+    const empty = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {}, jobs: [] as Array<Record<string, any>> };
     if (!jobs.length) return empty;
     if (!this.imageGenerationService.isEnabled()) {
       return { ...empty, skipped: jobs.map((j) => ({ description: j.description, reason: 'image generation disabled' })) };
     }
     const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
     const canEdit = this.imageGenerationService.supportsReferenceEdit();
+    for (const job of jobs) {
+      this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
+    }
     const runJob = (job: (typeof jobs)[number]) =>
       canEdit && job.crop
         ? this.imageGenerationService.editImage({
@@ -726,8 +730,9 @@ export class AiService {
           })
         : this.imageGenerationService.generateImage(job.fallbackPrompt, job.printKind === 'placement' ? '2:3' : '1:1');
     // Sequential: ComfyUI queues anyway and free-tier APIs rate-limit parallel calls.
-    const results: Array<{ job: (typeof jobs)[number]; url?: string; mimeType?: string; dataUrl?: string; error?: string }> = [];
+    const results: Array<{ job: (typeof jobs)[number]; url?: string; mimeType?: string; dataUrl?: string; error?: string; elapsedMs: number }> = [];
     for (const job of jobs) {
+      const jobStartedAt = Date.now();
       try {
         const dataUrl = await this.traceStep(traceId, `reference artwork [${job.id}] ${job.printKind}`, async () => {
           try {
@@ -742,10 +747,10 @@ export class AiService {
         });
         const url = await this.persistConceptImage(dataUrl, 'panel-overlays');
         const mimeType = dataUrl.match(/^data:([^;]+);/)?.[1] || 'image/png';
-        results.push({ job, url, mimeType, dataUrl });
+        results.push({ job, url, mimeType, dataUrl, elapsedMs: Date.now() - jobStartedAt });
       } catch (error) {
         this.logger.warn(`[AI Design][${traceId}] reference artwork ${job.id} failed: ${this.getErrorMessage(error)}`);
-        results.push({ job, error: this.getErrorMessage(error) });
+        results.push({ job, error: this.getErrorMessage(error), elapsedMs: Date.now() - jobStartedAt });
       }
     }
 
@@ -776,13 +781,29 @@ export class AiService {
         });
       }
     }
-    return { overlays, generated, skipped, previews };
+    // Per-job report so a bad result can be traced to the crop, the mode or the model.
+    const jobReport = results.map((r) => ({
+      id: r.job.id,
+      side: r.job.side,
+      printKind: r.job.printKind,
+      mode: canEdit && r.job.crop ? 'edit' : 'text-only',
+      regionIds: r.job.regionIds,
+      crop: r.job.crop || null,
+      panelBox: r.job.panelBox,
+      size: { width: r.job.width, height: r.job.height },
+      description: r.job.description,
+      prompt: canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
+      url: r.url || null,
+      error: r.error || null,
+      elapsedMs: r.elapsedMs,
+    }));
+    return { overlays, generated, skipped, previews, jobs: jobReport };
   }
 
   /** Add reference artwork overlays to both the V2 document and the V1 projection. */
   private mergeReferenceArtwork(
     design: Record<string, any>,
-    artwork: { overlays: Array<Record<string, any>>; generated: number; skipped: Array<{ description: string; reason: string }> },
+    artwork: { overlays: Array<Record<string, any>>; generated: number; skipped: Array<{ description: string; reason: string }>; jobs?: Array<Record<string, any>> },
   ) {
     if (artwork.overlays.length) {
       if (design.designDocumentV2?.layers) {
@@ -811,7 +832,7 @@ export class AiService {
       design.panelImages = [...panelImages, ...(design.panelImages || [])];
       design.additionalCostPoints = Number(design.additionalCostPoints || 0) + artwork.generated * AI_COSTS.pattern;
     }
-    design.referenceArtwork = { generated: artwork.generated, skipped: artwork.skipped };
+    design.referenceArtwork = { generated: artwork.generated, skipped: artwork.skipped, jobs: artwork.jobs || [] };
   }
 
   private async selectDesignConcept(userId: number, dto: AiDesignDto) {
