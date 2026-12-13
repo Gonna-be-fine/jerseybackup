@@ -1,4 +1,4 @@
-import { planReferenceArtwork, toBox, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { planReferenceArtwork, toBox, validGarmentBoxes, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -73,18 +73,37 @@ describe('reference artwork planner', () => {
   it('asks the model to extend the composition when shorts cover the hem', () => {
     const jobs = plan({
       backVisible: true,
-      front: { garmentBox: [0.05, 0.05, 0.5, 0.62], occludedBottom: false, baseColor: '#0A3674', elements: [{
+      front: { garmentBox: [0.05, 0.05, 0.5, 0.62], occluderTop: null, baseColor: '#0A3674', elements: [{
         type: 'complex-artwork', color: '#1CA9E6', description: 'Radial burst from the neckline', hints: { printKind: 'placement' },
       }] },
-      back: { garmentBox: [0.5, 0.08, 0.92, 0.45], occludedBottom: true, visibleFraction: 0.65, baseColor: '#0A3674', elements: [{
+      back: { garmentBox: [0.52, 0.08, 0.92, 0.62], occluderTop: 0.45, baseColor: '#0A3674', elements: [{
         type: 'complex-artwork', color: '#1CA9E6', description: 'Radial burst across the back', hints: { printKind: 'placement' },
       }] },
     });
     expect(jobs[0].occluded).toBe(false);
     expect(jobs[0].prompt).toBe(PLACEMENT_PRINT_PROMPT);
     expect(jobs[1].occluded).toBe(true);
-    expect(jobs[1].prompt).toContain('top 65%');
+    expect(jobs[1].crop!.y + jobs[1].crop!.height).toBeCloseTo(0.44);
+    expect(jobs[1].prompt).toContain('top 67%');
     expect(jobs[1].negativePrompt).toContain('waistband');
+  });
+
+  it('ignores garment boxes that do not look like a jersey body', () => {
+    // The bad KMC run: a wide strip over the top of the front, the shorts for the back.
+    const analysis = {
+      backVisible: true,
+      front: { garmentBox: [0.02, 0.0, 0.6, 0.38], elements: [{ type: 'complex-artwork', description: 'Radial burst', hints: { printKind: 'placement', bbox: [0.1, 0.1, 0.4, 0.5] } }] },
+      back: { garmentBox: [0.05, 0.5, 0.7, 0.92], elements: [{ type: 'complex-artwork', description: 'Radial burst on the back', hints: { printKind: 'placement' } }] },
+    };
+    const check = validGarmentBoxes(analysis);
+    expect(check.front).toBeUndefined();
+    expect(check.back).toBeUndefined();
+    const jobs = plan(analysis);
+    expect(jobs[0].cropSource).toBe('element');
+    expect(jobs[1].cropSource).toBe('none');
+    // A real catalog shot: two tall boxes side by side are kept.
+    const ok = validGarmentBoxes({ front: { garmentBox: [0.05, 0.05, 0.5, 0.62] }, back: { garmentBox: [0.52, 0.05, 0.95, 0.62] } });
+    expect(ok.front && ok.back).toBeTruthy();
   });
 
   it('normalizes percent boxes and rejects degenerate ones', () => {

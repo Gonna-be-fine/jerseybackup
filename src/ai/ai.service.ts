@@ -29,7 +29,8 @@ import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
-import { planReferenceArtwork } from '../agent/graphics/reference-artwork';
+import { planReferenceArtwork, validGarmentBoxes } from '../agent/graphics/reference-artwork';
+import { getImageSize } from '../image-generation/image-edit.types';
 
 const AI_COSTS = {
   design: 8,
@@ -545,9 +546,9 @@ export class AiService {
       'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
-      'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the VISIBLE jersey body of that view only (shoulders down, armpit to armpit). It must contain ONLY this jersey: no other view, no shorts, waistband or drawstring, no person, no brand logo or watermark text, no background below the garment.',
-      'If something covers the lower part of this jersey (very common: shorts placed over the hem, a logo, the other view), END the box ABOVE that object and set "occludedBottom": true; also give "visibleFraction" = roughly what share of the jersey height (0.3-1) the box shows. Otherwise "occludedBottom": false, "visibleFraction": 1.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occludedBottom":false,"visibleFraction":1,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.45],"occludedBottom":true,"visibleFraction":0.7,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
+      'occluderTop = if another object (shorts, a brand logo, the other view) is placed OVER the lower part of this jersey, the y (0-1, whole image) where that object starts covering the jersey; otherwise null. Do not shrink garmentBox for it.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -708,7 +709,18 @@ export class AiService {
     previews: Record<string, string>;
     jobs: Array<Record<string, any>>;
   }> {
-    const jobs = planReferenceArtwork(compileReferenceAnalysis(visualAnalysis), visualAnalysis as Record<string, any>);
+    let imageAspect = 1;
+    try {
+      const size = getImageSize(Buffer.from(image.data, 'base64'));
+      if (size?.width && size?.height) imageAspect = size.width / size.height;
+    } catch {
+      // Unknown header: judge boxes as if the image were square.
+    }
+    const boxCheck = validGarmentBoxes(visualAnalysis as Record<string, any>, imageAspect);
+    for (const r of boxCheck.rejected) {
+      this.logger.warn(`[AI Design][${traceId}] garmentBox ${r.side} ignored: ${r.reason}`);
+    }
+    const jobs = planReferenceArtwork(compileReferenceAnalysis(visualAnalysis), visualAnalysis as Record<string, any>, undefined, imageAspect);
     const empty = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {}, jobs: [] as Array<Record<string, any>> };
     if (!jobs.length) return empty;
     if (!this.imageGenerationService.isEnabled()) {

@@ -106,14 +106,53 @@ function inferPrintKind(hints: Record<string, any>, description: string): PrintK
     : 'repeat';
 }
 
+function overlapRatio(a: NormalizedBox, b: NormalizedBox): number {
+  const w = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  const h = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return (w * h) / Math.max(1e-6, Math.min(a.width * a.height, b.width * b.height));
+}
+
+/**
+ * Vision models sometimes return a garment box that is clearly wrong (a wide
+ * strip over the shorts, the same area for both views). Keep a box only if it
+ * looks like a jersey body: taller than wide in pixels, and not sitting on
+ * top of the other view's box.
+ */
+export function validGarmentBoxes(
+  analysis: Record<string, any>,
+  imageAspect = 1,
+): { front?: NormalizedBox; back?: NormalizedBox; rejected: Array<{ side: string; reason: string }> } {
+  const rejected: Array<{ side: string; reason: string }> = [];
+  const result: { front?: NormalizedBox; back?: NormalizedBox; rejected: typeof rejected } = { rejected };
+  for (const side of ['front', 'back'] as const) {
+    const box = toBox(analysis?.[side]?.garmentBox);
+    if (!box) continue;
+    const pixelRatio = box.height / box.width / Math.max(0.1, imageAspect);
+    if (pixelRatio < 0.8 || pixelRatio > 2.4) {
+      rejected.push({ side, reason: `implausible jersey shape (height/width ${pixelRatio.toFixed(2)})` });
+      continue;
+    }
+    result[side] = box;
+  }
+  if (result.front && result.back && overlapRatio(result.front, result.back) > 0.3) {
+    rejected.push({ side: 'front+back', reason: 'front and back boxes overlap' });
+    delete result.front;
+    delete result.back;
+  }
+  return result;
+}
+
 export function planReferenceArtwork(
   compiled: CompiledReference,
   analysis: Record<string, any>,
   maxJobs = Number(process.env.REFERENCE_ARTWORK_MAX) || 3,
+  /** Reference image width / height, to judge garment boxes in pixels. */
+  imageAspect = 1,
 ): ReferenceArtworkJob[] {
   const backVisible = analysis?.backVisible !== false;
   const items = compiled.unresolved.filter((u) => u.type === 'complex-artwork');
   const jobs: ReferenceArtworkJob[] = [];
+  const garmentBoxes = validGarmentBoxes(analysis, imageAspect);
 
   for (const item of items) {
     const hints = (item.hints || {}) as Record<string, any>;
@@ -134,12 +173,24 @@ export function planReferenceArtwork(
     // (a corner of a radial burst looks like parallel stripes), so crop the
     // whole garment view instead. Repeat textures keep the small clean swatch.
     const view = (analysis?.[item.side] || {}) as Record<string, any>;
-    const garmentBox = toBox(view.garmentBox);
+    const fullGarmentBox = garmentBoxes[item.side];
+    // Shorts/logos laid over the hem: crop above them and ask for an extension.
+    const occluderTop = typeof view.occluderTop === 'number' ? (view.occluderTop > 1 ? view.occluderTop / 100 : view.occluderTop) : undefined;
+    let garmentBox = fullGarmentBox;
+    let visibleFraction: number | undefined;
+    if (fullGarmentBox && occluderTop !== undefined) {
+      const top = fullGarmentBox.y;
+      const bottom = fullGarmentBox.y + fullGarmentBox.height;
+      // Ignore an occluder that would leave less than 35% of the jersey (likely a bad reading).
+      if (occluderTop > top + fullGarmentBox.height * 0.35 && occluderTop < bottom - 0.01) {
+        garmentBox = { ...fullGarmentBox, height: occluderTop - 0.01 - top };
+        visibleFraction = garmentBox.height / fullGarmentBox.height;
+      }
+    }
     const elementBox = toBox(hints.bbox);
     const crop = placement ? garmentBox || elementBox : elementBox || garmentBox;
     const cropSource: ReferenceArtworkJob['cropSource'] = !crop ? 'none' : crop === garmentBox ? 'garment' : 'element';
-    const occluded = cropSource === 'garment' && view.occludedBottom === true;
-    const visibleFraction = typeof view.visibleFraction === 'number' ? view.visibleFraction : undefined;
+    const occluded = cropSource === 'garment' && visibleFraction !== undefined;
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
