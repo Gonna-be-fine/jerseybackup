@@ -243,6 +243,48 @@ describe('garment graphics (basketball template)', () => {
     // (see below)
   });
 
+  it('builds a reproducible translucent geometric mosaic for every tile shape', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    for (const tileShape of ['diamond', 'triangle', 'hexagon', 'shard'] as const) {
+      const s = spec({ primitive: 'geometric-mosaic', tileShape, columns: 7, overlap: 0.3, colors: ['#1B3A5C', '#3E6E99', '#6FA3CC'], minOpacity: 0.3, solidEdge: 'bottom', extent: 1 });
+      const a = buildGraphicPolygons(s, shape);
+      const b = buildGraphicPolygons(s, shape);
+      expect(a.length).toBeGreaterThan(30);
+      expect(a).toEqual(b); // same seed -> same layout
+      a.forEach((p) => expect(inUnit(p.points)).toBe(true));
+      expect(new Set(a.map((p) => p.fill)).size).toBeGreaterThan(1);
+      // Fades toward the top: tiles near the hem are more opaque on average.
+      const avg = (ps: typeof a) => ps.reduce((sum, p) => sum + (p.opacity ?? 1), 0) / Math.max(1, ps.length);
+      const cy = (p: (typeof a)[number]) => p.points.reduce((sum, q) => sum + q.y, 0) / p.points.length;
+      expect(avg(a.filter((p) => cy(p) > 0.7))).toBeGreaterThan(avg(a.filter((p) => cy(p) < 0.3)));
+    }
+    const other = buildGraphicPolygons(spec({ primitive: 'geometric-mosaic', seed: 7 }), shape);
+    expect(other).not.toEqual(buildGraphicPolygons(spec({ primitive: 'geometric-mosaic', seed: 8 }), shape));
+  });
+
+  it('ships a mosaic as one svg layer with per-tile color and opacity', async () => {
+    const rendered = await graphics.render('basketball', spec({ primitive: 'geometric-mosaic', colors: ['#1B3A5C', '#6FA3CC'], minOpacity: 0.3 }));
+    const front = rendered.overlays.filter((o: any) => o.regionId === 'FRONT_BODY');
+    expect(front).toHaveLength(1);
+    expect(front[0].type).toBe('svg');
+    const svg = Buffer.from(String((front[0] as any).asset.url).split(',')[1], 'base64').toString('utf8');
+    expect(svg).toContain('fill="#1B3A5C"');
+    expect(svg).toContain('fill-opacity=');
+  });
+
+  it('adds a column of medallion ornaments inside side panels', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const polys = buildGraphicPolygons(spec({ primitive: 'side-panel', color: '#0B0F14', width: 0.12, ornament: 'medallion', ornamentColor: '#7FE0D8', ornamentCount: 6 }), shape);
+    const rings = polys.filter((p) => p.role === 'ornament');
+    expect(rings).toHaveLength(12); // 6 per side
+    expect(polys.filter((p) => p.role === 'ornament-inner').every((p) => p.fill === '#0B0F14')).toBe(true);
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(rings.filter((p) => cx(p) < 0.25)).toHaveLength(6);
+    expect(rings.filter((p) => cx(p) > 0.75)).toHaveLength(6);
+    // Plain side panel is unchanged.
+    expect(buildGraphicPolygons(spec({ primitive: 'side-panel' }), shape)).toHaveLength(2);
+  });
+
   it('builds a column of outlined stars on both seams and a tall bolt', async () => {
     const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
     const stars = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol: 'star', count: 5, sides: 'both', secondaryColor: '#111111' }), shape);

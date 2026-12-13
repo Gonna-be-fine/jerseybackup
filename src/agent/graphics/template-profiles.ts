@@ -44,6 +44,7 @@ const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
   'chest-band',
   'slash-strokes',
   'side-symbols',
+  'geometric-mosaic',
 ];
 
 const BODY_PAIRS = {

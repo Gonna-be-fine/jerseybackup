@@ -49,6 +49,27 @@ const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] 
     colors: { FRONT_BODY: '#111827', BACK_BODY: '#111827', LEFT_SLEEVE: '#DC2626', RIGHT_SLEEVE: '#DC2626', COLLAR: '#DC2626' },
     graphics: [{ id: 'dots', primitive: 'halftone', regionId: 'FRONT_BODY', color: '#DC2626', solidEdge: 'bottom', extent: 0.42, columns: 10, rows: 6, opacity: 0.85, counterpart: 'same' }],
   },
+  // Overlapping translucent argyle + gradient + side panels with medallions.
+  'geometric-mosaic': {
+    colors: { FRONT_BODY: '#0B0F14', BACK_BODY: '#0B0F14', LEFT_SLEEVE: '#7FE0D8', RIGHT_SLEEVE: '#7FE0D8', COLLAR: '#7FE0D8' },
+    graphics: [
+      { id: 'fade', primitive: 'gradient-fade', regionId: 'FRONT_BODY', color: '#5B8DB8', colors: ['#5B8DB8', '#0B0F14'], solidEdge: 'bottom', extent: 0.85, counterpart: 'same' },
+      { id: 'mosaic', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#3E6E99', tileShape: 'diamond', columns: 5, tileAspect: 1.7, overlap: 0.45, minOpacity: 0.4, colors: ['#1B3A5C', '#3E6E99', '#6FA3CC'], solidEdge: 'bottom', extent: 0.8, counterpart: 'same' },
+      { id: 'sides', primitive: 'side-panel', regionId: 'FRONT_BODY', color: '#0B0F14', width: 0.1, secondaryColor: '#7FE0D8', ornament: 'medallion', ornamentColor: '#7FE0D8', counterpart: 'same' },
+    ],
+  },
+  'mosaic-triangle': {
+    colors: { FRONT_BODY: '#3B0A0A', BACK_BODY: '#3B0A0A', LEFT_SLEEVE: '#F2C94C', RIGHT_SLEEVE: '#F2C94C', COLLAR: '#F2C94C' },
+    graphics: [{ id: 'tri', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#8B1A1A', tileShape: 'triangle', columns: 6, overlap: 0, sizeJitter: 0, minOpacity: 0.6, colors: ['#5A0F0F', '#8B1A1A', '#C0392B'], solidEdge: 'top', extent: 0.7, counterpart: 'same' }],
+  },
+  'mosaic-hexagon': {
+    colors: { FRONT_BODY: '#0F2A1D', BACK_BODY: '#0F2A1D', LEFT_SLEEVE: '#FFFFFF', RIGHT_SLEEVE: '#FFFFFF', COLLAR: '#FFFFFF' },
+    graphics: [{ id: 'hex', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#1E7B3A', tileShape: 'hexagon', columns: 9, overlap: 0, sizeJitter: 0, minOpacity: 0.5, colors: ['#145A2B', '#1E7B3A'], counterpart: 'same' }],
+  },
+  'mosaic-shard': {
+    colors: { FRONT_BODY: '#1A1A2E', BACK_BODY: '#1A1A2E', LEFT_SLEEVE: '#E94560', RIGHT_SLEEVE: '#E94560', COLLAR: '#E94560' },
+    graphics: [{ id: 'shard', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#E94560', tileShape: 'shard', columns: 6, overlap: 0.3, sizeJitter: 0.5, minOpacity: 0.25, colors: ['#E94560', '#533483', '#0F3460'], solidEdge: 'left', extent: 1, counterpart: 'mirror' }],
+  },
 };
 
 async function main() {

@@ -51,6 +51,11 @@ function looksLikeSideSymbol(element: AnyRecord): boolean {
 }
 const SLASH_WIDTH: Record<string, number> = { thin: 0.018, medium: 0.03, thick: 0.05 };
 const BAND_HEIGHT: Record<string, number> = { thin: 0.03, narrow: 0.03, medium: 0.045, wide: 0.07 };
+const MOSAIC_COLUMNS = { large: 5, medium: 7, small: 10 } as const;
+const MOSAIC_ASPECT = { tall: 1.7, regular: 1, wide: 0.7 } as const;
+const MOSAIC_OVERLAP = { none: 0, slight: 0.15, heavy: 0.45 } as const;
+const MOSAIC_JITTER = { uniform: 0, varied: 0.25, random: 0.5 } as const;
+const MOSAIC_OPACITY = { opaque: 1, translucent: 0.4, 'very-translucent': 0.2 } as const;
 
 function looksLikeChestBand(element: AnyRecord): boolean {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
@@ -105,6 +110,42 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       const edgeColor = normalizeHexColor(hints.edgeColor) || normalizeHexColor(hints.trimColor)
         || (/(edge|border|piping|trim|outline|滚边|描边|细边)/.test(text) ? secondaryColor : undefined);
       if (edgeColor && edgeColor !== color) raw.secondaryColor = edgeColor;
+      const ornamentHint = String(hints.ornament || '').toLowerCase();
+      const ornament = ['circle', 'medallion', 'star', 'diamond'].includes(ornamentHint)
+        ? ornamentHint
+        : /(medallion|emblem|seal|ring|纹章|圆形花纹|圆环)/.test(text) ? 'medallion'
+          : /(dot|circle|圆点)/.test(text) && /(column|row|series|一列|一排)/.test(text) ? 'circle' : undefined;
+      if (ornament) {
+        raw.ornament = ornament;
+        const ornamentColor = normalizeHexColor(hints.ornamentColor);
+        if (ornamentColor) raw.ornamentColor = ornamentColor;
+        const ornamentCount = num(hints.ornamentCount, 1, 16);
+        if (ornamentCount !== undefined) raw.ornamentCount = Math.round(ornamentCount);
+      }
+      break;
+    }
+    case 'geometric-mosaic': {
+      const stops = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      const shapeHint = String(hints.shape || hints.tileShape || '').toLowerCase();
+      const tileShape = ['diamond', 'triangle', 'hexagon', 'shard'].includes(shapeHint)
+        ? shapeHint
+        : /(triang|三角)/.test(text) ? 'triangle' : /(hex|honeycomb|蜂窝|六边)/.test(text) ? 'hexagon' : /(shard|fragment|shatter|碎)/.test(text) ? 'shard' : 'diamond';
+      raw = {
+        ...base,
+        primitive: 'geometric-mosaic',
+        tileShape,
+        columns: pick(MOSAIC_COLUMNS, hints.size, MOSAIC_COLUMNS.medium),
+        tileAspect: pick(MOSAIC_ASPECT, hints.proportion, tileShape === 'diamond' ? MOSAIC_ASPECT.tall : MOSAIC_ASPECT.regular),
+        overlap: pick(MOSAIC_OVERLAP, hints.overlap, MOSAIC_OVERLAP.slight),
+        sizeJitter: pick(MOSAIC_JITTER, hints.sizeVariation, MOSAIC_JITTER.varied),
+        minOpacity: pick(MOSAIC_OPACITY, hints.transparency, MOSAIC_OPACITY.translucent),
+      };
+      if (stops.length >= 2) raw.colors = stops.slice(0, 5);
+      const fadeFrom = String(hints.fadeFrom || '').toLowerCase();
+      if ((EDGES as readonly string[]).includes(fadeFrom)) {
+        raw.solidEdge = fadeFrom;
+        raw.extent = pick(COVERAGE_EXTENT, hints.coverage, 1);
+      }
       break;
     }
     case 'chest-band':

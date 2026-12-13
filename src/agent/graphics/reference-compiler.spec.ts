@@ -7,6 +7,29 @@ describe('reference compiler', () => {
     expect(normalizeHexColor('blue')).toBeUndefined();
   });
 
+  it('compiles overlapping translucent diamonds and ornamented side panels (Lenon Jake style)', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: true,
+      front: {
+        baseColor: '#0B0F14',
+        elements: [
+          { type: 'gradient-fade', libraryFit: 'exact', color: '#5B8DB8', hints: { solidEdge: 'bottom', coverage: 'most', colors: ['#5B8DB8', '#0B0F14'] } },
+          { type: 'geometric-mosaic', libraryFit: 'exact', color: '#3E6E99', description: 'large overlapping translucent argyle diamonds',
+            hints: { shape: 'diamond', size: 'large', proportion: 'tall', overlap: 'heavy', transparency: 'translucent', colors: ['#1B3A5C', '#3E6E99', '#6FA3CC'], fadeFrom: 'bottom', coverage: 'most' } },
+          { type: 'side-panel', libraryFit: 'exact', color: '#0B0F14', description: 'black side panel with a column of circular medallions',
+            hints: { width: 'narrow', edgeColor: '#7FE0D8', ornament: 'medallion', ornamentColor: '#7FE0D8', ornamentCount: 9 } },
+        ],
+      },
+      back: { baseColor: '#0B0F14', elements: [] },
+    });
+    const mosaic = compiled.graphics.find((g) => g.primitive === 'geometric-mosaic')!;
+    expect(mosaic).toMatchObject({ tileShape: 'diamond', columns: 5, tileAspect: 1.7, overlap: 0.45, minOpacity: 0.4, solidEdge: 'bottom', extent: 0.8 });
+    expect(mosaic.colors).toEqual(['#1B3A5C', '#3E6E99', '#6FA3CC']);
+    const panel = compiled.graphics.find((g) => g.primitive === 'side-panel')!;
+    expect(panel).toMatchObject({ ornament: 'medallion', ornamentColor: '#7FE0D8', ornamentCount: 9, secondaryColor: '#7FE0D8' });
+    expect(compiled.unresolved).toHaveLength(0);
+  });
+
   it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
     const compiled = compileReferenceAnalysis({
       backVisible: false,

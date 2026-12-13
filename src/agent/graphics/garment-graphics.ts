@@ -29,11 +29,12 @@ export const GRAPHIC_PRIMITIVES = [
   'chest-band',
   'slash-strokes',
   'side-symbols',
+  'geometric-mosaic',
 ] as const;
 export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
 
 /** Surface textures: they may sit under typography and are judged by contrast only. */
-export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone'];
+export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone', 'geometric-mosaic'];
 
 /** Halftone dots are one overlay each; keep a single graphic reasonable. */
 export const MAX_HALFTONE_DOTS = 900;
@@ -124,6 +125,27 @@ export const GraphicSpecSchema = z.object({
     .describe('side-panel: thickness of the inner edge piping in secondaryColor (default 0.012).'),
   dotSize: z.number().min(0.01).max(0.1).optional()
     .describe('halftone largest dot diameter, fraction of region width (default fills ~90% of the grid cell).'),
+  // geometric mosaic
+  tileShape: z.enum(['diamond', 'triangle', 'hexagon', 'shard']).optional()
+    .describe('geometric-mosaic: tile shape (default diamond).'),
+  tileAspect: z.number().min(0.4).max(3).optional()
+    .describe('geometric-mosaic: tile height / width (default 1.6 for diamonds = tall argyle, 1 otherwise).'),
+  overlap: z.number().min(0).max(0.8).optional()
+    .describe('geometric-mosaic: how much neighbouring tiles overlap (0 = edge to edge, 0.25 default, 0.5 heavy layering).'),
+  sizeJitter: z.number().min(0).max(0.6).optional()
+    .describe('geometric-mosaic: random size variation between tiles (0 = uniform, default 0.25).'),
+  minOpacity: z.number().min(0.05).max(1).optional()
+    .describe('geometric-mosaic: lowest tile opacity; tiles vary between this and 1 (1 = opaque, default 0.35 = translucent layers).'),
+  seed: z.number().int().min(0).max(99999).optional()
+    .describe('geometric-mosaic: random seed; same seed = same layout (default derived from id).'),
+  // side-panel ornaments
+  ornament: z.enum(['none', 'circle', 'medallion', 'star', 'diamond']).optional()
+    .describe('side-panel: a column of small motifs inside the panel (medallion = ring with a centre dot).'),
+  ornamentColor: HexColor.optional().describe('side-panel: ornament color (defaults to secondaryColor, then white).'),
+  ornamentCount: z.number().int().min(1).max(16).optional()
+    .describe('side-panel: ornaments per side (default: as many as fit).'),
+  ornamentSize: z.number().min(0.2).max(0.95).optional()
+    .describe('side-panel: ornament diameter relative to the panel width (default 0.6).'),
 });
 
 export type GraphicSpec = z.infer<typeof GraphicSpecSchema>;
@@ -489,8 +511,151 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
 
   const sides = spec.sides || 'both';
   const polygons: GraphicPolygon[] = [];
-  if (sides === 'both' || sides === 'left') polygons.push(...make('left'));
-  if (sides === 'both' || sides === 'right') polygons.push(...make('right'));
+  const ornaments = (side: 'left' | 'right'): GraphicPolygon[] => {
+    if (!spec.ornament || spec.ornament === 'none') return [];
+    const sign = side === 'left' ? 1 : -1;
+    const color = spec.ornamentColor || spec.secondaryColor || '#FFFFFF';
+    const top = Math.max(y0, innerStartY) + 0.03;
+    const bottom = 0.97;
+    const midW = widthAt((top + bottom) / 2);
+    const diameter = Math.min(midW * shape.width * (spec.ornamentSize ?? 0.6), (bottom - top) * shape.height / 2);
+    const spanPx = (bottom - top) * shape.height;
+    const count = spec.ornamentCount ?? Math.max(1, Math.min(16, Math.floor(spanPx / (diameter * 1.5))));
+    const out: GraphicPolygon[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const y = count === 1 ? (top + bottom) / 2 : top + ((bottom - top) * (i + 0.5)) / count;
+      const e = seamAt(y);
+      const cx = ((side === 'left' ? e.left : e.right) + sign * widthAt(y) / 2) * shape.width;
+      const cy = y * shape.height;
+      out.push(...ornamentPolygons(spec.ornament, cx, cy, diameter, color, spec.color).map((p) => ({ ...p, points: p.points.map((q) => fromPx(shape, q)) })));
+    }
+    return out;
+  };
+  if (sides === 'both' || sides === 'left') polygons.push(...make('left'), ...ornaments('left'));
+  if (sides === 'both' || sides === 'right') polygons.push(...make('right'), ...ornaments('right'));
+  return polygons;
+}
+
+function circlePoints(cx: number, cy: number, r: number, n = 20): V[] {
+  const pts: V[] = [];
+  for (let k = 0; k < n; k += 1) {
+    const a = (Math.PI * 2 * k) / n;
+    pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+  }
+  return pts;
+}
+
+/** One ornament in root-space pixels (points still in px). */
+function ornamentPolygons(kind: NonNullable<GraphicSpec['ornament']>, cx: number, cy: number, d: number, color: string, panelColor: string): Array<{ points: V[]; fill: string; role: string }> {
+  const r = d / 2;
+  switch (kind) {
+    case 'medallion':
+      return [
+        { points: circlePoints(cx, cy, r), fill: color, role: 'ornament' },
+        { points: circlePoints(cx, cy, r * 0.68), fill: panelColor, role: 'ornament-inner' },
+        { points: circlePoints(cx, cy, r * 0.32, 12), fill: color, role: 'ornament-centre' },
+      ];
+    case 'star':
+      return [{ points: symbolPoints('star', cx, cy, d, d, 0), fill: color, role: 'ornament' }];
+    case 'diamond':
+      return [{ points: [{ x: cx, y: cy - r * 1.3 }, { x: cx + r, y: cy }, { x: cx, y: cy + r * 1.3 }, { x: cx - r, y: cy }], fill: color, role: 'ornament' }];
+    default:
+      return [{ points: circlePoints(cx, cy, r), fill: color, role: 'ornament' }];
+  }
+}
+
+/** Small deterministic PRNG (mulberry32) so a mosaic is reproducible. */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i += 1) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+export const MAX_MOSAIC_TILES = 900;
+
+/**
+ * All-over field of geometric tiles (argyle diamonds, triangles, hexagons,
+ * shards) that may overlap, vary in size, use 2-5 tone-on-tone colors and
+ * translucent layering, and optionally fade away from solidEdge. Generic:
+ * every look is a parameter, no reference image is special-cased.
+ */
+function buildGeometricMosaic(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const tile = spec.tileShape || 'diamond';
+  const columns = spec.columns ?? 7;
+  const aspect = spec.tileAspect ?? (tile === 'diamond' ? 1.6 : 1);
+  const overlap = spec.overlap ?? 0.25;
+  const jitter = spec.sizeJitter ?? 0.25;
+  const minOpacity = spec.minOpacity ?? 0.35;
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const rand = seededRandom(spec.seed ?? hashString(spec.id));
+  const W = shape.width;
+  const H = shape.height;
+  const colStep = W / columns;
+  const tileH = colStep * aspect;
+  const hexR = colStep / Math.sqrt(3);
+  const rowStep = tile === 'hexagon' ? hexR * 1.5 * aspect : tile === 'triangle' ? tileH : tileH / 2;
+  const rows = spec.rows ?? Math.max(2, Math.min(48, Math.ceil(H / rowStep) + 1));
+  if (rows * (columns + 2) > MAX_MOSAIC_TILES) {
+    throw new Error(`geometric-mosaic needs ${rows * (columns + 2)} tiles (max ${MAX_MOSAIC_TILES}); use fewer columns or a taller tileAspect.`);
+  }
+  const extent = spec.extent ?? 1;
+  const fade = (x: number, y: number) => {
+    if (!spec.solidEdge) return 1;
+    const d = spec.solidEdge === 'top' ? y / H : spec.solidEdge === 'bottom' ? 1 - y / H : spec.solidEdge === 'left' ? x / W : 1 - x / W;
+    return Math.max(0, 1 - d / extent);
+  };
+  const polygons: GraphicPolygon[] = [];
+  for (let r = 0; r < rows; r += 1) {
+    const cy = r * rowStep;
+    const stagger = (tile === 'diamond' || tile === 'hexagon') && r % 2 ? colStep / 2 : 0;
+    for (let c = -1; c <= columns; c += 1) {
+      const cx = (c + 0.5) * colStep + stagger;
+      const s = (1 + overlap) * (1 - jitter / 2 + rand() * jitter);
+      const w = colStep * s;
+      const h = tileH * s;
+      let points: V[];
+      if (tile === 'triangle') {
+        const up = (c + r) % 2 === 0;
+        points = up
+          ? [{ x: cx, y: cy - h / 2 }, { x: cx + w, y: cy + h / 2 }, { x: cx - w, y: cy + h / 2 }]
+          : [{ x: cx - w, y: cy - h / 2 }, { x: cx + w, y: cy - h / 2 }, { x: cx, y: cy + h / 2 }];
+      } else if (tile === 'hexagon') {
+        points = [];
+        for (let k = 0; k < 6; k += 1) {
+          const a = Math.PI / 6 + (Math.PI * k) / 3;
+          points.push({ x: cx + Math.cos(a) * hexR * s, y: cy + Math.sin(a) * hexR * s * aspect });
+        }
+      } else if (tile === 'shard') {
+        const n = 3 + Math.floor(rand() * 2);
+        const start = rand() * Math.PI * 2;
+        points = [];
+        for (let k = 0; k < n; k += 1) {
+          const a = start + (Math.PI * 2 * k) / n + (rand() - 0.5) * 0.9;
+          const radius = (0.45 + rand() * 0.55) * Math.max(w, h) * 0.6;
+          points.push({ x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius * aspect });
+        }
+      } else {
+        points = [{ x: cx, y: cy - h / 2 }, { x: cx + w / 2, y: cy }, { x: cx, y: cy + h / 2 }, { x: cx - w / 2, y: cy }];
+      }
+      const opacity = (minOpacity + (1 - minOpacity) * rand()) * fade(cx, cy);
+      polygons.push({
+        points: points.map((p) => fromPx(shape, p)),
+        fill: palette[Math.floor(rand() * palette.length) % palette.length],
+        role: 'tile',
+        opacity,
+      });
+    }
+  }
   return polygons;
 }
 
@@ -893,6 +1058,7 @@ const DEFAULT_Z: Record<GraphicPrimitive, number> = {
   'chest-band': 3,
   'slash-strokes': 4,
   'side-symbols': 4,
+  'geometric-mosaic': 1,
 };
 
 const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape) => GraphicPolygon[]> = {
@@ -907,6 +1073,7 @@ const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape)
   'chest-band': buildChestBand,
   'slash-strokes': buildSlashStrokes,
   'side-symbols': buildSideSymbols,
+  'geometric-mosaic': buildGeometricMosaic,
 };
 
 export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
@@ -948,6 +1115,30 @@ export function buildGraphicOverlays(spec: GraphicSpec, shape: RegionShape, suff
       .map((p) => `<polygon points="${p.points.map((pt) => `${(pt.x * w).toFixed(1)},${(pt.y * h).toFixed(1)}`).join(' ')}"/>`)
       .join('');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><g fill="${spec.color}">${body}</g></svg>`;
+    return [{
+      id: `${spec.id}-${suffix}1`,
+      groupId: spec.id,
+      type: 'svg' as const,
+      regionId: shape.id,
+      asset: { url: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`, mimeType: 'image/svg+xml' as const },
+      position: { x: 0, y: 0, width: 1, height: 1 },
+      rotation: 0,
+      opacity,
+      zIndex,
+    }];
+  }
+
+  // A mosaic is hundreds of colored, translucent tiles: one SVG layer.
+  if (spec.primitive === 'geometric-mosaic' && polygons.length) {
+    const w = Math.max(1, Math.round(shape.width));
+    const h = Math.max(1, Math.round(shape.height));
+    const body = polygons
+      .map((p) => {
+        const alpha = p.opacity ?? 1;
+        return `<polygon points="${p.points.map((pt) => `${(pt.x * w).toFixed(1)},${(pt.y * h).toFixed(1)}`).join(' ')}" fill="${p.fill}"${alpha < 0.999 ? ` fill-opacity="${alpha.toFixed(3)}"` : ''}/>`;
+      })
+      .join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${body}</svg>`;
     return [{
       id: `${spec.id}-${suffix}1`,
       groupId: spec.id,
