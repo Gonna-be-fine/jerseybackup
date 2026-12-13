@@ -1,4 +1,4 @@
-import { planReferenceArtwork, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -115,6 +115,45 @@ describe('reference artwork planner', () => {
     expect(jobs[1].crop!.y + jobs[1].crop!.height).toBeCloseTo(0.44);
     expect(jobs[1].prompt).toContain('top 67%');
     expect(jobs[1].negativePrompt).toContain('waistband');
+  });
+
+  it('routes a side to one whole-panel image when the library can only approximate it', () => {
+    // Lenon Jake case: overlapping translucent diamonds + gradient + ornamented side panels.
+    const routed = routeReferenceAnalysis({
+      backVisible: true,
+      front: { garmentBox: [0.1, 0.12, 0.48, 0.6], baseColor: '#0B1A2A', elements: [
+        { type: 'halftone', libraryFit: 'approximate', color: '#4A7FA8', description: 'large overlapping translucent diamonds', hints: { motif: 'diamond' } },
+        { type: 'gradient-fade', libraryFit: 'exact', color: '#0B0F14', description: 'black top fading to blue', hints: { solidEdge: 'top', colors: ['#0B0F14', '#5B8DB8'] } },
+        { type: 'side-panel', libraryFit: 'approximate', color: '#0B0F14', description: 'black side panel with a column of circular ornaments', hints: {} },
+      ] },
+      back: { garmentBox: [0.52, 0.12, 0.9, 0.6], baseColor: '#0B1A2A', elements: [
+        { type: 'pinstripes', libraryFit: 'exact', color: '#FFFFFF', description: 'thin stripes', hints: { count: 9 } },
+      ] },
+    }, 1);
+    expect(routed.routing.front.mode).toBe('image');
+    expect(routed.front.elements).toHaveLength(1);
+    expect(routed.front.elements[0].type).toBe('complex-artwork');
+    expect(routed.front.elements[0].description).toContain('circular ornaments');
+    expect(routed.front.elements[0].hints.colors).toEqual(expect.arrayContaining(['#4A7FA8', '#5B8DB8']));
+    expect(routed.routing.back.mode).toBe('vector');
+
+    const compiled = compileReferenceAnalysis(routed);
+    expect(compiled.graphics.every((g) => g.regionId === 'BACK_BODY')).toBe(true); // no front vectors left
+    const jobs = planReferenceArtwork(compiled, routed);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ side: 'front', cropSource: 'garment' });
+  });
+
+  it('sends only the approximate elements to the image path when no garment box exists', () => {
+    const routed = routeReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#000000', elements: [
+        { type: 'halftone', libraryFit: 'approximate', color: '#22CCDD', description: 'overlapping diamonds', hints: { bbox: [0.2, 0.3, 0.5, 0.6] } },
+        { type: 'side-panel', libraryFit: 'exact', color: '#111111', description: 'plain side panel', hints: {} },
+      ] },
+    });
+    expect(routed.routing.front.mode).toBe('mixed');
+    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel']);
   });
 
   it('ignores garment boxes that do not look like a jersey body', () => {

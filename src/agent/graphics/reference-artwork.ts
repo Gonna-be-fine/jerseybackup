@@ -183,6 +183,55 @@ export function validGarmentBoxes(
   return result;
 }
 
+const isApproximate = (element: Record<string, any>) =>
+  ['approximate', 'poor', 'partial'].includes(String(element?.libraryFit || '').trim().toLowerCase());
+
+/**
+ * Generic routing, the same for every reference image. A side whose print
+ * the vector library can only approximate (or that contains complex artwork)
+ * is rebuilt as ONE whole-panel image from the garment crop; its vector
+ * elements are dropped so they cannot cover or contradict that image. Sides
+ * the library reproduces exactly stay vector. Without a usable garment box,
+ * only the approximate elements themselves go to the image path.
+ */
+export function routeReferenceAnalysis(
+  analysis: Record<string, any>,
+  imageAspect = 1,
+): Record<string, any> & { routing: Record<string, any> } {
+  const out: Record<string, any> = JSON.parse(JSON.stringify(analysis || {}));
+  const boxes = validGarmentBoxes(out, imageAspect);
+  const routing: Record<string, any> = {};
+  for (const side of ['front', 'back'] as const) {
+    const view = out[side];
+    if (!view || !Array.isArray(view.elements) || !view.elements.length) continue;
+    const elements: Array<Record<string, any>> = view.elements;
+    const flagged = elements.filter((e) => String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e));
+    if (!flagged.length) {
+      routing[side] = { mode: 'vector' };
+      continue;
+    }
+    if (boxes[side]) {
+      const colors = Array.from(new Set(elements.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])])
+        .filter((c) => typeof c === 'string' && c.startsWith('#'))));
+      view.elements = [{
+        type: 'complex-artwork',
+        color: elements[0]?.color,
+        description: elements.map((e) => `${e?.type || 'element'}: ${e?.description || ''}`.trim()).join('; '),
+        hints: { printKind: 'placement', colors, wholePrint: true },
+      }];
+      routing[side] = { mode: 'image', reason: flagged.map((e) => `${e?.type}${isApproximate(e) ? ' (approximate)' : ''}`), replacedElements: elements.length };
+    } else {
+      view.elements = elements.map((e) => (isApproximate(e) && String(e?.type || '').toLowerCase() !== 'complex-artwork'
+        ? { ...e, type: 'complex-artwork', description: `${e.type}: ${e.description || ''}`, hints: { ...(e.hints || {}), originalType: e.type } }
+        : e));
+      routing[side] = { mode: 'mixed', imageElements: flagged.length, reason: 'no usable garmentBox' };
+    }
+  }
+  if (boxes.rejected.length) routing.rejectedGarmentBoxes = boxes.rejected;
+  out.routing = routing;
+  return out as Record<string, any> & { routing: Record<string, any> };
+}
+
 export function planReferenceArtwork(
   compiled: CompiledReference,
   analysis: Record<string, any>,
