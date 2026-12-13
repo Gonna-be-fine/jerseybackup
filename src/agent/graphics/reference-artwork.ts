@@ -26,8 +26,8 @@ export interface ReferenceArtworkJob {
   occluded: boolean;
   /** Share of the garment height the crop shows (1 when nothing covers the hem). */
   visibleFraction: number;
-  /** Prompt used when the crop was pre-processed into pure fabric (no silhouette). */
-  fabricPrompt: string;
+  /** Prompt used when the garment crop is inpainted (mask = everything that is not print). */
+  inpaintPrompt: string;
   /** Where the artwork sits on the panel (region-normalized). */
   panelBox: NormalizedBox;
   prompt: string;
@@ -51,6 +51,13 @@ export const PLACEMENT_PRINT_PROMPT =
   'One continuous composition, not tiled, not split, no vertical seam. ' +
   'Keep the same shapes, angles, line widths, density and colors as the photo. ' +
   'Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
+
+/** Inpainting a garment crop: only the masked areas are repainted. */
+export const INPAINT_PRINT_PROMPT =
+  'Flat sublimation print fabric, front-facing, even lighting. Fill the masked areas with a seamless continuation of the surrounding printed pattern, ' +
+  'matching its shapes, scale, angles, line widths, density and colors, so the whole canvas becomes one continuous full-bleed print. ' +
+  'The filled areas must contain only the pattern: no jersey outline, collar, neckline, armholes, trim, piping, side panels, stripes from the garment edge, ' +
+  'text, letters, numbers, logos, crests, background or empty space.';
 
 const BASE_NEGATIVE = 'person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry';
 
@@ -213,27 +220,39 @@ export function validGarmentBoxes(
   return result;
 }
 
-const isApproximate = (element: Record<string, any>) =>
-  ['approximate', 'poor', 'partial'].includes(String(element?.libraryFit || '').trim().toLowerCase());
-
-const SUBTLE = /(subtle|faint|barely|low[- ]contrast|slight texture|hint of|微妙|隐约|暗纹)/i;
-const SIGNIFICANT = /(illustration|mascot|logo|camo|camouflage|marble|floral|damask|baroque|paisley|burst|radial|animal|portrait|scene|graphic|迷彩|大理石|花纹|插画)/i;
-/** A low-contrast background texture (not a real print element). */
-export function isSubtleTexture(element: Record<string, any>): boolean {
-  const text = `${element?.description || ''}`;
-  return SUBTLE.test(text) && !SIGNIFICANT.test(text);
-}
 
 /** Placed garment structure, always rebuilt as vectors (never sent to the image model). */
 const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'custom-shape']);
 
 /**
- * Generic routing, the same for every reference image. A side whose print
- * the vector library can only approximate (or that contains complex artwork)
- * is rebuilt as ONE whole-panel image from the garment crop; its vector
- * elements are dropped so they cannot cover or contradict that image. Sides
- * the library reproduces exactly stay vector. Without a usable garment box,
- * only the approximate elements themselves go to the image path.
+ * Boxes to repaint when a side is inpainted: lettering/logos plus every
+ * structural graphic that is redrawn as a vector on top (side panels,
+ * stripes, slash marks...), so the image never contains a second copy of them.
+ */
+export function inpaintMaskBoxes(view: Record<string, any> | undefined): NormalizedBox[] {
+  if (!view) return [];
+  const garment = toBox(view.garmentBox);
+  const text = (Array.isArray(view.textBoxes) ? view.textBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
+  // Side panels are masked by their measured width; a box drawn around a
+  // left+right pair (or the whole body) would mask everything, so skip it.
+  const structural = (Array.isArray(view.elements) ? view.elements : [])
+    .filter((e: Record<string, any>) => {
+      const type = String(e?.type || '').toLowerCase();
+      return STRUCTURAL_TYPES.has(type) && type !== 'side-panel';
+    })
+    .map((e: Record<string, any>) => toBox(e?.bbox ?? e?.hints?.bbox))
+    .filter((b): b is NormalizedBox => Boolean(b) && (!garment || (b!.width * b!.height) / (garment.width * garment.height) < 0.3));
+  return [...text, ...structural];
+}
+
+/**
+ * Generic routing, the same for every reference image. The vision model
+ * decides per side whether there is artwork the vector library cannot draw
+ * (illustration, camouflage, ornament...). Without artwork the whole side is
+ * rebuilt as vectors, even when a geometric match is imperfect. With artwork
+ * and a usable garment box, the whole panel is inpainted from the photo and
+ * only the structural graphics (side panels, bands, sashes...) are redrawn as
+ * vectors on top. Without a garment box, only the artwork area is generated.
  */
 export function routeReferenceAnalysis(
   analysis: Record<string, any>,
@@ -244,61 +263,47 @@ export function routeReferenceAnalysis(
   const routing: Record<string, any> = {};
   for (const side of ['front', 'back'] as const) {
     const view = out[side];
-    if (!view || !Array.isArray(view.elements) || !view.elements.length) continue;
-    // Logos/crests the model listed as elements: mask their boxes too, so the
-    // fabric pre-processing never keeps or mirrors them.
-    const logoBoxes = view.elements.filter(isLogoElement).map((e: Record<string, any>) => e?.bbox ?? e?.hints?.bbox).filter(Boolean);
+    if (!view || typeof view !== 'object') continue;
+    const rawElements: Array<Record<string, any>> = Array.isArray(view.elements) ? view.elements : [];
+    // Logos/crests the model listed as elements: mask their boxes too.
+    const logoBoxes = rawElements.filter(isLogoElement).map((e) => e?.bbox ?? e?.hints?.bbox).filter(Boolean);
     if (logoBoxes.length) view.textBoxes = [...(Array.isArray(view.textBoxes) ? view.textBoxes : []), ...logoBoxes];
     // Drop logos/text, fix colors, merge left/right copies (same rules as the compiler).
-    view.elements = normalizeSideElements(view.elements, view);
-    // A faint, low-contrast texture is not worth a whole generated image (it
-    // would also drag every exact vector element into the image): thin lines
-    // become low-key pinstripes, anything else is dropped.
-    const subtleDropped: string[] = [];
-    view.elements = view.elements.flatMap((e: Record<string, any>) => {
-      const flaggedEl = String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e);
-      if (!flaggedEl || !isSubtleTexture(e)) return [e];
-      subtleDropped.push(String(e?.description || e?.type));
-      const text = String(e?.description || '').toLowerCase();
-      if (/(stripe|line|hatch|slash|条纹|细线)/.test(text)) {
-        return [{ type: 'pinstripes', libraryFit: 'exact', color: e.color, description: e.description,
-          hints: { count: 14, angle: /(diagonal|slant|斜)/.test(text) ? 30 : 0 } }];
-      }
-      return [];
-    });
-    const elements: Array<Record<string, any>> = view.elements;
-    const isStructural = (e: Record<string, any>) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase());
-    // Only the surface print (textures, gradients, artwork) can go to the image
-    // path. Structural graphics (side panels, bands, sashes, trims...) always
-    // stay vector and are drawn above the image, so the image model must never
-    // be asked to draw them.
-    const printEls = elements.filter((e) => !isStructural(e));
-    const structuralEls = elements.filter(isStructural);
-    const flagged = printEls.filter((e) => String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e));
-    if (!flagged.length) {
-      routing[side] = subtleDropped.length ? { mode: 'vector', subtleTextures: subtleDropped } : { mode: 'vector' };
+    const normalized = normalizeSideElements(rawElements, view);
+    const isArtElement = (e: Record<string, any>) => String(e?.type || '').toLowerCase() === 'complex-artwork';
+    const artElements = normalized.filter(isArtElement);
+    const vectorElements = normalized.filter((e) => !isArtElement(e));
+
+    // The vision model decides per side whether there is artwork the vector
+    // library cannot draw. Imperfect geometric matches stay vector. Older
+    // analyses without that verdict fall back to "a complex-artwork element exists".
+    const verdict = view.artwork && typeof view.artwork === 'object' && typeof view.artwork.present === 'boolean' ? view.artwork : null;
+    const present = verdict ? verdict.present === true : artElements.length > 0;
+    if (!present) {
+      view.elements = vectorElements;
+      routing[side] = { mode: 'vector', ...(artElements.length ? { ignoredArtElements: artElements.map((e) => e?.description || e?.type) } : {}) };
       continue;
     }
+    const description = String(verdict?.description || '').trim()
+      || artElements.map((e) => e?.description || '').filter(Boolean).join('; ')
+      || 'printed artwork';
+    const colors = Array.from(new Set([
+      ...(Array.isArray(verdict?.colors) ? verdict.colors : []),
+      ...artElements.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])]),
+    ].filter((c) => typeof c === 'string' && c.startsWith('#'))));
+    const printKind = verdict?.printKind === 'repeat' || (!verdict && artElements.every((e) => e?.hints?.printKind === 'repeat')) ? 'repeat' : 'placement';
+    const bbox = verdict?.bbox ?? artElements[0]?.bbox ?? artElements[0]?.hints?.bbox;
+    const art = { type: 'complex-artwork', color: colors[0] || view.baseColor, description, bbox, hints: { printKind, colors, bbox, wholePrint: Boolean(boxes[side]) } };
     if (boxes[side]) {
-      const colors = Array.from(new Set(printEls.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])])
-        .filter((c) => typeof c === 'string' && c.startsWith('#'))));
-      view.elements = [{
-        type: 'complex-artwork',
-        color: printEls[0]?.color,
-        description: printEls.map((e) => `${e?.type || 'element'}: ${e?.description || ''}`.trim()).join('; '),
-        hints: { printKind: flagged.every((e) => e?.hints?.printKind === 'repeat') ? 'repeat' : 'placement', colors, wholePrint: true },
-      }, ...structuralEls];
-      routing[side] = {
-        mode: 'image',
-        reason: flagged.map((e) => `${e?.type}${isApproximate(e) ? ' (approximate)' : ''}`),
-        imageElements: printEls.length,
-        vectorElements: structuralEls.map((e) => e?.type),
-      };
+      // The whole panel is inpainted from the photo, so the surface print
+      // (gradients, dots, stripes...) is already in the image; only the
+      // structural graphics are redrawn as vectors on top.
+      const structural = vectorElements.filter((e) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase()));
+      view.elements = [art, ...structural];
+      routing[side] = { mode: 'image', artwork: description, vectorElements: structural.map((e) => e?.type) };
     } else {
-      view.elements = elements.map((e) => (isApproximate(e) && String(e?.type || '').toLowerCase() !== 'complex-artwork'
-        ? { ...e, type: 'complex-artwork', description: `${e.type}: ${e.description || ''}`, hints: { ...(e.hints || {}), originalType: e.type } }
-        : e));
-      routing[side] = { mode: 'mixed', imageElements: flagged.length, reason: 'no usable garmentBox' };
+      view.elements = [art, ...vectorElements];
+      routing[side] = { mode: 'mixed', artwork: description, reason: 'no usable garmentBox' };
     }
   }
   if (boxes.rejected.length) routing.rejectedGarmentBoxes = boxes.rejected;
@@ -375,7 +380,7 @@ export function planReferenceArtwork(
       cropSource,
       occluded,
       visibleFraction: visibleFraction ?? 1,
-      fabricPrompt: PLACEMENT_PRINT_PROMPT + descriptionPrompt(item.description) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
+      inpaintPrompt: INPAINT_PRINT_PROMPT + descriptionPrompt(item.description) + (occluded ? ' The bottom part of the canvas was hidden in the photo: continue the same print down to the bottom edge.' : ''),
       // A whole-garment crop already maps onto the whole panel.
       panelBox: garmentMode ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
       prompt: basePrompt + (garmentMode ? descriptionPrompt(item.description) : '') + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
@@ -388,3 +393,4 @@ export function planReferenceArtwork(
   }
   return jobs;
 }
+

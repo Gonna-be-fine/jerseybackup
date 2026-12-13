@@ -1,0 +1,319 @@
+{
+  "76": {
+    "inputs": {
+      "value": ""
+    },
+    "class_type": "PrimitiveStringMultiline",
+    "_meta": {
+      "title": "Prompt"
+    }
+  },
+  "80": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Image to inpaint"
+    },
+    "inputs": {
+      "image": "inpaint-image.png"
+    }
+  },
+  "82": {
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Encode reference"
+    },
+    "inputs": {
+      "pixels": [
+        "80",
+        0
+      ],
+      "vae": [
+        "75:72",
+        0
+      ]
+    }
+  },
+  "83": {
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "Reference -> positive"
+    },
+    "inputs": {
+      "conditioning": [
+        "75:74",
+        0
+      ],
+      "latent": [
+        "82",
+        0
+      ]
+    }
+  },
+  "84": {
+    "class_type": "ReferenceLatent",
+    "_meta": {
+      "title": "Reference -> negative"
+    },
+    "inputs": {
+      "conditioning": [
+        "75:67",
+        0
+      ],
+      "latent": [
+        "82",
+        0
+      ]
+    }
+  },
+  "85": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Inpaint mask (white = repaint)"
+    },
+    "inputs": {
+      "image": "inpaint-mask.png"
+    }
+  },
+  "86": {
+    "class_type": "ImageToMask",
+    "_meta": {
+      "title": "Mask from red channel"
+    },
+    "inputs": {
+      "image": [
+        "85",
+        0
+      ],
+      "channel": "red"
+    }
+  },
+  "87": {
+    "class_type": "SetLatentNoiseMask",
+    "_meta": {
+      "title": "Repaint only the mask"
+    },
+    "inputs": {
+      "samples": [
+        "82",
+        0
+      ],
+      "mask": [
+        "86",
+        0
+      ]
+    }
+  },
+  "88": {
+    "class_type": "ImageCompositeMasked",
+    "_meta": {
+      "title": "Keep original pixels outside the mask"
+    },
+    "inputs": {
+      "destination": [
+        "80",
+        0
+      ],
+      "source": [
+        "75:65",
+        0
+      ],
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "mask": [
+        "86",
+        0
+      ]
+    }
+  },
+  "94": {
+    "inputs": {
+      "filename_prefix": "pattern-inpaint",
+      "images": [
+        "88",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "保存图像"
+    }
+  },
+  "75:61": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "K采样器选择"
+    }
+  },
+  "75:62": {
+    "inputs": {
+      "steps": 20,
+      "width": [
+        "75:68",
+        0
+      ],
+      "height": [
+        "75:69",
+        0
+      ]
+    },
+    "class_type": "Flux2Scheduler",
+    "_meta": {
+      "title": "Flux2调度器"
+    }
+  },
+  "75:63": {
+    "inputs": {
+      "cfg": 5,
+      "model": [
+        "75:70",
+        0
+      ],
+      "positive": [
+        "83",
+        0
+      ],
+      "negative": [
+        "84",
+        0
+      ]
+    },
+    "class_type": "CFGGuider",
+    "_meta": {
+      "title": "CFG引导器"
+    }
+  },
+  "75:64": {
+    "inputs": {
+      "noise": [
+        "75:73",
+        0
+      ],
+      "guider": [
+        "75:63",
+        0
+      ],
+      "sampler": [
+        "75:61",
+        0
+      ],
+      "sigmas": [
+        "75:62",
+        0
+      ],
+      "latent_image": [
+        "87",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "自定义采样器（高级）"
+    }
+  },
+  "75:65": {
+    "inputs": {
+      "samples": [
+        "75:64",
+        0
+      ],
+      "vae": [
+        "75:72",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE解码"
+    }
+  },
+  "75:67": {
+    "inputs": {
+      "text": "person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry",
+      "clip": [
+        "75:71",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Negative Prompt)"
+    }
+  },
+  "75:68": {
+    "inputs": {
+      "value": 1024
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Width"
+    }
+  },
+  "75:69": {
+    "inputs": {
+      "value": 1024
+    },
+    "class_type": "PrimitiveInt",
+    "_meta": {
+      "title": "Height"
+    }
+  },
+  "75:73": {
+    "inputs": {
+      "noise_seed": 604285637592298
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "随机噪波"
+    }
+  },
+  "75:70": {
+    "inputs": {
+      "unet_name": "flux-2-klein-base-4b-fp8.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "UNet加载器"
+    }
+  },
+  "75:71": {
+    "inputs": {
+      "clip_name": "qwen_3_4b_fp4_flux2.safetensors",
+      "type": "flux2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "加载CLIP"
+    }
+  },
+  "75:72": {
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "加载VAE"
+    }
+  },
+  "75:74": {
+    "inputs": {
+      "text": [
+        "76",
+        0
+      ],
+      "clip": [
+        "75:71",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP Text Encode (Positive Prompt)"
+    }
+  }
+}

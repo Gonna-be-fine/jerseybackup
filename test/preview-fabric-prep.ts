@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any */
 /**
- * Offline check of the fabric pre-processing that runs before ComfyUI (no model calls).
+ * Offline check of the inpainting inputs (image + mask) built before ComfyUI (no model calls).
  * Uses cached analyses from test/rebuild-samples.ts.
  *
  *   $env:SAMPLES='samples/1212/658756525f94acf504cf56f9f51f1ceb.jpg'
  *   npx ts-node --transpile-only test/preview-fabric-prep.ts
  *
- * Writes debug-ai-images/fabric-prep/<name>-<job>.png (what ComfyUI would receive).
+ * Writes debug-ai-images/fabric-prep/<name>-<side>-{image,mask,preview}.png.
  */
 import * as path from 'path';
 import { promises as fs } from 'fs';
@@ -20,7 +20,7 @@ async function main() {
   const { GarmentGraphicsService } = require('../src/agent/graphics/garment-graphics.service');
   const { compileReferenceAnalysis } = require('../src/agent/graphics/reference-compiler');
   const { planReferenceArtwork, routeReferenceAnalysis } = require('../src/agent/graphics/reference-artwork');
-  const { prepareFabricImage } = require('../src/agent/graphics/reference-prep');
+  const { prepareInpaintInputs } = require('../src/agent/graphics/reference-prep');
   const graphics = new GarmentGraphicsService(new BoundaryService(new SvgBoundaryParser(), new PlacementValidator()));
   const out = path.join('debug-ai-images', 'fabric-prep');
   await fs.mkdir(out, { recursive: true });
@@ -39,12 +39,14 @@ async function main() {
       const sidePanels = compiled.graphics
         .filter((g: any) => g.primitive === 'side-panel' && (g.regionId === regionId || g.counterpart !== 'none'))
         .map((g: any) => ({ width: g.width ?? 0.08, sides: g.sides || 'both' }));
-      const { toBox } = require('../src/agent/graphics/reference-artwork');
-      const textBoxes = (analysis?.[job.side]?.textBoxes || []).map((b: any) => toBox(b)).filter(Boolean);
-      const result = await prepareFabricImage(buf, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
-      const target = path.join(out, `${name.slice(0, 8)}-${job.side}.png`);
-      await fs.writeFile(target, Buffer.from(result.dataUrl.split(',')[1], 'base64'));
-      console.log(`[prep] ${target} kept=${(result.keptRatio * 100).toFixed(0)}% panels=${JSON.stringify(sidePanels)} crop=${JSON.stringify(job.crop)}`);
+      const { inpaintMaskBoxes } = require('../src/agent/graphics/reference-artwork');
+      const textBoxes = inpaintMaskBoxes(analysis?.[job.side]);
+      const result = await prepareInpaintInputs(buf, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
+      const base = path.join(out, `${name.slice(0, 8)}-${job.side}`);
+      for (const [suffix, url] of [['image', result.imageDataUrl], ['mask', result.maskDataUrl], ['preview', result.previewDataUrl]]) {
+        await fs.writeFile(`${base}-${suffix}.png`, Buffer.from(String(url).split(',')[1], 'base64'));
+      }
+      console.log(`[prep] ${base} ${result.width}x${result.height} repaint=${(result.maskedRatio * 100).toFixed(0)}% panels=${JSON.stringify(sidePanels)} text=${textBoxes.length}`);
     }
   }
 }

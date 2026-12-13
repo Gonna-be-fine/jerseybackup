@@ -29,11 +29,10 @@ import { AiTask } from './entities/ai-task.entity';
 import { BOUNDARY_TEMPLATE_FILES, COLOR_REGION_METADATA } from '../boundary/boundary.constants';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
-import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes } from '../agent/graphics/reference-artwork';
-import type { NormalizedBox } from '../image-generation/image-edit.types';
+import { inpaintMaskBoxes, planReferenceArtwork, routeReferenceAnalysis, validGarmentBoxes } from '../agent/graphics/reference-artwork';
 import { getImageSize } from '../image-generation/image-edit.types';
 import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
-import { prepareFabricImage } from '../agent/graphics/reference-prep';
+import { prepareInpaintInputs } from '../agent/graphics/reference-prep';
 
 const AI_COSTS = {
   design: 8,
@@ -546,7 +545,9 @@ export class AiService {
       'baseColor = the color covering the LARGEST area of that body panel (not the trim, not a pattern color).',
       'Break each visible side into a base color plus graphic elements. Classify every element with exactly one type from: ' + elementTypes + '.',
       'Type guide: sash = one diagonal band across the body, straight or curved (an arc or swoosh from a shoulder/armpit down to the hem or waist); pinstripes = several thin parallel lines; side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = a solid color BLOCK covering the shoulders/upper chest (a thin line along the collar or armholes is trimColor/collarColor, NOT a yoke); chest-band = a horizontal band (straight or arched) running across the chest from side to side; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = stars or lightning bolts placed along the side seams/flanks (a column of small ones, one big partial one, or one tall bolt); halftone = MANY small, separate, solid motifs (dots, diamonds, squares) on a regular grid with gaps between them, whether they shrink gradually or stay the same size; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral, brush texture, radial burst, or any all-over texture that is not geometric tiles.',
-      'libraryFit (every element): judge the chosen type WITH its hints (including overlap, transparency, size variation, ornaments and fades that the type supports). "exact" if the rebuild would look essentially the same as the photo; "approximate" only if something important cannot be expressed by that type at all (e.g. an illustration, photographic texture, irregular hand-drawn shapes, a motif the type has no option for). Give a bbox for every element, and a "color" hex for EVERY element (its dominant color).',
+      'artwork (one per side, REQUIRED): decide whether that side contains ARTWORK, i.e. something that cannot be drawn with the geometric types above: an illustration, mascot or animal, a photographic or painted texture, camouflage, marble, floral / damask / paisley / baroque ornament, brush strokes, grunge, a radial burst or another free-form composition. Gradients, dots/halftone, stripes and pinstripes, faint tone-on-tone lines, diamonds/triangles/tiles, panels, bands, sashes and chevrons are NOT artwork: always list them as elements with the closest type, even if the match is imperfect.',
+      'artwork = {"present": false} when there is none; otherwise {"present": true, "description": "what it looks like and where it sits on the panel", "printKind": "repeat"|"placement", "colors": [hex], "bbox": [x0,y0,x1,y1] (0-1 of the WHOLE image, around the artwork on this side)}. Never list artwork as an element (do not use complex-artwork in elements). Logos, crests, lettering and numbers are never artwork.',
+      'Give a bbox [x0,y0,x1,y1] (0-1 of the WHOLE image) and a "color" hex for EVERY element.',
       'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem, center-hem (viewer perspective), width narrow|medium|wide, curve none|slight|medium|strong (how much the band bends between from and to), bulge down|up (down = the arc sags toward the hem, up = it bulges toward the shoulders), accentLines 0|1|2 (thin lines following the band); pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, shape straight|bow|flare|crescent|hourglass (inner edge: bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist; a curved stripe or swoosh running down the flank is a narrow side-panel with that shape), pipingCount 0|1|2 (thin lines following the inner edge), colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder), ornamentColor (hex), ornamentCount (per side); geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched; hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v, depth shoulder|upper-chest|chest|armpit (where its lower edge sits); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt, count, size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined); slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
       'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
@@ -554,7 +555,7 @@ export class AiService {
       'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
       'occluderTop = if another object (shorts, a brand logo, the other view) is placed OVER the lower part of this jersey, the y (0-1, whole image) where that object starts covering the jersey; otherwise null. Do not shrink garmentBox for it.',
       'textBoxes = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every piece of lettering, number, logo, crest or sponsor mark printed on that view (team name, player name, numbers, brand logos); [] if none. These are NOT elements.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","libraryFit":"exact","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":true,"description":"tone-on-tone damask ornament over the whole back","printKind":"repeat","colors":["#5A1122","#420C18"],"bbox":[0.55,0.15,0.9,0.6]},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -754,10 +755,13 @@ export class AiService {
       this.logger.log(`[AI Design][${traceId}] reference artwork plan ${job.id} side=${job.side} kind=${job.printKind} mode=${canEdit && job.crop ? 'edit' : 'text-only'} cropSource=${job.cropSource} crop=${JSON.stringify(job.crop || null)} panelBox=${JSON.stringify(job.panelBox)} desc="${job.description}"`);
     }
 
-    // Whole-garment crops are turned into pure fabric first (no silhouette,
-    // collar, armholes or vector side panels), so the model outputs a texture.
-    const prepared = new Map<string, { dataUrl: string; inputUrl?: string; keptRatio: number }>();
-    if (canEdit && process.env.REFERENCE_FABRIC_PREP !== '0') {
+    // Whole-garment crops are inpainted: a mask covers everything that is not
+    // printed body fabric (background, collar, trims, vector side panels,
+    // lettering, a hidden hem) and only that mask is repainted from the
+    // surrounding print. Nothing is copied or mirrored.
+    const prepared = new Map<string, { imageDataUrl: string; maskDataUrl: string; width: number; height: number; inputUrl?: string; maskedRatio: number }>();
+    const canInpaint = this.imageGenerationService.supportsInpaint();
+    if (canInpaint) {
       for (const job of jobs) {
         if (job.cropSource !== 'garment' || !job.crop) continue;
         try {
@@ -772,28 +776,27 @@ export class AiService {
               const flipped = g.regionId !== regionId && g.counterpart === 'mirror';
               return { width: Math.max(g.width ?? 0.08, (g.width ?? 0.08) * (1 + Math.max(0, g.taper ?? 0))), sides: flipped ? (sides === 'left' ? 'right' : sides === 'right' ? 'left' : sides) : sides } as const;
             });
-          const viewTextBoxes = (visualAnalysis as Record<string, any>)?.[job.side]?.textBoxes;
-          const textBoxes = (Array.isArray(viewTextBoxes) ? viewTextBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
-          const result = await prepareFabricImage(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
-          const inputUrl = await this.persistConceptImage(result.dataUrl, 'panel-overlays').catch(() => undefined);
-          prepared.set(job.id, { dataUrl: result.dataUrl, inputUrl, keptRatio: result.keptRatio });
-          this.logger.log(`[AI Design][${traceId}] fabric prep ${job.id}: kept ${(result.keptRatio * 100).toFixed(0)}% print, ${sidePanels.length} side panel(s) masked, outline=${outline ? 'template' : 'generic'}`);
+          const textBoxes = inpaintMaskBoxes((visualAnalysis as Record<string, any>)?.[job.side]);
+          const inputs = await prepareInpaintInputs(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
+          const inputUrl = await this.persistConceptImage(inputs.previewDataUrl, 'panel-overlays').catch(() => undefined);
+          prepared.set(job.id, { ...inputs, inputUrl });
+          this.logger.log(`[AI Design][${traceId}] inpaint inputs ${job.id}: ${inputs.width}x${inputs.height}, repaint ${(inputs.maskedRatio * 100).toFixed(0)}%, ${sidePanels.length} side panel(s), ${textBoxes.length} masked box(es), outline=${outline ? 'template' : 'generic'}`);
         } catch (error) {
-          this.logger.warn(`[AI Design][${traceId}] fabric prep ${job.id} failed, sending the raw crop: ${this.getErrorMessage(error)}`);
+          this.logger.warn(`[AI Design][${traceId}] inpaint inputs ${job.id} failed, using a plain reference edit: ${this.getErrorMessage(error)}`);
         }
       }
     }
 
     const runJob = (job: (typeof jobs)[number]) => {
       const prep = prepared.get(job.id);
-      if (canEdit && prep) {
-        return this.imageGenerationService.editImage({
-          referenceDataUrl: prep.dataUrl,
-          prompt: job.fabricPrompt,
+      if (prep) {
+        return this.imageGenerationService.inpaintImage({
+          imageDataUrl: prep.imageDataUrl,
+          maskDataUrl: prep.maskDataUrl,
+          prompt: job.inpaintPrompt,
           negativePrompt: job.negativePrompt,
-          width: job.width,
-          height: job.height,
-          fallbackPrompt: job.fallbackPrompt,
+          width: prep.width,
+          height: prep.height,
         });
       }
       return canEdit && job.crop
@@ -867,7 +870,7 @@ export class AiService {
         id: r.job.id,
         side: r.job.side,
         printKind: r.job.printKind,
-        mode: canEdit && r.job.crop ? (prep ? 'edit-fabric' : 'edit') : 'text-only',
+        mode: prep ? 'inpaint' : canEdit && r.job.crop ? 'edit' : 'text-only',
         regionIds: r.job.regionIds,
         crop: r.job.crop || null,
         cropSource: r.job.cropSource,
@@ -875,9 +878,9 @@ export class AiService {
         panelBox: r.job.panelBox,
         size: { width: r.job.width, height: r.job.height },
         description: r.job.description,
-        prompt: prep ? r.job.fabricPrompt : canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
+        prompt: prep ? r.job.inpaintPrompt : canEdit && r.job.crop ? r.job.prompt : r.job.fallbackPrompt,
         inputUrl: prep?.inputUrl || null,
-        keptRatio: prep ? Math.round(prep.keptRatio * 100) / 100 : null,
+        maskedRatio: prep ? Math.round(prep.maskedRatio * 100) / 100 : null,
         url: r.url || null,
         error: r.error || null,
         elapsedMs: r.elapsedMs,

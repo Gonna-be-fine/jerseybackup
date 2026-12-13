@@ -22,6 +22,20 @@ export interface ImageEditRequest {
   fallbackPrompt?: string;
 }
 
+/**
+ * Inpainting: repaint only the white part of `maskDataUrl` from the
+ * surrounding context; everything else stays exactly as in `imageDataUrl`.
+ * Image and mask have the same size (width x height, multiples of 64).
+ */
+export interface ImageInpaintRequest {
+  imageDataUrl: string;
+  maskDataUrl: string;
+  prompt: string;
+  negativePrompt?: string;
+  width: number;
+  height: number;
+}
+
 export function parseDataUrl(dataUrl: string): { mimeType: string; buffer: Buffer } {
   const match = /^data:([^;]+);base64,(.+)$/s.exec(dataUrl || '');
   if (!match) throw new Error('Reference image must be a base64 data URL.');

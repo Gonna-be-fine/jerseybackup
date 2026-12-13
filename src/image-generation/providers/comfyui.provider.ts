@@ -8,7 +8,7 @@ import { OnModuleDestroy } from '@nestjs/common';
 import { Agent, FormData, fetch as undiciFetch } from 'undici';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { boxToPixels, getImageSize, parseDataUrl, type ImageEditRequest } from '../image-edit.types';
+import { boxToPixels, getImageSize, parseDataUrl, type ImageEditRequest, type ImageInpaintRequest } from '../image-edit.types';
 
 type ComfyUiImage = {
   filename: string;
@@ -100,6 +100,59 @@ export class ComfyUiProvider implements OnModuleDestroy {
       return result;
     } catch (error) {
       this.logger.error(`[ComfyUI][${traceId}] edit failed after ${Date.now() - startedAt}ms: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Inpaint with the FLUX.2 Klein inpaint workflow (COMFYUI_INPAINT_WORKFLOW_PATH):
+   * only the white part of the mask is repainted from the surrounding context,
+   * every other pixel is composited back unchanged. Image and mask must be the
+   * same size (the backend already scales them to the output size).
+   */
+  async inpaintImage(request: ImageInpaintRequest): Promise<string> {
+    const traceId = randomUUID().slice(0, 8);
+    const startedAt = Date.now();
+    const baseUrl = (process.env.COMFYUI_BASE_URL || 'http://127.0.0.1:8188').replace(/\/$/, '');
+    const workflowPath = process.env.COMFYUI_INPAINT_WORKFLOW_PATH?.trim() || 'workflows/flux2-klein-4b-inpaint-api.json';
+    const workflow = JSON.parse(await fs.readFile(path.resolve(process.cwd(), workflowPath), 'utf8')) as Record<string, any>;
+    const imageNodeId = process.env.COMFYUI_REFERENCE_IMAGE_NODE_ID || '80';
+    const maskNodeId = process.env.COMFYUI_MASK_IMAGE_NODE_ID || '85';
+    for (const id of [imageNodeId, maskNodeId]) {
+      if (!workflow[id]?.inputs || !('image' in workflow[id].inputs)) {
+        throw new Error(`ComfyUI inpaint workflow has no LoadImage node "${id}" (set COMFYUI_REFERENCE_IMAGE_NODE_ID / COMFYUI_MASK_IMAGE_NODE_ID).`);
+      }
+    }
+    this.logger.log(`[ComfyUI][${traceId}] START inpaint ${request.width}x${request.height}`);
+    const image = parseDataUrl(request.imageDataUrl);
+    const mask = parseDataUrl(request.maskDataUrl);
+    workflow[imageNodeId].inputs.image = await this.uploadImage(baseUrl, image.buffer, image.mimeType, traceId);
+    workflow[maskNodeId].inputs.image = await this.uploadImage(baseUrl, mask.buffer, mask.mimeType, traceId);
+
+    this.setNodeInput(workflow, process.env.COMFYUI_PROMPT_NODE_ID, process.env.COMFYUI_PROMPT_INPUT || 'text', request.prompt, true);
+    this.setNodeInput(workflow, process.env.COMFYUI_NEGATIVE_PROMPT_NODE_ID, process.env.COMFYUI_NEGATIVE_PROMPT_INPUT || 'text',
+      request.negativePrompt ?? process.env.COMFYUI_NEGATIVE_PROMPT ?? '', false);
+    this.setNodeInput(workflow, process.env.COMFYUI_SEED_NODE_ID, process.env.COMFYUI_SEED_INPUT || 'seed', Math.floor(Math.random() * 2 ** 31), false);
+    // The scheduler uses the image size; it must match the uploaded image exactly.
+    this.setNodeInput(workflow, process.env.COMFYUI_WIDTH_NODE_ID, process.env.COMFYUI_WIDTH_INPUT || 'width', request.width, false);
+    this.setNodeInput(workflow, process.env.COMFYUI_HEIGHT_NODE_ID, process.env.COMFYUI_HEIGHT_INPUT || 'height', request.height, false);
+    const setByClass = (classType: string, input: string, value: unknown) => {
+      for (const node of Object.values(workflow)) {
+        if ((node as any)?.class_type === classType && (node as any).inputs && input in (node as any).inputs) (node as any).inputs[input] = value;
+      }
+    };
+    const steps = Number(process.env.COMFYUI_EDIT_STEPS);
+    if (steps > 0) setByClass('Flux2Scheduler', 'steps', Math.round(steps));
+    const cfg = Number(process.env.COMFYUI_EDIT_CFG);
+    if (cfg > 0) setByClass('CFGGuider', 'cfg', cfg);
+    if (process.env.COMFYUI_EDIT_UNET?.trim()) setByClass('UNETLoader', 'unet_name', process.env.COMFYUI_EDIT_UNET.trim());
+
+    try {
+      const result = await this.executeWorkflow(baseUrl, workflow, traceId);
+      this.logger.log(`[ComfyUI][${traceId}] DONE inpaint total=${Date.now() - startedAt}ms`);
+      return result;
+    } catch (error) {
+      this.logger.error(`[ComfyUI][${traceId}] inpaint failed after ${Date.now() - startedAt}ms: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }

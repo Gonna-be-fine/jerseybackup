@@ -1,4 +1,4 @@
-import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
+import { planReferenceArtwork, routeReferenceAnalysis, toBox, validGarmentBoxes, GARMENT_PRINT_PROMPT, INPAINT_PRINT_PROMPT, PLACEMENT_PRINT_PROMPT, REPEAT_PRINT_PROMPT } from './reference-artwork';
 import { compileReferenceAnalysis } from './reference-compiler';
 import { boxToPixels, getImageSize } from '../../image-generation/image-edit.types';
 
@@ -125,64 +125,60 @@ describe('reference artwork planner', () => {
     expect(jobs[1].negativePrompt).toContain('waistband');
   });
 
-  it('routes a side to one whole-panel image when the library can only approximate it', () => {
-    // Lenon Jake case: overlapping translucent diamonds + gradient + ornamented side panels.
+  it('keeps a side vector when the vision model says there is no artwork, even with imperfect matches', () => {
+    // Cavaliers case: halftone + faint diagonal lines + a crest, no artwork.
     const routed = routeReferenceAnalysis({
       backVisible: true,
-      front: { garmentBox: [0.1, 0.12, 0.48, 0.6], baseColor: '#0B1A2A', elements: [
-        { type: 'halftone', libraryFit: 'approximate', color: '#4A7FA8', description: 'large overlapping translucent diamonds', hints: { motif: 'diamond' } },
-        { type: 'gradient-fade', libraryFit: 'exact', color: '#0B0F14', description: 'black top fading to blue', hints: { solidEdge: 'top', colors: ['#0B0F14', '#5B8DB8'] } },
-        { type: 'side-panel', libraryFit: 'approximate', color: '#0B0F14', description: 'black side panel with a column of circular ornaments', hints: {} },
-      ] },
-      back: { garmentBox: [0.52, 0.12, 0.9, 0.6], baseColor: '#0B1A2A', elements: [
-        { type: 'pinstripes', libraryFit: 'exact', color: '#FFFFFF', description: 'thin stripes', hints: { count: 9 } },
-      ] },
-    }, 1);
-    expect(routed.routing.front.mode).toBe('image');
-    // Print elements merge into one image; the side panel stays a vector.
-    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel']);
-    expect(routed.front.elements[0].description).toContain('overlapping translucent diamonds');
-    expect(routed.front.elements[0].description).not.toContain('circular ornaments');
-    expect(routed.front.elements[0].hints.colors).toEqual(expect.arrayContaining(['#4A7FA8', '#5B8DB8']));
-    expect(routed.routing.front.vectorElements).toEqual(['side-panel']);
-    expect(routed.routing.back.mode).toBe('vector');
-
-    const compiled = compileReferenceAnalysis(routed);
-    expect(compiled.graphics.filter((g) => g.regionId === 'FRONT_BODY').map((g) => g.primitive)).toEqual(['side-panel']);
-    const jobs = planReferenceArtwork(compiled, routed);
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({ side: 'front', cropSource: 'garment' });
-  });
-
-  it('drops subtle background textures instead of sending the whole side to the image model', () => {
-    // Cavaliers case: exact halftone + "subtle diagonal pinstripe texture" made both sides image-only.
-    const routed = routeReferenceAnalysis({
-      backVisible: true,
-      front: { garmentBox: [0.1, 0.1, 0.48, 0.6], baseColor: '#0B0B0F', elements: [
-        { type: 'halftone', libraryFit: 'exact', color: '#F2B20C', description: 'Gradient halftone dots on the left flank', hints: { motif: 'circle' } },
-        { type: 'complex-artwork', libraryFit: 'approximate', color: '#1A1A1A', description: 'Subtle diagonal pinstripe or slash texture across the black base', hints: {} },
+      front: { garmentBox: [0.1, 0.1, 0.48, 0.6], baseColor: '#0B0B0F', artwork: { present: false }, textBoxes: [], elements: [
+        { type: 'halftone', libraryFit: 'approximate', color: '#F2B20C', description: 'Gradient halftone dots on the left flank', hints: { motif: 'circle' } },
+        { type: 'pinstripes', libraryFit: 'approximate', color: '#1A1A1A', description: 'Faint diagonal lines', hints: { angle: 30 } },
         { type: 'complex-artwork', color: '#860038', description: 'Cavaliers team logo on the chest', bbox: [0.18, 0.2, 0.42, 0.32], hints: {} },
       ] },
-      back: { garmentBox: [0.52, 0.1, 0.9, 0.6], baseColor: '#0B0B0F', elements: [
-        { type: 'complex-artwork', libraryFit: 'approximate', color: '#2A0F15', description: 'Tone-on-tone damask pattern covering the back', hints: { printKind: 'repeat' } },
+      back: { garmentBox: [0.52, 0.1, 0.9, 0.6], baseColor: '#0B0B0F', artwork: { present: false }, elements: [
+        { type: 'complex-artwork', color: '#333333', description: 'subtle texture', hints: {} },
+        { type: 'side-panel', color: '#F2B20C', description: 'Yellow side panel', hints: {} },
       ] },
     });
     expect(routed.routing.front.mode).toBe('vector');
+    expect(routed.routing.back.mode).toBe('vector');
     expect(routed.front.elements.map((e: any) => e.type)).toEqual(['halftone', 'pinstripes']);
-    expect(routed.front.textBoxes).toEqual([[0.18, 0.2, 0.42, 0.32]]); // logo box masked in fabric prep
-    expect(routed.routing.back.mode).toBe('image'); // damask is a real pattern, not a subtle texture
+    expect(routed.back.elements.map((e: any) => e.type)).toEqual(['side-panel']);
+    expect(routed.front.textBoxes).toEqual([[0.18, 0.2, 0.42, 0.32]]); // listed crest is masked too
+    const jobs = planReferenceArtwork(compileReferenceAnalysis(routed), routed);
+    expect(jobs).toHaveLength(0); // no image model call at all
   });
 
-  it('sends only the approximate elements to the image path when no garment box exists', () => {
+  it('inpaints the whole panel when there is artwork and keeps only structural graphics as vectors', () => {
+    const routed = routeReferenceAnalysis({
+      backVisible: true,
+      front: { garmentBox: [0.1, 0.12, 0.48, 0.6], baseColor: '#5A1122', elements: [
+        { type: 'gradient-fade', color: '#5A1122', description: 'dark top', hints: { solidEdge: 'top' } },
+        { type: 'side-panel', color: '#FFFFFF', description: 'white side stripe', hints: {} },
+      ], artwork: { present: true, description: 'tone-on-tone damask over the whole body', printKind: 'repeat', colors: ['#5A1122', '#420C18'], bbox: [0.12, 0.2, 0.46, 0.58] } },
+      back: { garmentBox: [0.52, 0.12, 0.9, 0.6], baseColor: '#5A1122', elements: [], artwork: { present: true, description: 'damask on the back', printKind: 'repeat' } },
+    }, 1);
+    expect(routed.routing.front).toMatchObject({ mode: 'image', vectorElements: ['side-panel'] });
+    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel']);
+    expect(routed.front.elements[0].description).toBe('tone-on-tone damask over the whole body');
+    expect(routed.routing.back.mode).toBe('image'); // artwork verdict alone is enough
+    const jobs = planReferenceArtwork(compileReferenceAnalysis(routed), routed);
+    expect(jobs.map((j) => [j.side, j.cropSource])).toEqual([['front', 'garment'], ['back', 'garment']]);
+    expect(jobs[0].inpaintPrompt.startsWith(INPAINT_PRINT_PROMPT)).toBe(true);
+    expect(jobs[0].inpaintPrompt).toContain('damask');
+  });
+
+  it('generates only the artwork area when no garment box exists', () => {
     const routed = routeReferenceAnalysis({
       backVisible: false,
-      front: { baseColor: '#000000', elements: [
-        { type: 'halftone', libraryFit: 'approximate', color: '#22CCDD', description: 'overlapping diamonds', hints: { bbox: [0.2, 0.3, 0.5, 0.6] } },
-        { type: 'side-panel', libraryFit: 'exact', color: '#111111', description: 'plain side panel', hints: {} },
+      front: { baseColor: '#000000', artwork: { present: true, description: 'lion head illustration', bbox: [0.2, 0.3, 0.5, 0.6] }, elements: [
+        { type: 'side-panel', color: '#111111', description: 'plain side panel', hints: {} },
+        { type: 'halftone', color: '#22CCDD', description: 'dots', hints: {} },
       ] },
     });
     expect(routed.routing.front.mode).toBe('mixed');
-    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel']);
+    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel', 'halftone']);
+    const jobs = planReferenceArtwork(compileReferenceAnalysis(routed), routed);
+    expect(jobs[0]).toMatchObject({ cropSource: 'element' });
   });
 
   it('ignores garment boxes that do not look like a jersey body', () => {

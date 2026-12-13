@@ -3,13 +3,13 @@ import type { NormalizedBox } from '../../image-generation/image-edit.types';
 import type { Point } from './garment-graphics';
 
 /**
- * Turn a whole-garment crop into a pure "fabric" image before it goes to the
+ * Build inpainting inputs from a whole-garment crop before it goes to the
  * image model. Everything that is not printed body fabric (background,
- * collar and armhole trims, the side panels that are rebuilt as vectors) is
- * painted over with a mirror of the neighbouring print. The image model then
- * sees a rectangle of texture with no jersey silhouette, so it cannot redraw
- * a jersey, a collar or the side panels. The composition (where things sit
- * on the panel) is kept because the crop is still the whole garment.
+ * collar and armhole trims, the side panels that are rebuilt as vectors,
+ * lettering/logos, a hem hidden by shorts) goes into a mask; the image model
+ * repaints only that mask from the surrounding print and every other pixel
+ * stays the original. Nothing is copied or mirrored. The composition is kept
+ * because the crop is still the whole garment.
  *
  * Generic: works on any reference; nothing is tuned to a specific image.
  */
@@ -29,14 +29,6 @@ export interface FabricPrepOptions {
   neckMargin?: number;
   /** Lettering, numbers, logos on this view: 0..1 boxes of the WHOLE image. */
   textBoxes?: NormalizedBox[];
-}
-
-export interface FabricPrepResult {
-  dataUrl: string;
-  width: number;
-  height: number;
-  /** Share of pixels that were kept as real print (the rest was filled). */
-  keptRatio: number;
 }
 
 const GRID_W = 96;
@@ -158,96 +150,78 @@ export function buildFabricMask(options: Omit<FabricPrepOptions, 'crop'> & { cro
   return current;
 }
 
-/** Reflect index i into [lo, hi] (triangle wave), so filled texture stays continuous. */
-function reflect(i: number, lo: number, hi: number): number {
-  const span = hi - lo;
-  if (span <= 0) return lo;
-  let d = (i - lo) % (2 * span);
-  if (d < 0) d += 2 * span;
-  return lo + (d <= span ? d : 2 * span - d);
+export interface InpaintInputs {
+  /** The garment crop scaled to the output size (bottom padded when shorts hide the hem). */
+  imageDataUrl: string;
+  /** Same size; white = repaint (background, collar, trims, side panels, text, hidden hem). */
+  maskDataUrl: string;
+  /** The image with the mask tinted magenta, for the debug panel. */
+  previewDataUrl: string;
+  width: number;
+  height: number;
+  /** Share of the canvas that will be repainted. */
+  maskedRatio: number;
 }
 
-/** Fill every pixel outside the mask with a mirror of the nearest kept print. */
-export function fillOutsideMask(data: Buffer, width: number, height: number, channels: number, mask: Uint8Array): number {
-  const rowSpan: Array<[number, number] | null> = [];
-  let kept = 0;
-  // A row only counts as print when a wide enough run survives (text bands
-  // leave narrow strips that would mirror into stripes).
-  let widest = 0;
-  for (let r = 0; r < GRID_H; r += 1) {
-    let run = 0;
-    for (let c = 0; c < GRID_W; c += 1) {
-      run = mask[r * GRID_W + c] ? run + 1 : 0;
-      widest = Math.max(widest, run);
-    }
-  }
-  const minRun = Math.max(3, Math.round(widest * 0.45));
-  for (let y = 0; y < height; y += 1) {
-    const r = Math.min(GRID_H - 1, Math.floor((y / height) * GRID_H));
-    // Largest contiguous run of kept cells in this grid row.
-    let best: [number, number] | null = null;
-    let start = -1;
-    for (let c = 0; c <= GRID_W; c += 1) {
-      const on = c < GRID_W && mask[r * GRID_W + c];
-      if (on && start < 0) start = c;
-      if (!on && start >= 0) {
-        if (!best || c - start > best[1] - best[0]) best = [start, c];
-        start = -1;
-      }
-    }
-    if (!best || best[1] - best[0] < minRun) { rowSpan.push(null); continue; }
-    const xl = Math.ceil((best[0] / GRID_W) * width);
-    const xr = Math.min(width - 1, Math.floor((best[1] / GRID_W) * width) - 1);
-    rowSpan.push([xl, xr]);
-    kept += xr - xl + 1;
-    for (let x = 0; x < width; x += 1) {
-      if (x >= xl && x <= xr) continue;
-      const sx = reflect(x, xl, xr);
-      for (let k = 0; k < channels; k += 1) data[(y * width + x) * channels + k] = data[(y * width + sx) * channels + k];
-    }
-  }
-  const isValid = rowSpan.map((s) => Boolean(s));
-  if (!isValid.some(Boolean)) return 0;
-  const copyRow = (y: number, sy: number) => data.copy(data, y * width * channels, sy * width * channels, (sy + 1) * width * channels);
-  // Interior gaps (text bands): mirror across the nearest print edge.
-  const top = isValid.indexOf(true);
-  const bottom = isValid.lastIndexOf(true);
-  for (let y = top; y <= bottom; y += 1) {
-    if (isValid[y]) continue;
-    let ya = y;
-    while (ya > top && !isValid[ya]) ya -= 1;
-    let yb = y;
-    while (yb < bottom && !isValid[yb]) yb += 1;
-    const fromAbove = y - ya <= yb - y;
-    let sy = fromAbove ? ya - (y - ya) : yb + (yb - y);
-    if (sy < top || sy > bottom || !isValid[sy]) sy = fromAbove ? ya : yb;
-    copyRow(y, sy);
-  }
-  // Above the neckline / below the visible hem: mirror the (now filled) print.
-  const span = bottom - top;
-  for (let y = 0; y < top; y += 1) copyRow(y, reflect(y, top, top + span));
-  for (let y = bottom + 1; y < height; y += 1) copyRow(y, reflect(y, top, top + span));
-  return kept / (width * height);
-}
+const round64 = (v: number) => Math.max(64, Math.round(v / 64) * 64);
 
-export async function prepareFabricImage(reference: Buffer, options: FabricPrepOptions): Promise<FabricPrepResult> {
-  const image = sharp(reference).rotate();
-  const meta = await image.metadata();
+/**
+ * Inputs for inpainting the whole-garment crop into a flat print: the crop
+ * itself (untouched pixels) plus a mask of everything that is not printed
+ * body fabric. The image model repaints only the mask from the surrounding
+ * print, so nothing is copied, mirrored or duplicated; a mask that is a bit
+ * too big only means a bit more is repainted.
+ */
+export async function prepareInpaintInputs(reference: Buffer, options: FabricPrepOptions): Promise<InpaintInputs> {
+  const meta = await sharp(reference).rotate().metadata();
   const W = meta.width || 0;
   const H = meta.height || 0;
   if (!W || !H) throw new Error('Cannot read reference image size.');
   const left = Math.max(0, Math.round(options.crop.x * W));
   const top = Math.max(0, Math.round(options.crop.y * H));
-  const width = Math.max(16, Math.min(W - left, Math.round(options.crop.width * W)));
-  const height = Math.max(16, Math.min(H - top, Math.round(options.crop.height * H)));
-  const { data, info } = await sharp(reference).rotate().extract({ left, top, width, height }).removeAlpha().raw()
-    .toBuffer({ resolveWithObject: true });
-  const mask = buildFabricMask(options);
-  const keptRatio = fillOutsideMask(data, info.width, info.height, info.channels, mask);
-  // Soften the mirror seams a little so they do not read as hard lines.
-  const png = await sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels as 3 } })
-    .blur(0.6)
-    .png()
-    .toBuffer();
-  return { dataUrl: `data:image/png;base64,${png.toString('base64')}`, width: info.width, height: info.height, keptRatio };
+  const cropW = Math.max(16, Math.min(W - left, Math.round(options.crop.width * W)));
+  const cropH = Math.max(16, Math.min(H - top, Math.round(options.crop.height * H)));
+  const visible = Math.max(0.3, Math.min(1, options.visibleFraction ?? 1));
+  // Output canvas: the whole panel (hidden hem added below), about 1 MP, multiples of 64.
+  const pixels = Number(process.env.REFERENCE_INPAINT_PIXELS) || 1_000_000;
+  const fullH = cropH / visible;
+  const width = round64(Math.sqrt((pixels * cropW) / fullH));
+  const height = round64((width * fullH) / cropW);
+  const visibleH = Math.min(height, Math.max(16, Math.round(height * visible)));
+
+  const crop = await sharp(reference).rotate().extract({ left, top, width: cropW, height: cropH })
+    .resize(width, visibleH, { fit: 'fill' }).removeAlpha().raw().toBuffer();
+  const image = Buffer.alloc(width * height * 3, 128);
+  crop.copy(image, 0, 0, width * visibleH * 3);
+
+  // Grid mask (1 = keep) -> repaint mask at image size, grown a little and feathered.
+  const keep = buildFabricMask(options);
+  const grid = Buffer.alloc(keep.length);
+  for (let i = 0; i < keep.length; i += 1) grid[i] = keep[i] ? 0 : 255;
+  const grown = await sharp(grid, { raw: { width: 96, height: 128, channels: 1 } })
+    .resize(width, visibleH, { fit: 'fill', kernel: 'cubic' }).threshold(48).extractChannel(0).raw().toBuffer();
+  const mask = Buffer.alloc(width * height, 255);
+  grown.copy(mask, 0, 0, width * visibleH);
+  const maskPng = await sharp(mask, { raw: { width, height, channels: 1 } }).blur(2).png().toBuffer();
+  const soft = await sharp(maskPng).extractChannel(0).raw().toBuffer();
+
+  let masked = 0;
+  const preview = Buffer.from(image);
+  for (let p = 0; p < width * height; p += 1) {
+    const a = soft[p] / 255;
+    masked += a;
+    preview[p * 3] = Math.round(preview[p * 3] * (1 - a * 0.6) + 255 * a * 0.6);
+    preview[p * 3 + 1] = Math.round(preview[p * 3 + 1] * (1 - a * 0.6));
+    preview[p * 3 + 2] = Math.round(preview[p * 3 + 2] * (1 - a * 0.6) + 255 * a * 0.6);
+  }
+  const toUrl = async (buf: Buffer) =>
+    `data:image/png;base64,${(await sharp(buf, { raw: { width, height, channels: 3 } }).png().toBuffer()).toString('base64')}`;
+  return {
+    imageDataUrl: await toUrl(image),
+    maskDataUrl: `data:image/png;base64,${maskPng.toString('base64')}`,
+    previewDataUrl: await toUrl(preview),
+    width,
+    height,
+    maskedRatio: masked / (width * height),
+  };
 }
