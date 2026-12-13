@@ -26,7 +26,10 @@ describe('reference artwork planner', () => {
       back: { baseColor: '#1D3FBF', elements: [{ type: 'complex-artwork', color: '#38C8F0', description: 'Matching radial burst across the back', hints: {} }] },
     });
     expect(jobs).toHaveLength(2);
-    expect(jobs[0]).toMatchObject({ printKind: 'placement', width: 768, height: 1216, prompt: PLACEMENT_PRINT_PROMPT, regionIds: ['FRONT_BODY'] });
+    expect(jobs[0]).toMatchObject({ printKind: 'placement', width: 768, height: 1216, regionIds: ['FRONT_BODY'] });
+    expect(jobs[0].prompt.startsWith(PLACEMENT_PRINT_PROMPT)).toBe(true);
+    expect(jobs[0].prompt).toContain('exactly ONE radial center');
+    expect(jobs[0].negativePrompt).toContain('white background');
     expect(jobs[1].crop).toBeUndefined(); // no bbox -> text-only generation
     expect(jobs[1].regionIds).toEqual(['BACK_BODY']);
   });
@@ -60,7 +63,11 @@ describe('reference artwork planner', () => {
       }] },
     });
     expect(jobs[0].cropSource).toBe('garment');
-    expect(jobs[0].crop).toEqual({ x: 0.05, y: 0.05, width: 0.45, height: 0.57 });
+    // Trimmed to fabric: inside the side seams, below collar and armholes.
+    expect(jobs[0].crop!.x).toBeCloseTo(0.095);
+    expect(jobs[0].crop!.width).toBeCloseTo(0.36);
+    expect(jobs[0].crop!.y).toBeCloseTo(0.1925);
+    expect(jobs[0].crop!.height).toBeCloseTo(0.4104);
     expect(jobs[0].panelBox).toEqual({ x: 0, y: 0, width: 1, height: 1 });
     // No garmentBox on the back -> falls back to the element bbox.
     expect(jobs[1].cropSource).toBe('element');
@@ -81,8 +88,9 @@ describe('reference artwork planner', () => {
       }] },
     });
     expect(jobs[0].occluded).toBe(false);
-    expect(jobs[0].prompt).toBe(PLACEMENT_PRINT_PROMPT);
+    expect(jobs[0].prompt).not.toContain('was hidden');
     expect(jobs[1].occluded).toBe(true);
+    // Occluded crops keep their bottom at the occluder.
     expect(jobs[1].crop!.y + jobs[1].crop!.height).toBeCloseTo(0.44);
     expect(jobs[1].prompt).toContain('top 67%');
     expect(jobs[1].negativePrompt).toContain('waistband');

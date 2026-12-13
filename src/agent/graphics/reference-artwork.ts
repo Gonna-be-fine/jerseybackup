@@ -40,15 +40,42 @@ export const REPEAT_PRINT_PROMPT =
   'Even flat lighting, front-facing, the print fills the whole square canvas edge to edge.';
 
 export const PLACEMENT_PRINT_PROMPT =
-  'Recreate the printed graphic of this jersey panel as ONE flat sublimation artwork for a single garment panel. ' +
-  'One continuous composition, not tiled, not split, not repeated, no duplicated panels, no vertical seam. ' +
-  'Keep the same composition, focal point position, shapes, angles, density and colors as the photo. ' +
-  'Remove wrinkles, folds, shadows, lighting, mesh texture, collar, armholes, side seams, logos, numbers and text, ' +
-  'and fill the areas behind removed letters with the surrounding pattern. ' +
-  'Even flat lighting, front-facing, the artwork fills the whole canvas edge to edge.';
+  'This photo is a close-up of printed fabric. Output ONLY the flat print artwork as a full-bleed texture for sublimation printing: ' +
+  'the print covers 100% of the canvas edge to edge, every pixel is part of the pattern. ' +
+  'Do NOT draw a jersey, shirt, garment shape, silhouette, collar, neckline, armholes or trim, and no white or empty background anywhere. ' +
+  'One continuous composition, not tiled, not split, no vertical seam. ' +
+  'Keep the same shapes, angles, line widths, density and colors as the photo. ' +
+  'Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
 
 const BASE_NEGATIVE = 'person, body, skin, arms, wrinkles, folds, shadows, perspective, garment outline, seams, collar, text, letters, numbers, logo, watermark, blurry';
-const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves, shorts, waistband, drawstring, hem band`;
+const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, white background, empty background, isolated object, border, frame, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves, shorts, waistband, drawstring, hem band`;
+
+/** Composition hint from the vision description (e.g. where a radial burst starts). */
+function compositionPrompt(description: string): string {
+  const radial = /(radial|burst|sunburst|rays?|放射)/i.test(description);
+  return ' Composition of the original print: ' + description.replace(/\s+/g, ' ').trim().replace(/\.$/, '') + '.' +
+    (radial
+      ? ' There is exactly ONE radial center; every ray keeps spreading outward from it to the canvas edges, rays never converge again and there is no second center. If the center is at the neckline, it sits at or just above the top edge of the canvas.'
+      : '');
+}
+
+/**
+ * Shrink a whole-garment box to the area that is only printed fabric: below
+ * the collar and armholes and inside the side seams. The model then sees no
+ * garment outline or background, so it outputs a full-bleed print instead of
+ * redrawing the jersey. Ratios are of the garment box (tank-top body).
+ */
+export function fabricBoxOf(garment: NormalizedBox, keepBottom = false): NormalizedBox {
+  const top = Number(process.env.REFERENCE_FABRIC_TOP) || 0.25;
+  const side = Number(process.env.REFERENCE_FABRIC_SIDE) || 0.1;
+  const bottom = keepBottom ? 0 : 0.03;
+  return {
+    x: garment.x + garment.width * side,
+    y: garment.y + garment.height * top,
+    width: garment.width * (1 - side * 2),
+    height: garment.height * (1 - top - bottom),
+  };
+}
 
 /** Appended when the photo only shows the top of the panel (e.g. shorts cover the hem). */
 export function occludedExtensionPrompt(visibleFraction?: number): string {
@@ -188,9 +215,11 @@ export function planReferenceArtwork(
       }
     }
     const elementBox = toBox(hints.bbox);
-    const crop = placement ? garmentBox || elementBox : elementBox || garmentBox;
-    const cropSource: ReferenceArtworkJob['cropSource'] = !crop ? 'none' : crop === garmentBox ? 'garment' : 'element';
+    const chosen = placement ? garmentBox || elementBox : elementBox || garmentBox;
+    const cropSource: ReferenceArtworkJob['cropSource'] = !chosen ? 'none' : chosen === garmentBox ? 'garment' : 'element';
     const occluded = cropSource === 'garment' && visibleFraction !== undefined;
+    // Whole-garment crops are trimmed to printed fabric only (no collar, armholes, background).
+    const crop = cropSource === 'garment' && chosen ? fabricBoxOf(chosen, occluded) : chosen;
     const colors = Array.isArray(hints.colors) ? hints.colors.filter((c: unknown) => typeof c === 'string').join(', ') : item.color || '';
     jobs.push({
       id: `ref-art-${item.side}-${jobs.length + 1}`,
@@ -202,10 +231,10 @@ export function planReferenceArtwork(
       occluded,
       // A whole-garment crop already maps onto the whole panel.
       panelBox: cropSource === 'garment' ? FULL_PANEL : toBox(hints.panelBox) || FULL_PANEL,
-      prompt: (placement ? PLACEMENT_PRINT_PROMPT : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
+      prompt: (placement ? PLACEMENT_PRINT_PROMPT + compositionPrompt(item.description) : REPEAT_PRINT_PROMPT) + (occluded ? occludedExtensionPrompt(visibleFraction) : ''),
       negativePrompt: placement ? PLACEMENT_NEGATIVE : BASE_NEGATIVE,
       fallbackPrompt: placement
-        ? `Flat sublimation artwork for one jersey panel, one continuous composition, not tiled: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment.`
+        ? `Full-bleed flat sublimation print texture covering the whole canvas edge to edge, one continuous composition, not tiled: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, no text, no garment, no silhouette, no background.`
         : `Seamless flat textile print swatch: ${item.description}${colors ? `. Colors: ${colors}` : ''}. Evenly lit, fills the whole canvas, no text, no garment.`,
       width: placement ? 768 : 1024,
       height: placement ? 1216 : 1024,
