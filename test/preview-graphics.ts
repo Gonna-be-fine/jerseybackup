@@ -86,6 +86,63 @@ const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] 
     colors: { FRONT_BODY: '#1A1A2E', BACK_BODY: '#1A1A2E', LEFT_SLEEVE: '#E94560', RIGHT_SLEEVE: '#E94560', COLLAR: '#E94560' },
     graphics: [{ id: 'shard', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#E94560', tileShape: 'shard', columns: 6, overlap: 0.3, sizeJitter: 0.5, minOpacity: 0.25, colors: ['#E94560', '#533483', '#0F3460'], solidEdge: 'left', extent: 1, counterpart: 'mirror' }],
   },
+  // ---- samples/1213 additions -------------------------------------------
+  // White top / navy lower body with streaks shooting up + stars (PHIL designs).
+  'split-spikes': {
+    colors: { FRONT_BODY: '#FFFFFF', BACK_BODY: '#FFFFFF', LEFT_SLEEVE: '#1D2A5C', RIGHT_SLEEVE: '#1D2A5C', COLLAR: '#1D2A5C' },
+    graphics: [
+      { id: 'split', primitive: 'color-split', regionId: 'FRONT_BODY', color: '#1D2A5C', solidEdge: 'bottom', y: 0.68, angle: 10, edgeShape: 'spikes', count: 22, length: 0.26, counterpart: 'mirror' },
+      { id: 'stars', primitive: 'side-symbols', regionId: 'FRONT_BODY', color: '#1D2A5C', symbol: 'star', count: 4, width: 0.05, sides: 'both', x: 0.12, y: 0.55, length: 0.3, counterpart: 'same' },
+    ],
+  },
+  // Black top, rainbow stripes riding a wave, white lower body (MarPhy).
+  'split-wave-stripes': {
+    colors: { FRONT_BODY: '#FFFFFF', BACK_BODY: '#FFFFFF', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111', COLLAR: '#111111' },
+    graphics: [{ id: 'wave', primitive: 'color-split', regionId: 'FRONT_BODY', color: '#111111', solidEdge: 'top', y: 0.42, edgeShape: 'wave', amplitude: 0.03, count: 1, colors: ['#F2C94C', '#3FA7D6', '#2E7D32', '#FFFFFF', '#3FA7D6'], edgeWidth: 0.016, counterpart: 'same' }],
+  },
+  // White top with a row of stars, red/white stripes, blue lower body (Sew & Go).
+  'split-stars-band': {
+    colors: { FRONT_BODY: '#1F3BA8', BACK_BODY: '#1F3BA8', LEFT_SLEEVE: '#C8102E', RIGHT_SLEEVE: '#C8102E', COLLAR: '#C8102E' },
+    graphics: [
+      { id: 'top', primitive: 'color-split', regionId: 'FRONT_BODY', color: '#FFFFFF', solidEdge: 'top', y: 0.46, colors: ['#C8102E', '#FFFFFF', '#C8102E'], edgeWidth: 0.025, counterpart: 'same' },
+      { id: 'row', primitive: 'symbol-row', regionId: 'FRONT_BODY', color: '#C8102E', symbol: 'star', count: 6, width: 0.045, y: 0.4, xStart: 0.08, xEnd: 0.92, counterpart: 'same' },
+    ],
+  },
+  // Red / white / black racing stripes down both seams (AND sportswear).
+  'side-stripes': {
+    colors: { FRONT_BODY: '#1E7B3A', BACK_BODY: '#1E7B3A', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111', COLLAR: '#111111' },
+    graphics: [{ id: 'racing', primitive: 'side-stripes', regionId: 'FRONT_BODY', color: '#C8102E', colors: ['#C8102E', '#FFFFFF', '#111111'], count: 3, width: 0.016, gap: 0, x: 0.015, counterpart: 'same' }],
+  },
+  // Multi-color sawtooth shards on the seams over vertical pinstripes (Kreemo / Papichino).
+  'seam-teeth': {
+    colors: { FRONT_BODY: '#111111', BACK_BODY: '#111111', LEFT_SLEEVE: '#F2C94C', RIGHT_SLEEVE: '#F2C94C', COLLAR: '#F2C94C' },
+    graphics: [
+      { id: 'teeth', primitive: 'side-symbols', regionId: 'FRONT_BODY', color: '#F2C94C', symbol: 'triangle', count: 9, width: 0.09, sides: 'both', y: 0.66, length: 0.62, angle: 12, colors: ['#F2C94C', '#FFFFFF', '#8A8A8A'], counterpart: 'same' },
+      { id: 'pins', primitive: 'pinstripes', regionId: 'FRONT_BODY', color: '#2A2A2A', count: 13, width: 0.01, counterpart: 'same' },
+    ],
+  },
+  // Honeycomb dots strongest at both seams (Cianara).
+  'hex-halftone-sides': {
+    colors: { FRONT_BODY: '#FFFFFF', BACK_BODY: '#FFFFFF', LEFT_SLEEVE: '#111111', RIGHT_SLEEVE: '#111111', COLLAR: '#111111' },
+    graphics: [{ id: 'hex', primitive: 'halftone', regionId: 'FRONT_BODY', color: '#111111', dotShape: 'hexagon', solidEdge: 'left', sides: 'both', extent: 0.32, columns: 22, minDotScale: 0.2, counterpart: 'same' }],
+  },
+  // Torn brush band across the chest + zigzag yoke + chevron ornaments in side panels.
+  'torn-band-zigzag-yoke': {
+    colors: { FRONT_BODY: '#1D2A4D', BACK_BODY: '#1D2A4D', LEFT_SLEEVE: '#F2C94C', RIGHT_SLEEVE: '#F2C94C', COLLAR: '#F2C94C' },
+    graphics: [
+      { id: 'yoke', primitive: 'shoulder-yoke', regionId: 'FRONT_BODY', color: '#2E3F6E', depth: 0.2, edgeShape: 'zigzag', amplitude: 0.025, count: 9, counterpart: 'same' },
+      { id: 'brush', primitive: 'chest-band', regionId: 'FRONT_BODY', color: '#F2C94C', y: 0.36, height: 0.08, curve: 0, edgeShape: 'torn', amplitude: 0.014, counterpart: 'same' },
+      { id: 'sides', primitive: 'side-panel', regionId: 'FRONT_BODY', color: '#2E3F6E', width: 0.07, ornament: 'chevron', ornamentColor: '#FFFFFF', counterpart: 'same' },
+    ],
+  },
+  // Stacked thin chest stripes (GPB) and diagonal hatching on the seams (Lenon Jake).
+  'chest-stripes-hatch': {
+    colors: { FRONT_BODY: '#0F2A1D', BACK_BODY: '#0F2A1D', LEFT_SLEEVE: '#F2C94C', RIGHT_SLEEVE: '#F2C94C', COLLAR: '#F2C94C' },
+    graphics: [
+      { id: 'stripes', primitive: 'chest-band', regionId: 'FRONT_BODY', color: '#2E9E4A', colors: ['#2E9E4A', '#F2C94C', '#2E9E4A', '#F2C94C'], count: 4, y: 0.33, height: 0.018, gap: 0.008, curve: 0, counterpart: 'same' },
+      { id: 'hatch', primitive: 'side-symbols', regionId: 'FRONT_BODY', color: '#F26B1D', symbol: 'slash', count: 9, width: 0.09, sides: 'both', x: 0.06, y: 0.68, length: 0.5, counterpart: 'same' },
+    ],
+  },
 };
 
 async function main() {

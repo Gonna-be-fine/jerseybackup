@@ -379,4 +379,160 @@ describe('garment graphics (basketball template)', () => {
     const bottom = s0.reduce((a, b) => (a.y > b.y ? a : b));
     expect(top.x).toBeGreaterThan(bottom.x);
   });
+
+  // ---- samples/1213 additions ----------------------------------------------
+
+  it('splits the body in two colors with flat, tilted, wavy, zigzag and torn edges', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const flat = buildGraphicPolygons(spec({ primitive: 'color-split', solidEdge: 'bottom', y: 0.6 }), shape);
+    expect(flat.map((p) => p.role)).toEqual(['split']);
+    expect(coverageOfRect(flat, { x: 0.3, y: 0.65, width: 0.4, height: 0.3 })).toBe(1);
+    expect(coverageOfRect(flat, { x: 0.3, y: 0.3, width: 0.4, height: 0.25 })).toBe(0);
+    const top = buildGraphicPolygons(spec({ primitive: 'color-split', solidEdge: 'top', y: 0.4 }), shape);
+    expect(coverageOfRect(top, { x: 0.3, y: 0.1, width: 0.4, height: 0.25 })).toBe(1);
+    expect(coverageOfRect(top, { x: 0.3, y: 0.45, width: 0.4, height: 0.4 })).toBe(0);
+    // Positive angle rises to the right: the right side is covered higher up.
+    const tilted = buildGraphicPolygons(spec({ primitive: 'color-split', y: 0.6, angle: 20 }), shape);
+    expect(coverageOfRect(tilted, { x: 0.85, y: 0.53, width: 0.1, height: 0.04 })).toBe(1);
+    expect(coverageOfRect(tilted, { x: 0.05, y: 0.62, width: 0.1, height: 0.04 })).toBe(0);
+    // The tilted line still spans the whole panel width.
+    expect(coverageOfRect(tilted, { x: 0, y: 0.9, width: 1, height: 0.08 })).toBe(1);
+    for (const edgeShape of ['arc', 'v', 'wave', 'zigzag', 'torn', 'spikes'] as const) {
+      const polys = buildGraphicPolygons(spec({ primitive: 'color-split', y: 0.6, edgeShape, amplitude: 0.04, curve: 0.08 }), shape);
+      expect(polys.length).toBeGreaterThan(0);
+      polys.forEach((p) => {
+        expect(inUnit(p.points)).toBe(true);
+        expect(p.points.length).toBeLessThanOrEqual(32);
+      });
+      // The body below the edge is always solid.
+      expect(coverageOfRect(polys, { x: 0.3, y: 0.75, width: 0.4, height: 0.2 })).toBe(1);
+    }
+    // A zigzag edge alternates: some columns just above y are covered, others not.
+    const zig = buildGraphicPolygons(spec({ primitive: 'color-split', y: 0.6, edgeShape: 'zigzag', amplitude: 0.05, count: 6 }), shape);
+    const band = Array.from({ length: 40 }, (_, i) => coverageOfRect(zig, { x: 0.1 + i * 0.02, y: 0.575, width: 0.005, height: 0.005 }));
+    expect(band.some((v) => v === 1)).toBe(true);
+    expect(band.some((v) => v === 0)).toBe(true);
+    // Mirrored left/right split moves to the other half.
+    const left = spec({ primitive: 'color-split', solidEdge: 'left', x: 0.5 });
+    const mirrored = mirrorGraphicSpec(left);
+    expect(mirrored).toMatchObject({ solidEdge: 'right', x: 0.5 });
+    expect(coverageOfRect(buildGraphicPolygons(left, shape), { x: 0.2, y: 0.5, width: 0.2, height: 0.2 })).toBe(1);
+    expect(coverageOfRect(buildGraphicPolygons(mirrored, shape), { x: 0.2, y: 0.5, width: 0.2, height: 0.2 })).toBe(0);
+  });
+
+  it('adds stripes along the split edge and spikes into the other color', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const striped = buildGraphicPolygons(spec({ primitive: 'color-split', solidEdge: 'top', y: 0.4, colors: ['#C8102E', '#FFFFFF'], edgeWidth: 0.02 }), shape);
+    expect(striped.filter((p) => p.role === 'split-stripe').map((p) => p.fill)).toEqual(['#C8102E', '#FFFFFF']);
+    // First stripe sits just below the top block.
+    expect(coverageOfRect([striped[1]], { x: 0.4, y: 0.405, width: 0.2, height: 0.01 })).toBe(1);
+    const spiky = buildGraphicPolygons(spec({ primitive: 'color-split', y: 0.7, edgeShape: 'spikes', count: 20, length: 0.2 }), shape);
+    const spikes = spiky.filter((p) => p.role === 'spike');
+    expect(spikes).toHaveLength(20);
+    const tipY = (p: { points: Array<{ y: number }> }) => Math.min(...p.points.map((q) => q.y));
+    expect(Math.min(...spikes.map(tipY))).toBeLessThan(0.62); // tips reach well above the base line
+    expect(spikes.every((p) => tipY(p) > 0.48)).toBe(true);
+    // Many polygons ship as one SVG layer per region.
+    const rendered = await graphics.render('basketball', spec({ primitive: 'color-split', y: 0.7, edgeShape: 'spikes', count: 20, counterpart: 'mirror' }));
+    expect(rendered.overlays).toHaveLength(2);
+    expect(rendered.overlays.every((o) => o.type === 'svg')).toBe(true);
+    // A translucent sliced split is one layer too (no darker seams between slices).
+    const soft = await graphics.render('basketball', spec({ primitive: 'color-split', y: 0.6, edgeShape: 'wave', opacity: 0.6 }));
+    expect(soft.overlays).toHaveLength(1);
+  });
+
+  it('gives the shoulder yoke wavy / zigzag edges and the chest band stacked or torn stripes', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const yoke = buildGraphicPolygons(spec({ primitive: 'shoulder-yoke', depth: 0.25, edgeShape: 'zigzag', amplitude: 0.03, secondaryColor: '#FFFFFF' }), shape);
+    expect(new Set(yoke.map((p) => p.role))).toEqual(new Set(['yoke', 'yoke-trim']));
+    expect(coverageOfRect(yoke.filter((p) => p.role === 'yoke'), { x: 0.4, y: 0.05, width: 0.2, height: 0.1 })).toBe(1);
+    yoke.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32));
+    // Old flat/arc/v yokes are unchanged: one polygon.
+    expect(buildGraphicPolygons(spec({ primitive: 'shoulder-yoke', edgeShape: 'v' }), shape)).toHaveLength(1);
+
+    const stack = buildGraphicPolygons(spec({ primitive: 'chest-band', y: 0.33, count: 3, height: 0.02, gap: 0.01, curve: 0, colors: ['#2E9E4A', '#F2C94C'] }), shape);
+    // Each stripe may be sliced; consecutive slices share the stripe color.
+    expect(stack.map((p) => p.fill).filter((f, i, all) => i === 0 || all[i - 1] !== f)).toEqual(['#2E9E4A', '#F2C94C', '#2E9E4A']);
+    stack.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32));
+    expect(coverageOfRect(stack, { x: 0.4, y: 0.325, width: 0.2, height: 0.01 })).toBe(1);
+    expect(coverageOfRect(stack, { x: 0.4, y: 0.385, width: 0.2, height: 0.01 })).toBe(1);
+    expect(coverageOfRect(stack, { x: 0.4, y: 0.347, width: 0.2, height: 0.003 })).toBe(0); // gap
+    const torn = buildGraphicPolygons(spec({ primitive: 'chest-band', y: 0.36, height: 0.08, curve: 0, edgeShape: 'torn', amplitude: 0.015 }), shape);
+    expect(torn.length).toBeGreaterThan(1);
+    torn.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32));
+    expect(coverageOfRect(torn, { x: 0.3, y: 0.35, width: 0.4, height: 0.02 })).toBe(1);
+  });
+
+  it('builds racing stripes that follow both side seams', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const polys = buildGraphicPolygons(spec({ primitive: 'side-stripes', count: 3, colors: ['#C8102E', '#FFFFFF', '#111111'], width: 0.015, gap: 0 }), shape);
+    expect(polys).toHaveLength(6);
+    expect(polys.slice(0, 3).map((p) => p.fill)).toEqual(['#C8102E', '#FFFFFF', '#111111']);
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(polys.slice(0, 3).every((p) => cx(p) < 0.12)).toBe(true);
+    expect(polys.slice(3).every((p) => cx(p) > 0.88)).toBe(true);
+    // Lines stay off the armhole and run down to the hem.
+    const ys = polys[0].points.map((p) => p.y);
+    expect(Math.min(...ys)).toBeGreaterThan(0.28);
+    expect(Math.max(...ys)).toBeGreaterThan(0.97);
+    // Mirroring keeps the seam inset (x is measured from the seam).
+    const one = spec({ primitive: 'side-stripes', sides: 'left', x: 0.03 });
+    expect(mirrorGraphicSpec(one)).toMatchObject({ sides: 'right', x: 0.03 });
+  });
+
+  it('builds sawtooth teeth on the seams, new side motifs and a row of stars', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const teeth = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol: 'triangle', count: 8, width: 0.08, sides: 'both', colors: ['#F2C94C', '#FFFFFF'] }), shape);
+    expect(teeth).toHaveLength(16);
+    expect(teeth[0].fill).toBe('#F2C94C');
+    expect(teeth[1].fill).toBe('#FFFFFF');
+    const maxX = (p: { points: Array<{ x: number }> }) => Math.max(...p.points.map((q) => q.x));
+    const minX = (p: { points: Array<{ x: number }> }) => Math.min(...p.points.map((q) => q.x));
+    expect(teeth.slice(0, 8).every((p) => minX(p) < 0.01 && maxX(p) > 0.06 && maxX(p) < 0.14)).toBe(true);
+    expect(teeth.slice(8).every((p) => maxX(p) > 0.99 && minX(p) < 0.94)).toBe(true);
+    for (const symbol of ['chevron', 'diamond', 'slash', 'circle'] as const) {
+      const polys = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol, count: 4, sides: 'both' }), shape);
+      expect(polys).toHaveLength(8);
+    }
+    // Slash bars rise to the right on the left seam and mirror on the right seam.
+    const slashes = buildGraphicPolygons(spec({ primitive: 'side-symbols', symbol: 'slash', count: 1, width: 0.12, sides: 'both', x: 0.15 }), shape);
+    const lean = (p: { points: Array<{ x: number; y: number }> }) => {
+      const topmost = p.points.reduce((a, b) => (a.y < b.y ? a : b));
+      const lowest = p.points.reduce((a, b) => (a.y > b.y ? a : b));
+      return topmost.x - lowest.x;
+    };
+    expect(lean(slashes[0])).toBeGreaterThan(0);
+    expect(lean(slashes[1])).toBeLessThan(0);
+    // Side-panel ornaments accept the new motifs.
+    const hatch = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', ornament: 'slash', ornamentCount: 6 }), shape);
+    expect(hatch.filter((p) => p.role === 'ornament')).toHaveLength(6);
+
+    const row = buildGraphicPolygons(spec({ primitive: 'symbol-row', count: 6, y: 0.4, xStart: 0.1, xEnd: 0.9, secondaryColor: '#111111' }), shape);
+    expect(row).toHaveLength(12);
+    const stars = row.filter((p) => p.role === 'star');
+    const cy = (p: { points: Array<{ y: number }> }) => p.points.reduce((s, q) => s + q.y, 0) / p.points.length;
+    expect(stars.every((p) => Math.abs(cy(p) - 0.4) < 0.02)).toBe(true);
+    const flipped = mirrorGraphicSpec(spec({ primitive: 'symbol-row', xStart: 0.1, xEnd: 0.4 }));
+    expect(flipped).toMatchObject({ xStart: 0.6, xEnd: 0.9 });
+  });
+
+  it('builds honeycomb halftone strongest along both side seams', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const dots = buildGraphicPolygons(spec({ primitive: 'halftone', dotShape: 'hexagon', solidEdge: 'left', sides: 'both', extent: 0.3, columns: 16 }), shape);
+    expect(dots.length).toBeGreaterThan(40);
+    expect(dots.every((p) => p.points.length <= 6)).toBe(true);
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(dots.some((p) => cx(p) < 0.15)).toBe(true);
+    expect(dots.some((p) => cx(p) > 0.85)).toBe(true);
+    expect(dots.some((p) => cx(p) > 0.4 && cx(p) < 0.6)).toBe(false);
+  });
+
+  it('packs ornament-heavy side panels into one layer per region (document overlay cap)', async () => {
+    const rendered = await graphics.render('basketball', spec({ primitive: 'side-panel', ornament: 'medallion', ornamentCount: 12, counterpart: 'same' }));
+    expect(rendered.overlays).toHaveLength(2);
+    expect(rendered.overlays.every((o) => o.type === 'svg')).toBe(true);
+    // A plain panel pair stays as editable shapes.
+    const plain = await graphics.render('basketball', spec({ primitive: 'side-panel', counterpart: 'same' }));
+    expect(plain.overlays.every((o) => o.type === 'shape')).toBe(true);
+  });
 });

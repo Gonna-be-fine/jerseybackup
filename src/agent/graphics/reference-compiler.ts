@@ -1,4 +1,12 @@
-import { GraphicSpecSchema, GRAPHIC_ANCHORS, mirrorGraphicSpec, type GraphicSpec } from './garment-graphics';
+import {
+  GraphicSpecSchema,
+  GRAPHIC_ANCHORS,
+  GRAPHIC_SYMBOLS,
+  mirrorGraphicSpec,
+  type EdgeShape,
+  type GraphicSpec,
+  type GraphicSymbol,
+} from './garment-graphics';
 import { toBox } from './reference-artwork';
 
 /**
@@ -78,6 +86,71 @@ const SIDE_PANEL_WIDTH = { narrow: 0.05, medium: 0.08, wide: 0.13 } as const;
 const YOKE_DEPTH = { shoulder: 0.12, 'upper-chest': 0.22, chest: 0.32, armpit: 0.4 } as const;
 /** sash bow, fraction of region width at mid-curve. */
 const SASH_CURVE = { none: 0, slight: 0.06, medium: 0.12, strong: 0.2 } as const;
+/** color-split / yoke / chest-band edge wiggle (fraction of region height). */
+const EDGE_AMPLITUDE: Record<string, number> = { small: 0.018, medium: 0.035, large: 0.06 };
+/** color-split arc / v bulge (fraction of region height). */
+const SPLIT_CURVE = { small: 0.05, medium: 0.09, large: 0.15 } as const;
+const SPIKE_LENGTH = { short: 0.1, medium: 0.18, long: 0.3 } as const;
+const SIDE_STRIPE_WIDTH = { thin: 0.008, medium: 0.014, thick: 0.022 } as const;
+const ROW_Y: Record<string, number> = { 'upper-chest': 0.3, chest: 0.4, mid: 0.55, lower: 0.78 };
+const ROW_SPREAD: Record<string, [number, number]> = { narrow: [0.3, 0.7], medium: [0.2, 0.8], wide: [0.08, 0.92] };
+/** Words the vision model uses for an edge profile -> library edge shape. */
+const EDGE_ALIASES: Record<string, EdgeShape> = {
+  straight: 'flat', flat: 'flat', angled: 'flat', diagonal: 'flat',
+  arc: 'arc', arched: 'arc', curved: 'arc', curve: 'arc', v: 'v',
+  wave: 'wave', wavy: 'wave', zigzag: 'zigzag', sawtooth: 'zigzag',
+  torn: 'torn', brush: 'torn', brushed: 'torn', ragged: 'torn', rough: 'torn', grunge: 'torn',
+  spikes: 'spikes', spiky: 'spikes', streaks: 'spikes', flames: 'spikes',
+};
+
+/** Edge profile from an explicit hint, else from the description. */
+function edgeShapeFrom(hint: unknown, text: string, fallback: EdgeShape): EdgeShape {
+  const key = String(hint || '').trim().toLowerCase();
+  if (key in EDGE_ALIASES) return EDGE_ALIASES[key];
+  if (/(spike|streak|flame|shooting|grass|尖刺|火焰|放射|拉丝)/.test(text)) return 'spikes';
+  if (/(zigzag|zig-zag|sawtooth|锯齿)/.test(text)) return 'zigzag';
+  if (/(wave|wavy|波浪)/.test(text)) return 'wave';
+  if (/(torn|brush|ragged|grunge|distress|撕裂|笔刷|毛边|做旧)/.test(text)) return 'torn';
+  if (/(v-shaped|v shape|\bv\b|v形)/.test(text)) return 'v';
+  if (/(\barc|arched|curv|弧)/.test(text)) return 'arc';
+  return fallback;
+}
+
+/** Motif named by a hint or the description (side-symbols / symbol-row). */
+function symbolFrom(hint: unknown, text: string): GraphicSymbol {
+  const key = String(hint || '').trim().toLowerCase();
+  if ((GRAPHIC_SYMBOLS as readonly string[]).includes(key)) return key as GraphicSymbol;
+  if (/(bolt|lightning|闪电)/.test(text)) return 'bolt';
+  if (/(star|星)/.test(text)) return 'star';
+  if (/(tooth|teeth|sawtooth|triang|锯齿|三角)/.test(text)) return 'triangle';
+  if (/(chevron|arrow|箭头|v形)/.test(text)) return 'chevron';
+  if (/(diamond|rhomb|菱形)/.test(text)) return 'diamond';
+  if (/(slash|hatch|diagonal (bar|dash|line)|斜杠|斜线)/.test(text)) return 'slash';
+  if (/(dot|circle|圆点)/.test(text)) return 'circle';
+  return 'star';
+}
+
+const hexList = (value: unknown, max = 6): string[] =>
+  (Array.isArray(value) ? value : []).map(normalizeHexColor).filter(Boolean).slice(0, max) as string[];
+
+/** Element bbox relative to the view's garment box (0-1 of the body), when both are known. */
+function relativeBox(element: AnyRecord, view?: AnyRecord): { x0: number; y0: number; x1: number; y1: number } | null {
+  const garment = toBox(view?.garmentBox);
+  const box = toBox(element?.bbox ?? element?.hints?.bbox);
+  if (!garment || !box) return null;
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  return {
+    x0: clamp((box.x - garment.x) / garment.width),
+    y0: clamp((box.y - garment.y) / garment.height),
+    x1: clamp((box.x + box.width - garment.x) / garment.width),
+    y1: clamp((box.y + box.height - garment.y) / garment.height),
+  };
+}
+
+function looksLikeSymbolRow(element: AnyRecord): boolean {
+  const text = `${element.description || ''}`.toLowerCase();
+  return /((row|line|band) of [a-z -]{0,24}?(stars|diamonds|dots|circles|chevrons)|一排|一行)/.test(text) && !/(side|flank|seam|侧)/.test(text);
+}
 
 function looksLikeChestBand(element: AnyRecord): boolean {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
@@ -99,13 +172,14 @@ const num = (value: unknown, min: number, max: number) => {
 function looksLikeRepeatedMotif(element: AnyRecord): string | null {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
   if (!/(pattern|repeat|repeating|grid|all-over|allover|scattered|图案|重复|满印|密集)/.test(text)) return null;
+  if (/(hex|honeycomb|蜂窝|六边)/.test(text)) return 'hexagon';
   if (/(diamond|rhomb|菱形)/.test(text)) return 'diamond';
   if (/(square|方块|方形)/.test(text)) return 'square';
   if (/(dot|circle|圆点|波点)/.test(text)) return 'circle';
   return null;
 }
 
-function elementToSpec(element: AnyRecord, id: string, regionId: string): GraphicSpec | null {
+function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: AnyRecord): GraphicSpec | null {
   const color = normalizeHexColor(element.color);
   if (!color) return null;
   const hints: AnyRecord = element.hints && typeof element.hints === 'object' ? element.hints : {};
@@ -113,6 +187,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
   let type = String(element.type || '').toLowerCase();
   const motif = type === 'custom-shape' ? looksLikeRepeatedMotif(element) : null;
   if (motif) type = 'halftone';
+  if (type === 'custom-shape' && looksLikeSymbolRow(element)) type = 'symbol-row';
   if (type === 'custom-shape' && looksLikeChestBand(element)) type = 'chest-band';
   const sideSymbol = looksLikeSideSymbol(element);
   if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
@@ -123,6 +198,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
   const curvedFlank = !curvedSash && ['chevron', 'custom-shape'].includes(type) && looksLikeCurvedFlank(element);
   if (curvedFlank) type = 'side-panel';
   const text = `${element.description || ''}`.toLowerCase();
+  const rel = relativeBox(element, view);
 
   const base = { id, regionId, color, opacity: 1, counterpart: 'none' as const };
   let raw: AnyRecord | null = null;
@@ -144,9 +220,9 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       raw = { ...base, primitive: 'pinstripes', count: num(hints.count, 1, 16) ?? 9, angle: num(hints.angle, -40, 40) ?? 0 };
       break;
     case 'side-panel': {
-      const panelColors = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      const panelColors = hexList(hints.colors, 5);
       raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, curvedFlank ? SIDE_PANEL_WIDTH.narrow : SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
-      if (panelColors.length >= 2) raw.colors = panelColors.slice(0, 5);
+      if (panelColors.length >= 2) raw.colors = panelColors;
       const shapeHint = String(hints.shape || hints.panelShape || '').toLowerCase();
       const panelShape = ['straight', 'bow', 'flare', 'crescent', 'hourglass'].includes(shapeHint)
         ? shapeHint
@@ -163,11 +239,14 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
         || (/(edge|border|piping|trim|outline|滚边|描边|细边)/.test(text) ? secondaryColor : undefined);
       if (edgeColor && edgeColor !== color) raw.secondaryColor = edgeColor;
       const ornamentHint = String(hints.ornament || '').toLowerCase();
-      const ornament = ['circle', 'medallion', 'star', 'diamond', 'bar'].includes(ornamentHint)
+      const inColumn = /(column|row|series|stack|一列|一排)/.test(text);
+      const ornament = ['circle', 'medallion', 'star', 'diamond', 'bar', 'chevron', 'slash'].includes(ornamentHint)
         ? ornamentHint
         : /(medallion|emblem|seal|ring|纹章|圆形花纹|圆环)/.test(text) ? 'medallion'
-          : /(dash|ladder|bar|短横|横条)/.test(text) && /(column|row|series|stack|一列|一排)/.test(text) ? 'bar'
-          : /(dot|circle|圆点)/.test(text) && /(column|row|series|一列|一排)/.test(text) ? 'circle' : undefined;
+          : /(hatch|diagonal (bars|stripes|lines|dashes)|斜纹|斜线)/.test(text) ? 'slash'
+          : /(chevron|arrow|箭头)/.test(text) && inColumn ? 'chevron'
+          : /(dash|ladder|bar|短横|横条)/.test(text) && inColumn ? 'bar'
+          : /(dot|circle|圆点)/.test(text) && inColumn ? 'circle' : undefined;
       if (ornament) {
         raw.ornament = ornament;
         const ornamentColor = normalizeHexColor(hints.ornamentColor);
@@ -178,7 +257,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       break;
     }
     case 'geometric-mosaic': {
-      const stops = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      const stops = hexList(hints.colors, 5);
       const shapeHint = String(hints.shape || hints.tileShape || '').toLowerCase();
       const tileShape = ['diamond', 'triangle', 'hexagon', 'shard'].includes(shapeHint)
         ? shapeHint
@@ -193,7 +272,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
         sizeJitter: pick(MOSAIC_JITTER, hints.sizeVariation, MOSAIC_JITTER.varied),
         minOpacity: pick(MOSAIC_OPACITY, hints.transparency, MOSAIC_OPACITY.translucent),
       };
-      if (stops.length >= 2) raw.colors = stops.slice(0, 5);
+      if (stops.length >= 2) raw.colors = stops;
       const fadeFrom = String(hints.fadeFrom || '').toLowerCase();
       if ((EDGES as readonly string[]).includes(fadeFrom)) {
         raw.solidEdge = fadeFrom;
@@ -201,7 +280,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       }
       break;
     }
-    case 'chest-band':
+    case 'chest-band': {
       raw = {
         ...base,
         primitive: 'chest-band',
@@ -212,10 +291,25 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
           : pick(BAND_HEIGHT, hints.thickness ?? hints.width, BAND_HEIGHT.medium),
         curve: /(straight|flat|直)/.test(String(hints.shape || '')) ? 0 : /(arch|arc|curve|弧)/.test(`${hints.shape || ''} ${text}`) ? 0.08 : 0.03,
       };
+      // Several thin stacked stripes (often in alternating colors).
+      const stripeColors = hexList(hints.colors, 5);
+      const stripes = num(hints.count, 1, 5) ?? (stripeColors.length >= 2 ? stripeColors.length : undefined);
+      if (stripes && stripes > 1) {
+        raw.count = Math.round(stripes);
+        if (hints.thickness === undefined && hints.width === undefined) raw.height = BAND_HEIGHT.thin * 0.7;
+      }
+      if (stripeColors.length >= 2) raw.colors = stripeColors;
+      const bandEdge = edgeShapeFrom(hints.edge ?? hints.edgeShape, text, 'flat');
+      if (['wave', 'zigzag', 'torn'].includes(bandEdge)) {
+        raw.edgeShape = bandEdge;
+        raw.curve = 0;
+        raw.amplitude = bandEdge === 'torn' ? 0.012 : pick(EDGE_AMPLITUDE, hints.amplitude, bandEdge === 'wave' ? 0.03 : 0.022);
+      }
       // "band overlapping the sash" -> draw it above the sash.
       if (/(overlap|over the|on top|覆盖|压)/.test(text)) raw.zIndex = 5;
       if (secondaryColor && secondaryColor !== color && /(line|stripe|edge|trim|细线|描边)/.test(text)) raw.secondaryColor = secondaryColor;
       break;
+    }
     case 'hem-band':
       raw = { ...base, primitive: 'hem-band', count: num(hints.count, 1, 3) ?? 1 };
       break;
@@ -223,33 +317,111 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       raw = { ...base, primitive: 'chevron', y: pick(CHEVRON_Y, hints.position, CHEVRON_Y.mid), direction: hints.direction === 'up' ? 'up' : 'down', count: num(hints.count, 1, 3) ?? 1 };
       break;
     case 'shoulder-yoke': {
-      raw = { ...base, primitive: 'shoulder-yoke', edgeShape: ['flat', 'arc', 'v'].includes(hints.edgeShape) ? hints.edgeShape : 'arc' };
+      const yokeEdge = edgeShapeFrom(hints.edgeShape ?? hints.edge, text, 'arc');
+      raw = { ...base, primitive: 'shoulder-yoke', edgeShape: yokeEdge === 'spikes' ? 'zigzag' : yokeEdge };
+      if (['wave', 'zigzag', 'torn'].includes(raw.edgeShape)) {
+        raw.amplitude = pick(EDGE_AMPLITUDE, hints.amplitude, raw.edgeShape === 'torn' ? 0.015 : 0.025);
+        const teeth = num(hints.count, 1, 40);
+        if (teeth !== undefined) raw.count = Math.round(teeth);
+      }
       // Default to a shallow yoke: a full block down to the armpit is rare and
       // covers most of the print when it is wrong.
       raw.depth = pick(YOKE_DEPTH, hints.depth, YOKE_DEPTH['upper-chest']);
       break;
     }
     case 'gradient-fade': {
-      const stops = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      const stops = hexList(hints.colors, 5);
       raw = {
         ...base,
         primitive: 'gradient-fade',
         solidEdge: edge(hints.solidEdge ?? hints.largestAt, 'bottom'),
         extent: pick(COVERAGE_EXTENT, hints.coverage, 0.45),
       };
-      if (stops.length >= 2) raw.colors = stops.slice(0, 5);
+      if (stops.length >= 2) raw.colors = stops;
       // "solid block that softens into the body" -> hold the color before fading.
       const hold = num(hints.solidPortion, 0, 0.9);
       if (hold !== undefined) raw.hold = hold;
       else if (/(block|solid|色块|实色)/.test(text) && !raw.colors) raw.hold = 0.5;
       break;
     }
+    case 'color-split': {
+      const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
+      const sideHint = String(hints.solidColorSide ?? hints.solidEdge ?? hints.side ?? '').toLowerCase();
+      // Which side of the line gets the color: hint, then the bbox, then the words.
+      let solidEdge: (typeof EDGES)[number] = 'bottom';
+      if ((EDGES as readonly string[]).includes(sideHint)) solidEdge = sideHint as (typeof EDGES)[number];
+      else if (rel && rel.y0 < 0.08 && rel.y1 < 0.85 && rel.x1 - rel.x0 > 0.6) solidEdge = 'top';
+      else if (rel && rel.y1 > 0.92 && rel.y0 > 0.1 && rel.x1 - rel.x0 > 0.6) solidEdge = 'bottom';
+      else if (/(left half|左半)/.test(desc)) solidEdge = 'left';
+      else if (/(right half|右半)/.test(desc)) solidEdge = 'right';
+      else if (/(upper|top|shoulder|上)/.test(desc) && !/(lower|bottom|下)/.test(desc)) solidEdge = 'top';
+      const edgeShape = edgeShapeFrom(hints.edge ?? hints.edgeShape, desc, 'flat');
+      const spikeLength = pick(SPIKE_LENGTH, hints.spikeLength, SPIKE_LENGTH.medium);
+      const horizontal = solidEdge === 'top' || solidEdge === 'bottom';
+      let position = num(hints.position, 0.05, 0.95);
+      if (position === undefined && rel) {
+        // The bbox of a spiky block includes the spike tips; the base sits lower.
+        const tips = edgeShape === 'spikes' ? spikeLength * 0.6 : 0;
+        position = solidEdge === 'bottom' ? rel.y0 + tips : solidEdge === 'top' ? rel.y1 - tips : solidEdge === 'left' ? rel.x1 : rel.x0;
+        position = Math.min(0.95, Math.max(0.05, position));
+      }
+      position ??= solidEdge === 'top' ? 0.45 : solidEdge === 'bottom' ? 0.55 : 0.5;
+      raw = { ...base, primitive: 'color-split', solidEdge, edgeShape, [horizontal ? 'y' : 'x']: position };
+      if (String(hints.edge || '').toLowerCase() === 'angled' || /(angled|diagonal|slanted|tilted|斜)/.test(desc)) {
+        raw.angle = num(hints.angle, -40, 40) ?? 14;
+      }
+      if (edgeShape === 'arc' || edgeShape === 'v') raw.curve = pick(SPLIT_CURVE, hints.amplitude, SPLIT_CURVE.medium);
+      if (edgeShape === 'wave' || edgeShape === 'zigzag' || edgeShape === 'torn') {
+        raw.amplitude = pick(EDGE_AMPLITUDE, hints.amplitude, edgeShape === 'torn' ? EDGE_AMPLITUDE.small : EDGE_AMPLITUDE.medium);
+      }
+      const count = num(hints.count ?? hints.waves ?? hints.teeth ?? hints.spikes, 1, 40);
+      if (count !== undefined) raw.count = Math.round(count);
+      if (edgeShape === 'spikes') raw.length = spikeLength;
+      const stripes = hexList(hints.stripeColors);
+      if (stripes.length) raw.colors = stripes;
+      else if (secondaryColor && secondaryColor !== color && /(stripe|line|trim|piping|border|条|线|描边)/.test(desc)) raw.secondaryColor = secondaryColor;
+      break;
+    }
+    case 'side-stripes': {
+      const lineColors = hexList(hints.colors);
+      raw = {
+        ...base,
+        primitive: 'side-stripes',
+        count: num(hints.count, 1, 6) ?? (lineColors.length || 2),
+        width: pick(SIDE_STRIPE_WIDTH, hints.thickness ?? hints.width, SIDE_STRIPE_WIDTH.medium),
+        sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both',
+      };
+      if (['armpit', 'chest', 'waist'].includes(hints.startAt)) raw.startAt = hints.startAt;
+      if (lineColors.length) raw.colors = lineColors;
+      else if (secondaryColor && secondaryColor !== color) raw.secondaryColor = secondaryColor;
+      if (/(touching|adjacent|no gap|side by side|紧挨|相连)/.test(text)) raw.gap = 0;
+      break;
+    }
+    case 'symbol-row': {
+      const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
+      const spread = ROW_SPREAD[String(hints.spread || '').toLowerCase()];
+      raw = {
+        ...base,
+        primitive: 'symbol-row',
+        symbol: symbolFrom(hints.symbol, desc),
+        count: num(hints.count, 1, 16) ?? 5,
+        width: pick(SYMBOL_SIZE, hints.size, SYMBOL_SIZE.small),
+        y: num(hints.y, 0.05, 0.95) ?? ROW_Y[String(hints.position || '').toLowerCase()] ?? (rel ? (rel.y0 + rel.y1) / 2 : ROW_Y.chest),
+        xStart: spread ? spread[0] : rel ? Math.min(0.45, rel.x0 + 0.03) : ROW_SPREAD.medium[0],
+        xEnd: spread ? spread[1] : rel ? Math.max(0.55, rel.x1 - 0.03) : ROW_SPREAD.medium[1],
+      };
+      const symbolColors = hexList(hints.colors);
+      if (symbolColors.length >= 2) raw.colors = symbolColors;
+      const outlineColor = normalizeHexColor(hints.outlineColor) || (/(outline|border|stroke|描边)/.test(desc) ? secondaryColor || namedColorIn(desc) : undefined);
+      if (outlineColor && outlineColor !== color) raw.secondaryColor = outlineColor;
+      break;
+    }
     case 'side-symbols': {
       const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
-      const symbol = hints.symbol === 'bolt' || /(bolt|lightning|闪电)/.test(desc) ? 'bolt' : 'star';
+      const symbol = symbolFrom(hints.symbol, desc);
       const pos = String(hints.position || '').toLowerCase();
-      let count = num(hints.count, 1, 12) ?? (/(column|row|series|stack|一列|一排)/.test(desc) ? 5 : 1);
-      if (/(single|one |large|huge|partial|big|大)/.test(desc) && hints.count === undefined) count = 1;
+      let count = num(hints.count, 1, 16) ?? (symbol === 'triangle' ? 8 : /(column|row|series|stack|一列|一排)/.test(desc) ? 5 : 1);
+      if (symbol !== 'triangle' && /(single|one |large|huge|partial|big|大)/.test(desc) && hints.count === undefined) count = 1;
       const bigDefault = count === 1 && symbol === 'star' ? 'huge' : 'medium';
       raw = {
         ...base,
@@ -262,7 +434,10 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
         length: symbol === 'bolt' && count === 1 ? (/(full|shoulder|hem|整)/.test(`${pos} ${desc}`) ? 0.8 : 0.5) : /(full|整)/.test(pos) ? 0.7 : 0.5,
       };
       // A big star straddling the seam reads as "partial": centre it on the seam.
-      raw.x = count === 1 && symbol === 'star' ? 0.03 : 0.07;
+      // (Triangles always sit on the seam itself.)
+      if (symbol !== 'triangle') raw.x = count === 1 && symbol === 'star' ? 0.03 : 0.07;
+      const symbolColors = hexList(hints.colors);
+      if (symbolColors.length >= 2) raw.colors = symbolColors;
       const outlineColor = normalizeHexColor(hints.outlineColor)
         || (/(outline|border|stroke|描边)/.test(desc) ? secondaryColor || namedColorIn(desc) : undefined);
       if (outlineColor && outlineColor !== color) raw.secondaryColor = outlineColor;
@@ -287,15 +462,23 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
     }
     case 'halftone': {
       const uniform = String(hints.sizeChange || '').toLowerCase() === 'uniform';
+      const largestAt = String(hints.largestAt ?? hints.solidEdge ?? '').toLowerCase();
+      const hexDots = /(hex|honeycomb|蜂窝|六边)/.test(text);
       raw = {
         ...base,
         primitive: 'halftone',
-        dotShape: ['circle', 'diamond', 'square'].includes(hints.motif) ? hints.motif : motif || 'circle',
-        solidEdge: edge(hints.largestAt ?? hints.solidEdge, 'top'),
+        dotShape: ['circle', 'diamond', 'square', 'hexagon'].includes(hints.motif) ? hints.motif : motif || (hexDots ? 'hexagon' : 'circle'),
+        solidEdge: largestAt === 'sides' ? 'left' : edge(largestAt, 'top'),
         extent: typeof hints.coverage === 'number' ? num(hints.coverage, 0.1, 1) : pick(COVERAGE_EXTENT, hints.coverage, motif ? 1 : 0.45),
         columns: pick(DENSITY_COLUMNS, hints.density, motif ? DENSITY_COLUMNS.medium : DENSITY_COLUMNS.sparse),
         minDotScale: uniform ? 1 : 0.25,
       };
+      // Dots biggest along both side seams: two mirrored fields that meet in the middle.
+      if (largestAt === 'sides') {
+        raw.sides = 'both';
+        raw.extent = Math.min(0.5, raw.extent ?? 0.45);
+        raw.columns = Math.max(raw.columns, 16);
+      }
       break;
     }
     default:
@@ -314,7 +497,7 @@ function sameMotif(a: GraphicSpec, b: GraphicSpec) {
 }
 
 /** Side-seam graphics whose left/right copies the model may list separately. */
-const PAIRED_TYPES = new Set(['side-panel', 'side-symbols', 'slash-strokes']);
+const PAIRED_TYPES = new Set(['side-panel', 'side-symbols', 'slash-strokes', 'side-stripes']);
 
 /** Logos, crests, wordmarks and numbers are added by the user, never rebuilt as artwork. */
 const LOGO_LIKE = /(logo|crest|emblem|badge|wordmark|lettering|typography|team name|sponsor|number|徽标|队徽|标志|文字|号码)/i;
@@ -408,7 +591,7 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
     const view: AnyRecord = side === 'front' ? front : back;
     const elements: AnyRecord[] = normalizeSideElements(Array.isArray(view.elements) ? view.elements : [], view);
     elements.forEach((element, index) => {
-      const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId);
+      const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId, view);
       if (spec) specs.push(spec);
       else unresolved.push({
         side,
@@ -438,10 +621,15 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
         const sameDir = backSpec.from === spec.from && backSpec.to === spec.to;
         const mirrorDir = backSpec.from === flipped.from && backSpec.to === flipped.to;
         counterpart = sameDir ? 'same' : mirrorDir ? 'mirror' : 'mirror';
-      } else if (backSpec && spec.primitive === 'side-panel' && spec.sides !== 'both') {
+      } else if (backSpec && (spec.primitive === 'side-panel' || spec.primitive === 'side-stripes') && spec.sides !== 'both') {
         counterpart = backSpec.sides === spec.sides ? 'same' : 'mirror';
+      } else if (backSpec && spec.primitive === 'color-split' && (spec.solidEdge === 'left' || spec.solidEdge === 'right')) {
+        // Half-and-half bodies: trust which half the back view colors.
+        counterpart = backSpec.solidEdge === spec.solidEdge ? 'same' : 'mirror';
       } else {
-        const asymmetric = spec.primitive === 'sash' || (spec.primitive === 'side-panel' && spec.sides !== 'both');
+        const asymmetric = spec.primitive === 'sash'
+          || ((spec.primitive === 'side-panel' || spec.primitive === 'side-stripes') && spec.sides !== 'both')
+          || (spec.primitive === 'color-split' && (spec.solidEdge === 'left' || spec.solidEdge === 'right'));
         counterpart = asymmetric ? 'mirror' : 'same';
       }
       graphics.push({ ...spec, id: spec.id.replace('ref-front', 'ref'), counterpart });
@@ -452,3 +640,4 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
   backSpecs.forEach((spec, i) => { if (!usedBack.has(i)) graphics.push(spec); });
   return { colors, graphics, unresolved, notes };
 }
+

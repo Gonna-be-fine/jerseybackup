@@ -30,7 +30,7 @@ const PER_DESIGN = Number(process.env.PER_DESIGN || 1);
 const LIMIT = Number(process.env.LIMIT || 1000);
 const CONCURRENCY = Number(process.env.CONCURRENCY || 2);
 const DELAY_MS = Number(process.env.DELAY_MS || 0);
-const PROMPT_VERSION = 2; // bump when the vision prompt changes
+const PROMPT_VERSION = 3; // bump when the vision prompt changes
 const OUT = path.join('debug-ai-images', 'graphics-gaps', PROVIDER);
 const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
 
@@ -116,7 +116,7 @@ async function clusterGaps(gaps: Array<{ image: string; type: string; descriptio
   // Text-only grouping: the Zhipu chat model is enough here, no vision needed.
   const baseUrl = (process.env.ZHIPU_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '');
   const prompt = [
-    'Below are jersey graphic elements that a parametric graphics library could not express. Existing primitives: sash, pinstripes, side-panel, hem-band, chevron, shoulder-yoke, chest-band, gradient-fade, halftone.',
+    'Below are jersey graphic elements that a parametric graphics library could not express. Existing primitives: sash, pinstripes, side-panel, side-stripes, hem-band, chevron, shoulder-yoke, chest-band, color-split, gradient-fade, halftone, geometric-mosaic, slash-strokes, side-symbols, symbol-row.',
     'Group them into candidate NEW primitives (or "use image fallback" for one-off illustrations). For each group return: name (kebab-case), description, count, suggestedParameters (list), recommendation ("add-primitive" | "image-fallback" | "extend-existing:<primitive>"), exampleImages (up to 3).',
     'Return JSON only: {"groups":[{"name":"...","description":"...","count":3,"suggestedParameters":["..."],"recommendation":"add-primitive","exampleImages":["..."]}]}',
     'Elements:',

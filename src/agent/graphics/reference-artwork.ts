@@ -222,7 +222,8 @@ export function validGarmentBoxes(
 
 
 /** Placed garment structure, always rebuilt as vectors (never sent to the image model). */
-const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'custom-shape']);
+// color-split is a surface block (like a gradient): in image mode the photo already carries it.
+const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'side-stripes', 'symbol-row', 'custom-shape']);
 
 /**
  * Boxes to repaint when a side is inpainted: lettering/logos plus every

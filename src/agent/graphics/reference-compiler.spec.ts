@@ -191,4 +191,70 @@ describe('reference compiler', () => {
     });
     expect(flipped.graphics[0].counterpart).toBe('mirror');
   });
+
+  it('maps a two-tone body with a spiky edge to color-split, placed from its bbox', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        baseColor: '#FFFFFF',
+        garmentBox: [0.1, 0.1, 0.5, 0.7],
+        elements: [
+          { type: 'color-split', color: '#1D2A5C', description: 'navy lower body with white streaks shooting up into the white top', bbox: [0.1, 0.4, 0.5, 0.7],
+            hints: { solidColorSide: 'bottom', edge: 'spikes', spikeLength: 'long', count: 24 } },
+        ],
+      },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const split = compiled.graphics[0];
+    expect(split).toMatchObject({ primitive: 'color-split', solidEdge: 'bottom', edgeShape: 'spikes', count: 24, length: 0.3, counterpart: 'same' });
+    // bbox top at 50% of the body, base line lower because the bbox includes the spike tips.
+    expect(split.y).toBeGreaterThan(0.6);
+    expect(split.y).toBeLessThan(0.75);
+  });
+
+  it('maps wavy / torn / zigzag splits with edge stripes and infers the solid side', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#FFFFFF', elements: [
+        { type: 'color-split', color: '#111111', description: 'black upper body ending in a wavy edge with yellow and blue stripes', hints: { position: 0.4, stripeColors: ['#F2C94C', '#3FA7D6'], amplitude: 'small' } },
+        { type: 'shoulder-yoke', color: '#2E3F6E', description: 'darker shoulder block with a zigzag lower edge', hints: { depth: 'upper-chest' } },
+        { type: 'chest-band', color: '#F2C94C', description: 'rough yellow brush stroke band across the chest', hints: { position: 'chest', thickness: 'wide' } },
+        { type: 'chest-band', color: '#2E9E4A', description: 'group of thin chest stripes', hints: { count: 3, colors: ['#2E9E4A', '#F2C94C', '#2E9E4A'] } },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'color-split', solidEdge: 'top', y: 0.4, edgeShape: 'wave', amplitude: 0.018, colors: ['#F2C94C', '#3FA7D6'] });
+    expect(compiled.graphics[1]).toMatchObject({ primitive: 'shoulder-yoke', edgeShape: 'zigzag' });
+    expect(compiled.graphics[2]).toMatchObject({ primitive: 'chest-band', edgeShape: 'torn', curve: 0 });
+    expect(compiled.graphics[3]).toMatchObject({ primitive: 'chest-band', count: 3, colors: ['#2E9E4A', '#F2C94C', '#2E9E4A'] });
+  });
+
+  it('maps seam stripes, sawtooth teeth, hatch ornaments, star rows and honeycomb dots', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1E7B3A', elements: [
+        { type: 'side-stripes', color: '#C8102E', description: 'red white black racing stripes down each side', hints: { count: 3, colors: ['#C8102E', '#FFFFFF', '#111111'], thickness: 'thin' } },
+        { type: 'side-symbols', color: '#F2C94C', description: 'sawtooth teeth along both side seams', hints: { colors: ['#F2C94C', '#FFFFFF'] } },
+        { type: 'side-panel', color: '#FFFFFF', description: 'white side panel with orange diagonal hatch bars', hints: { ornamentColor: '#F26B1D' } },
+        { type: 'custom-shape', color: '#C8102E', description: 'a row of small red stars across the upper chest', hints: {} },
+        { type: 'halftone', color: '#111111', description: 'honeycomb dots biggest along the side seams', hints: { largestAt: 'sides', density: 'dense' } },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const [stripes, teeth, panel, row, dots] = compiled.graphics;
+    expect(stripes).toMatchObject({ primitive: 'side-stripes', count: 3, width: 0.008, sides: 'both', colors: ['#C8102E', '#FFFFFF', '#111111'] });
+    expect(teeth).toMatchObject({ primitive: 'side-symbols', symbol: 'triangle', count: 8, sides: 'both', colors: ['#F2C94C', '#FFFFFF'] });
+    expect(teeth.x).toBeUndefined();
+    expect(panel).toMatchObject({ primitive: 'side-panel', ornament: 'slash', ornamentColor: '#F26B1D' });
+    expect(row).toMatchObject({ primitive: 'symbol-row', symbol: 'star' });
+    expect(dots).toMatchObject({ primitive: 'halftone', dotShape: 'hexagon', solidEdge: 'left', sides: 'both' });
+  });
+
+  it('mirrors a left/right half split onto the back unless the back says otherwise', () => {
+    const half = { type: 'color-split', color: '#1E7B3A', description: 'left half green', hints: { solidColorSide: 'left', position: 0.5 } };
+    const frontOnly = compileReferenceAnalysis({ backVisible: false, front: { baseColor: '#111111', elements: [half] } });
+    expect(frontOnly.graphics[0]).toMatchObject({ primitive: 'color-split', solidEdge: 'left', x: 0.5, counterpart: 'mirror' });
+    const both = compileReferenceAnalysis({ backVisible: true, front: { baseColor: '#111111', elements: [half] }, back: { baseColor: '#111111', elements: [half] } });
+    expect(both.graphics[0].counterpart).toBe('same');
+  });
 });
