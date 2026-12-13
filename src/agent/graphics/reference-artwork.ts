@@ -62,9 +62,10 @@ export const GARMENT_PRINT_PROMPT =
   'the pattern fills 100% of the canvas edge to edge, every pixel is part of the print. ' +
   'Wherever the photo shows background, the collar or neck trim, armholes, sleeve trim, side seams or any object lying on the jersey, continue the surrounding pattern there instead. ' +
   'Do NOT draw the jersey outline, a silhouette, a neckline, armholes, trim, or any white, grey or empty background. ' +
+  'Side panels, stripes, bands, piping, collar and armhole trims are added separately as vectors: paint over them with the surrounding print as if they were not there. ' +
   'Keep every part of the print at the same position relative to the panel as in the photo, with the same shapes, angles, scale, line widths, density and colors. ' +
   'Remove wrinkles, folds, shadows, mesh texture, logos, numbers and text, and fill those areas with the surrounding pattern. Even flat lighting.';
-const GARMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, white background, grey background, empty background, isolated object, border, frame, split image, two panels, diptych, shorts, waistband, drawstring, hem band`;
+const GARMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, piping, side panel, ribbed collar, white background, grey background, empty background, isolated object, border, frame, split image, two panels, diptych, shorts, waistband, drawstring, hem band`;
 const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves`;
 
 /** The vision model's own description of this print, passed through as-is. */
@@ -186,6 +187,9 @@ export function validGarmentBoxes(
 const isApproximate = (element: Record<string, any>) =>
   ['approximate', 'poor', 'partial'].includes(String(element?.libraryFit || '').trim().toLowerCase());
 
+/** Placed garment structure, always rebuilt as vectors (never sent to the image model). */
+const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'custom-shape']);
+
 /**
  * Generic routing, the same for every reference image. A side whose print
  * the vector library can only approximate (or that contains complex artwork)
@@ -205,21 +209,33 @@ export function routeReferenceAnalysis(
     const view = out[side];
     if (!view || !Array.isArray(view.elements) || !view.elements.length) continue;
     const elements: Array<Record<string, any>> = view.elements;
-    const flagged = elements.filter((e) => String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e));
+    const isStructural = (e: Record<string, any>) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase());
+    // Only the surface print (textures, gradients, artwork) can go to the image
+    // path. Structural graphics (side panels, bands, sashes, trims...) always
+    // stay vector and are drawn above the image, so the image model must never
+    // be asked to draw them.
+    const printEls = elements.filter((e) => !isStructural(e));
+    const structuralEls = elements.filter(isStructural);
+    const flagged = printEls.filter((e) => String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e));
     if (!flagged.length) {
       routing[side] = { mode: 'vector' };
       continue;
     }
     if (boxes[side]) {
-      const colors = Array.from(new Set(elements.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])])
+      const colors = Array.from(new Set(printEls.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])])
         .filter((c) => typeof c === 'string' && c.startsWith('#'))));
       view.elements = [{
         type: 'complex-artwork',
-        color: elements[0]?.color,
-        description: elements.map((e) => `${e?.type || 'element'}: ${e?.description || ''}`.trim()).join('; '),
+        color: printEls[0]?.color,
+        description: printEls.map((e) => `${e?.type || 'element'}: ${e?.description || ''}`.trim()).join('; '),
         hints: { printKind: 'placement', colors, wholePrint: true },
-      }];
-      routing[side] = { mode: 'image', reason: flagged.map((e) => `${e?.type}${isApproximate(e) ? ' (approximate)' : ''}`), replacedElements: elements.length };
+      }, ...structuralEls];
+      routing[side] = {
+        mode: 'image',
+        reason: flagged.map((e) => `${e?.type}${isApproximate(e) ? ' (approximate)' : ''}`),
+        imageElements: printEls.length,
+        vectorElements: structuralEls.map((e) => e?.type),
+      };
     } else {
       view.elements = elements.map((e) => (isApproximate(e) && String(e?.type || '').toLowerCase() !== 'complex-artwork'
         ? { ...e, type: 'complex-artwork', description: `${e.type}: ${e.description || ''}`, hints: { ...(e.hints || {}), originalType: e.type } }

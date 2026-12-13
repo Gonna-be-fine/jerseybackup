@@ -131,14 +131,16 @@ describe('reference artwork planner', () => {
       ] },
     }, 1);
     expect(routed.routing.front.mode).toBe('image');
-    expect(routed.front.elements).toHaveLength(1);
-    expect(routed.front.elements[0].type).toBe('complex-artwork');
-    expect(routed.front.elements[0].description).toContain('circular ornaments');
+    // Print elements merge into one image; the side panel stays a vector.
+    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['complex-artwork', 'side-panel']);
+    expect(routed.front.elements[0].description).toContain('overlapping translucent diamonds');
+    expect(routed.front.elements[0].description).not.toContain('circular ornaments');
     expect(routed.front.elements[0].hints.colors).toEqual(expect.arrayContaining(['#4A7FA8', '#5B8DB8']));
+    expect(routed.routing.front.vectorElements).toEqual(['side-panel']);
     expect(routed.routing.back.mode).toBe('vector');
 
     const compiled = compileReferenceAnalysis(routed);
-    expect(compiled.graphics.every((g) => g.regionId === 'BACK_BODY')).toBe(true); // no front vectors left
+    expect(compiled.graphics.filter((g) => g.regionId === 'FRONT_BODY').map((g) => g.primitive)).toEqual(['side-panel']);
     const jobs = planReferenceArtwork(compiled, routed);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ side: 'front', cropSource: 'garment' });
