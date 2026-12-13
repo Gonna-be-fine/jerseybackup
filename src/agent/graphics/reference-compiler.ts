@@ -50,6 +50,11 @@ function looksLikeSideSymbol(element: AnyRecord): boolean {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
   return /(star|bolt|lightning|星|闪电)/.test(text) && /(side|flank|seam|rib|panel|侧)/.test(text);
 }
+
+function looksLikeCurvedFlank(element: AnyRecord): boolean {
+  const text = `${element.description || ''}`.toLowerCase();
+  return /(curv|arc|swoosh|sweep|弧|曲)/.test(text) && /(flank|side|seam|armpit to|侧)/.test(text);
+}
 const SLASH_WIDTH: Record<string, number> = { thin: 0.018, medium: 0.03, thick: 0.05 };
 const BAND_HEIGHT: Record<string, number> = { thin: 0.03, narrow: 0.03, medium: 0.045, wide: 0.07 };
 const MOSAIC_COLUMNS = { large: 5, medium: 7, small: 10 } as const;
@@ -99,6 +104,9 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
   if (type === 'custom-shape' && looksLikeChestBand(element)) type = 'chest-band';
   const sideSymbol = looksLikeSideSymbol(element);
   if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
+  // Curved stripes/swooshes running down the flanks are curved side panels.
+  const curvedFlank = ['chevron', 'custom-shape', 'sash'].includes(type) && looksLikeCurvedFlank(element);
+  if (curvedFlank) type = 'side-panel';
   const text = `${element.description || ''}`.toLowerCase();
 
   const base = { id, regionId, color, opacity: 1, counterpart: 'none' as const };
@@ -112,8 +120,20 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       break;
     case 'side-panel': {
       const panelColors = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
-      raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
+      raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, curvedFlank ? SIDE_PANEL_WIDTH.narrow : SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
       if (panelColors.length >= 2) raw.colors = panelColors.slice(0, 5);
+      const shapeHint = String(hints.shape || hints.panelShape || '').toLowerCase();
+      const panelShape = ['straight', 'bow', 'flare', 'crescent', 'hourglass'].includes(shapeHint)
+        ? shapeHint
+        : /(hourglass|pinch|waist-in|收腰)/.test(text) ? 'hourglass'
+          : /(curv|arc|swoosh|sweep|wrap|bend|crescent|弧|曲)/.test(text)
+            ? (/(toward(s)? the armpit|from the armpit|wide at the top|narrow(s|ing)? toward|crescent|上宽)/.test(text) ? 'crescent'
+              : /(lower|hem|bottom|widen|flare|下摆|变宽)/.test(text) ? 'flare' : 'bow')
+            : undefined;
+      if (panelShape && panelShape !== 'straight') raw.panelShape = panelShape;
+      const piping = num(hints.pipingCount, 0, 2);
+      if (piping !== undefined) raw.accentLines = Math.round(piping);
+      else if (/(double|two|twin|pair of) (thin )?(piping|lines|stripes)|双线|两条/.test(text)) raw.accentLines = 2;
       const edgeColor = normalizeHexColor(hints.edgeColor) || normalizeHexColor(hints.trimColor)
         || (/(edge|border|piping|trim|outline|滚边|描边|细边)/.test(text) ? secondaryColor : undefined);
       if (edgeColor && edgeColor !== color) raw.secondaryColor = edgeColor;

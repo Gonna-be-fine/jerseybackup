@@ -272,6 +272,36 @@ describe('garment graphics (basketball template)', () => {
     expect(svg).toContain('fill-opacity=');
   });
 
+  it('curves the side-panel inner edge (bow, flare, hourglass) with piping that follows it', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const innerXAt = (polys: Array<{ role: string; points: Array<{ x: number; y: number }> }>, y: number) => {
+      const panel = polys.find((p) => p.role === 'left-panel')!;
+      // Rightmost x of the left panel near height y = its inner edge.
+      const near = panel.points.filter((p) => Math.abs(p.y - y) < 0.06);
+      return Math.max(...near.map((p) => p.x));
+    };
+    const straight = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.06 }), shape);
+    const bow = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.06, panelShape: 'bow' }), shape);
+    const flare = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.05, panelShape: 'flare' }), shape);
+    const hour = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.08, panelShape: 'hourglass' }), shape);
+    const mid = (shape.armpitY + 1) / 2;
+    expect(innerXAt(bow, mid)).toBeGreaterThan(innerXAt(straight, mid) + 0.03);
+    expect(innerXAt(hour, mid)).toBeLessThan(innerXAt(straight, mid) + 0.02);
+    // Flare: narrow under the armpit, much wider at the hem.
+    const fl = flare.find((p) => p.role === 'left-panel')!;
+    const top = fl.points.filter((p) => p.y < shape.armpitY + 0.08);
+    const hem = fl.points.filter((p) => p.y > 0.9);
+    expect(Math.max(...hem.map((p) => p.x)) - Math.max(...top.map((p) => p.x))).toBeGreaterThan(0.03);
+    // Crescent: the opposite, wide under the armpit and narrow at the hem.
+    const cr = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.14, panelShape: 'crescent' }), shape).find((p) => p.role === 'left-panel')!;
+    expect(Math.max(...cr.points.filter((p) => p.y < shape.armpitY + 0.08).map((p) => p.x)))
+      .toBeGreaterThan(Math.max(...cr.points.filter((p) => p.y > 0.9).map((p) => p.x)) + 0.05);
+    [bow, flare, hour].forEach((ps) => ps.forEach((p) => expect(p.points.length).toBeLessThanOrEqual(32)));
+    // Double piping follows the curve.
+    const piped = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', width: 0.06, panelShape: 'bow', secondaryColor: '#FFFFFF', accentLines: 2 }), shape);
+    expect(piped.map((p) => p.role)).toEqual(['left-panel', 'left-panel-edge', 'left-panel-edge-2']);
+  });
+
   it('adds a column of medallion ornaments inside side panels', async () => {
     const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
     const polys = buildGraphicPolygons(spec({ primitive: 'side-panel', color: '#0B0F14', width: 0.12, ornament: 'medallion', ornamentColor: '#7FE0D8', ornamentCount: 6 }), shape);

@@ -66,6 +66,14 @@ const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] 
     colors: { FRONT_BODY: '#0F2A1D', BACK_BODY: '#0F2A1D', LEFT_SLEEVE: '#FFFFFF', RIGHT_SLEEVE: '#FFFFFF', COLLAR: '#FFFFFF' },
     graphics: [{ id: 'hex', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#1E7B3A', tileShape: 'hexagon', columns: 9, overlap: 0, sizeJitter: 0, minOpacity: 0.5, colors: ['#145A2B', '#1E7B3A'], counterpart: 'same' }],
   },
+  // Curved side panels: Rockets-style swoosh stripes and a flared panel with double piping.
+  'side-panel-curved': {
+    colors: { FRONT_BODY: '#C8102E', BACK_BODY: '#C8102E', LEFT_SLEEVE: '#1A237E', RIGHT_SLEEVE: '#1A237E', COLLAR: '#1A237E' },
+    graphics: [
+      { id: 'flare', primitive: 'side-panel', regionId: 'FRONT_BODY', color: '#1A237E', width: 0.05, panelShape: 'flare', secondaryColor: '#FFFFFF', accentLines: 2, counterpart: 'same' },
+      { id: 'swoosh', primitive: 'side-panel', regionId: 'FRONT_BODY', color: '#FFFFFF', width: 0.035, panelShape: 'bow', curve: 0.1, startAt: 'chest', opacity: 0.9, counterpart: 'same' },
+    ],
+  },
   'mosaic-shard': {
     colors: { FRONT_BODY: '#1A1A2E', BACK_BODY: '#1A1A2E', LEFT_SLEEVE: '#E94560', RIGHT_SLEEVE: '#E94560', COLLAR: '#E94560' },
     graphics: [{ id: 'shard', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#E94560', tileShape: 'shard', columns: 6, overlap: 0.3, sizeJitter: 0.5, minOpacity: 0.25, colors: ['#E94560', '#533483', '#0F3460'], solidEdge: 'left', extent: 1, counterpart: 'mirror' }],

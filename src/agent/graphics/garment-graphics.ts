@@ -105,7 +105,7 @@ export const GraphicSpecSchema = z.object({
     .describe('shoulder-yoke lower edge height, fraction of region height (default just below the armpit).'),
   edgeShape: z.enum(['flat', 'arc', 'v']).optional().describe('shoulder-yoke lower edge shape (default arc).'),
   curve: z.number().min(-0.3).max(0.3).optional()
-    .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up).'),
+    .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up). side-panel: bend of the inner edge at mid height (fraction of region width; >0 bulges toward the centre, <0 pinches).'),
   // gradient fade / halftone
   solidEdge: z.enum(['bottom', 'top', 'left', 'right']).optional()
     .describe('gradient-fade / halftone: edge where the color is strongest (default bottom).'),
@@ -123,6 +123,8 @@ export const GraphicSpecSchema = z.object({
     .describe('halftone size of the smallest dots relative to the largest (default 0.15; 1 = uniform repeat).'),
   edgeWidth: z.number().min(0.004).max(0.05).optional()
     .describe('side-panel: thickness of the inner edge piping in secondaryColor (default 0.012).'),
+  panelShape: z.enum(['straight', 'bow', 'flare', 'crescent', 'hourglass']).optional()
+    .describe('side-panel inner edge: straight (default), bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist. curve overrides the bend amount.'),
   dotSize: z.number().min(0.01).max(0.1).optional()
     .describe('halftone largest dot diameter, fraction of region width (default fills ~90% of the grid cell).'),
   // geometric mosaic
@@ -460,12 +462,25 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
       : shape.armpitY - 0.015;
   const wTop = spec.width ?? 0.14;
   const taper = spec.taper ?? 0;
-  const wBottom = Math.max(0.01, wTop * (1 + taper));
+  const panelShape = spec.panelShape || 'straight';
+  // flare = narrow at the armpit, curving wider toward the hem (default 2.2x).
+  const effectiveTaper = spec.taper !== undefined ? taper : panelShape === 'flare' ? 1.2 : panelShape === 'crescent' ? -0.75 : taper;
+  const wBottom = Math.max(0.01, wTop * (1 + effectiveTaper));
   const angled = spec.cut === 'angled';
-  const steps = 10;
+  // Curved edges need more samples; keep each polygon within 32 points.
+  const steps = panelShape === 'straight' ? 10 : 14;
   const ys: number[] = [];
   for (let i = 0; i <= steps; i += 1) ys.push(y0 + ((1.02 - y0) * i) / steps);
-  const widthAt = (y: number) => wTop + (wBottom - wTop) * ((y - y0) / (1.02 - y0));
+  // Bow / hourglass: the inner edge bends by `curve` (fraction of region width)
+  // at mid height; positive bulges toward the centre, negative pinches in.
+  const bend = spec.curve ?? (panelShape === 'bow' ? 0.06 : panelShape === 'crescent' ? 0.03 : panelShape === 'hourglass' ? -0.035 : 0);
+  const widthAt = (y: number) => {
+    const t = Math.max(0, Math.min(1, (y - y0) / (1.02 - y0)));
+    // flare widens late (ease-in), crescent narrows early (ease-out).
+    const along = panelShape === 'flare' ? t * t : panelShape === 'crescent' ? 1 - (1 - t) * (1 - t) : t;
+    const w = wTop + (wBottom - wTop) * along + bend * Math.sin(Math.PI * t);
+    return Math.max(0.006, Math.min(0.45, w));
+  };
   // Angled cut: the inner edge starts lower, giving a sharp diagonal top.
   const innerStartY = angled ? Math.min(0.95, y0 + 0.12) : y0;
   // Above the armpit the outline curves inward (armhole). Measuring the panel
@@ -527,7 +542,15 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
     if (edgeLines < 1) return panels;
     const a = innerEdge(side, 0);
     const b = innerEdge(side, edgeThickness).reverse();
-    return [...panels, { points: [...a, ...b], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge` }];
+    const lines: GraphicPolygon[] = [{ points: [...a, ...b], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge` }];
+    if (edgeLines >= 2) {
+      // A second parallel piping line inside the body, following the same curve.
+      const gap = edgeThickness * 1.6;
+      const c = innerEdge(side, edgeThickness + gap);
+      const d = innerEdge(side, edgeThickness * 2 + gap).reverse();
+      lines.push({ points: [...c, ...d], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge-2` });
+    }
+    return [...panels, ...lines];
   };
 
   const sides = spec.sides || 'both';

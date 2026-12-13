@@ -64,6 +64,24 @@ describe('reference compiler', () => {
     expect(compiled.graphics[1]).toMatchObject({ width: 0.08, colors: ['#F5A623', '#1E5AA8', '#D0021B'] });
   });
 
+  it('maps curved flank stripes and curved side panels to panelShape', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#D32F2F', elements: [
+        { type: 'chevron', color: '#FFFFFF', description: 'Curved sweeping white accent stripes on the flanks.', hints: { position: 'mid', direction: 'up', count: 2 } },
+        { type: 'side-panel', color: '#1A237E', description: 'Curved side panel wrapping around the lower flanks', hints: { width: 'wide', pipingCount: 2, edgeColor: '#FFFFFF' } },
+        { type: 'side-panel', color: '#0B1D3A', description: 'Side panel', hints: { shape: 'hourglass' } },
+        { type: 'side-panel', color: '#84F706', description: 'Curved lime green side panels sweeping up towards the armpits.', hints: { width: 'wide' } },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const [stripe, curved, hour, crescent] = compiled.graphics;
+    expect(crescent).toMatchObject({ panelShape: 'crescent', width: 0.13 });
+    expect(stripe).toMatchObject({ primitive: 'side-panel', panelShape: 'bow', width: 0.05, color: '#FFFFFF' });
+    expect(curved).toMatchObject({ primitive: 'side-panel', panelShape: 'flare', width: 0.13, accentLines: 2, secondaryColor: '#FFFFFF' });
+    expect(hour).toMatchObject({ panelShape: 'hourglass' });
+  });
+
   it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
     const compiled = compileReferenceAnalysis({
       backVisible: false,
