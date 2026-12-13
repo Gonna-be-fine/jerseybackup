@@ -44,9 +44,8 @@ describe('reference artwork planner', () => {
         front: { garmentBox: garments.front, elements: [{ type: 'complex-artwork', description, hints: { printKind, bbox: [0.1, 0.3, 0.3, 0.5] } }] },
         back: { garmentBox: garments.back, elements: [{ type: 'complex-artwork', description, hints: { printKind } }] },
       });
-      // A matching all-over texture is generated once and reused on the back.
-      expect(jobs).toHaveLength(printKind === 'repeat' ? 1 : 2);
-      if (printKind === 'repeat') expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
+      // Front and back are always generated separately.
+      expect(jobs).toHaveLength(2);
       for (const job of jobs) {
         expect(job.cropSource).toBe('garment');
         expect(job.prompt.startsWith(GARMENT_PRINT_PROMPT)).toBe(true);

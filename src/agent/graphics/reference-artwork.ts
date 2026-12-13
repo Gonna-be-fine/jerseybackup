@@ -325,9 +325,9 @@ export function planReferenceArtwork(
     const view = (analysis?.[item.side] || {}) as Record<string, any>;
     const fullGarmentBox = garmentBoxes[item.side];
 
-    // A matching all-over (repeat) texture on the other side reuses the same
-    // generated image: one image-model call instead of two.
-    if (process.env.REFERENCE_ARTWORK_SHARE !== '0') {
+    // Front and back are generated separately by default: even "the same"
+    // texture usually differs in scale/placement. REFERENCE_ARTWORK_SHARE=1 opts in.
+    if (process.env.REFERENCE_ARTWORK_SHARE === '1') {
       const twin = jobs.find((j) => j.printKind === 'repeat' && printKind === 'repeat' && j.side !== item.side && similar(j.description, item.description));
       if (twin) {
         if (!twin.regionIds.includes(regionId)) twin.regionIds.push(regionId);
