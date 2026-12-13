@@ -8,6 +8,7 @@ import {
   clipToUnitSquare,
   coverageOfRect,
   GraphicSpecSchema,
+  mirrorGraphicSpec,
   type GraphicSpec,
 } from './garment-graphics';
 import { GarmentGraphicsService } from './garment-graphics.service';
@@ -30,6 +31,35 @@ describe('garment graphics (basketball template)', () => {
     expect(shape.anchors['right-shoulder'].x).toBeGreaterThan(0.65);
     expect(shape.anchors['center-neck'].y).toBeGreaterThan(0.1);
     expect(shape.anchors['left-hem'].y).toBeGreaterThan(0.97);
+  });
+
+  it('curves a sash into an arc, keeps it inside the garment, and accent lines follow it', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const straight = buildGraphicPolygons(spec({ primitive: 'sash', from: 'left-shoulder', to: 'right-hem', width: 0.1 }), shape);
+    const sag = buildGraphicPolygons(spec({ primitive: 'sash', from: 'left-shoulder', to: 'right-hem', width: 0.1, curve: 0.18, secondaryColor: '#FFFFFF', accentLines: 2 }), shape);
+    const bulge = buildGraphicPolygons(spec({ primitive: 'sash', from: 'left-shoulder', to: 'right-hem', width: 0.1, curve: -0.18 }), shape);
+    expect(sag.map((p) => p.role)).toEqual(['band', 'accent-line', 'accent-line']);
+    [sag, bulge].forEach((ps) => ps.forEach((p) => {
+      expect(inUnit(p.points)).toBe(true);
+      expect(p.points.length).toBeLessThanOrEqual(32);
+    }));
+    // Band centre near x = 0.5: a sagging arc sits lower than the straight chord, a bulging one higher.
+    const from = shape.anchors['left-shoulder'];
+    const to = shape.anchors['right-hem'];
+    const chordY = from.y + ((to.y - from.y) * (0.5 - from.x)) / (to.x - from.x);
+    const yAtCentre = (ps: typeof sag) => {
+      const pts = ps[0].points.filter((p) => Math.abs(p.x - 0.5) < 0.12);
+      return pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    };
+    expect(straight[0].points.length).toBeGreaterThanOrEqual(4);
+    expect(yAtCentre(sag)).toBeGreaterThan(chordY + 0.05);
+    expect(yAtCentre(bulge)).toBeLessThan(chordY - 0.05);
+    // The arc still passes near its anchors.
+    const near = (pt: { x: number; y: number }) => sag[0].points.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 0.12);
+    expect(near(shape.anchors['right-hem'])).toBe(true);
+    // Mirroring keeps the sag (image-space sign).
+    const mirrored = buildGraphicPolygons(mirrorGraphicSpec(spec({ primitive: 'sash', from: 'left-shoulder', to: 'right-hem', width: 0.1, curve: 0.18 })), shape);
+    expect(Math.abs(yAtCentre(mirrored) - yAtCentre(sag))).toBeLessThan(0.03);
   });
 
   it('builds a diagonal sash through its anchors, with accent lines', async () => {

@@ -105,7 +105,7 @@ export const GraphicSpecSchema = z.object({
     .describe('shoulder-yoke lower edge height, fraction of region height (default just below the armpit).'),
   edgeShape: z.enum(['flat', 'arc', 'v']).optional().describe('shoulder-yoke lower edge shape (default arc).'),
   curve: z.number().min(-0.3).max(0.3).optional()
-    .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up). side-panel: bend of the inner edge at mid height (fraction of region width; >0 bulges toward the centre, <0 pinches).'),
+    .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up). side-panel: bend of the inner edge at mid height (fraction of region width; >0 bulges toward the centre, <0 pinches). sash: bow of the band between its anchors (0.05-0.25; >0 the arc sags toward the hem, <0 it bulges toward the shoulders; 0 = straight).'),
   // gradient fade / halftone
   solidEdge: z.enum(['bottom', 'top', 'left', 'right']).optional()
     .describe('gradient-fade / halftone: edge where the color is strongest (default bottom).'),
@@ -391,6 +391,7 @@ function band(a: V, b: V, halfA: number, halfB: number): V[] {
 // ---------------------------------------------------------------------------
 
 function buildSash(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  if (spec.curve) return buildCurvedSash(spec, shape);
   const from = shape.anchors[spec.from || 'left-shoulder'];
   const to = shape.anchors[spec.to || 'right-hem'];
   const a = toPx(shape, from);
@@ -426,6 +427,76 @@ function buildSash(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
       const e = add(end, mul(n, side * offsetAt(tEnd)));
       polygons.push({
         points: band(s, e, thickness / 2, thickness / 2).map((p) => fromPx(shape, p)),
+        fill: spec.secondaryColor || spec.color,
+        role: 'accent-line',
+      });
+    }
+  }
+  return polygons;
+}
+
+/** Samples per edge of a curved band; 2 x 13 points stays under the 32-point limit after clipping. */
+const CURVED_BAND_SAMPLES = 13;
+
+/**
+ * Curved sash: the centre line is a quadratic curve between the two anchors,
+ * bowed by `curve` (fraction of region width). curve > 0 bulges toward the
+ * hem (the arc sags), curve < 0 bulges toward the shoulders. The sign is
+ * defined in image space, so a mirrored counterpart keeps the same sign.
+ * Ends are extended along the curve tangents so the band runs edge to edge.
+ */
+function buildCurvedSash(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const a = toPx(shape, shape.anchors[spec.from || 'left-shoulder']);
+  const b = toPx(shape, shape.anchors[spec.to || 'right-hem']);
+  const chord = sub(b, a);
+  const length = len(chord) || 1;
+  let n = unit({ x: -chord.y, y: chord.x });
+  if (n.y < 0 || (Math.abs(n.y) < 1e-6 && n.x < 0)) n = mul(n, -1);
+  // The control point sits at twice the wanted mid-curve offset.
+  const control = add(mul(add(a, b), 0.5), mul(n, 2 * (spec.curve ?? 0) * shape.width));
+  const ext = Math.max(length * 0.35, shape.width * 0.35);
+  const start = sub(a, mul(unit(sub(control, a)), ext));
+  const end = add(b, mul(unit(sub(b, control)), ext));
+  // Total parameter range: extension segment + quadratic + extension segment.
+  const point = (u: number): V => {
+    if (u < 0) return add(a, mul(sub(start, a), -u));
+    if (u > 1) return add(b, mul(sub(end, b), u - 1));
+    const v = 1 - u;
+    return add(add(mul(a, v * v), mul(control, 2 * u * v)), mul(b, u * u));
+  };
+  const tangent = (u: number): V => {
+    if (u < 0) return unit(sub(a, start));
+    if (u > 1) return unit(sub(end, b));
+    return unit(add(mul(sub(control, a), 2 * (1 - u)), mul(sub(b, control), 2 * u)));
+  };
+  const us: number[] = [-1];
+  for (let i = 0; i < CURVED_BAND_SAMPLES - 2; i += 1) us.push(i / (CURVED_BAND_SAMPLES - 3));
+  us.push(2);
+  const half = ((spec.width ?? 0.16) * shape.width) / 2;
+  const taper = spec.taper ?? 0;
+  const halfAt = (u: number) => Math.max(0, half * (1 - taper * Math.max(0, Math.min(1, u))));
+  const ribbon = (offset: (u: number) => number, halfWidth: (u: number) => number): Point[] => {
+    const left: V[] = [];
+    const right: V[] = [];
+    for (const u of us) {
+      const p = point(u);
+      const t = tangent(u);
+      const normal = { x: -t.y, y: t.x };
+      const c = add(p, mul(normal, offset(u)));
+      left.push(add(c, mul(normal, halfWidth(u))));
+      right.push(sub(c, mul(normal, halfWidth(u))));
+    }
+    return [...left, ...right.reverse()].map((p) => fromPx(shape, p));
+  };
+
+  const polygons: GraphicPolygon[] = [{ points: ribbon(() => 0, halfAt), fill: spec.color, role: 'band' }];
+  const lines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
+  if (lines > 0) {
+    const thickness = Math.max(shape.width * 0.006, half * 0.12);
+    const gap = Math.max(shape.width * 0.008, half * 0.3);
+    for (const side of lines === 1 ? [1] : [1, -1]) {
+      polygons.push({
+        points: ribbon((u) => side * (halfAt(u) + gap + thickness / 2), () => thickness / 2),
         fill: spec.secondaryColor || spec.color,
         role: 'accent-line',
       });
@@ -1283,6 +1354,7 @@ function pointInPolygon(x: number, y: number, polygon: Point[]): boolean {
   }
   return inside;
 }
+
 
 
 

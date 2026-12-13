@@ -55,6 +55,16 @@ function looksLikeCurvedFlank(element: AnyRecord): boolean {
   const text = `${element.description || ''}`.toLowerCase();
   return /(curv|arc|swoosh|sweep|弧|曲)/.test(text) && /(flank|side|seam|armpit to|侧)/.test(text);
 }
+
+function looksLikeCurvedSash(element: AnyRecord): boolean {
+  const text = `${element.description || ''}`.toLowerCase();
+  if (/(horizontal|across the (upper )?chest|chest band|横)/.test(text)) return false;
+  const crosses = /(left|right)[^.;]*\b(to|toward|towards|down to)\b[^.;]*(left|right|cent(er|re))/.exec(text);
+  const crossesSides = crosses ? crosses[1] !== crosses[3] : false;
+  return /(curv|swoosh|swoop|sweep|\barc\b|弧|曲)/.test(text)
+    && /(band|stripe|ribbon|sash|swoosh|条|带)/.test(text)
+    && (crossesSides || /(across the body|diagonal|穿过|斜)/.test(text));
+}
 const SLASH_WIDTH: Record<string, number> = { thin: 0.018, medium: 0.03, thick: 0.05 };
 const BAND_HEIGHT: Record<string, number> = { thin: 0.03, narrow: 0.03, medium: 0.045, wide: 0.07 };
 const MOSAIC_COLUMNS = { large: 5, medium: 7, small: 10 } as const;
@@ -66,6 +76,8 @@ const MOSAIC_OPACITY = { opaque: 1, translucent: 0.4, 'very-translucent': 0.2 } 
 const SIDE_PANEL_WIDTH = { narrow: 0.05, medium: 0.08, wide: 0.13 } as const;
 /** shoulder-yoke lower edge, fraction of region height. */
 const YOKE_DEPTH = { shoulder: 0.12, 'upper-chest': 0.22, chest: 0.32, armpit: 0.4 } as const;
+/** sash bow, fraction of region width at mid-curve. */
+const SASH_CURVE = { none: 0, slight: 0.06, medium: 0.12, strong: 0.2 } as const;
 
 function looksLikeChestBand(element: AnyRecord): boolean {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
@@ -104,17 +116,30 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
   if (type === 'custom-shape' && looksLikeChestBand(element)) type = 'chest-band';
   const sideSymbol = looksLikeSideSymbol(element);
   if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
-  // Curved stripes/swooshes running down the flanks are curved side panels.
-  const curvedFlank = ['chevron', 'custom-shape', 'sash'].includes(type) && looksLikeCurvedFlank(element);
+  // A curved band crossing the body (shoulder/armpit to hem) is a curved sash;
+  // curved stripes/swooshes running down the flanks are curved side panels.
+  const curvedSash = ['custom-shape', 'chevron', 'chest-band'].includes(type) && looksLikeCurvedSash(element);
+  if (curvedSash) type = 'sash';
+  const curvedFlank = !curvedSash && ['chevron', 'custom-shape'].includes(type) && looksLikeCurvedFlank(element);
   if (curvedFlank) type = 'side-panel';
   const text = `${element.description || ''}`.toLowerCase();
 
   const base = { id, regionId, color, opacity: 1, counterpart: 'none' as const };
   let raw: AnyRecord | null = null;
   switch (type) {
-    case 'sash':
+    case 'sash': {
       raw = { ...base, primitive: 'sash', from: anchor(hints.from, 'left-shoulder'), to: anchor(hints.to, 'right-hem'), width: pick(WIDTH, hints.width, WIDTH.medium) };
+      const bendHint = String(hints.curve || '').toLowerCase();
+      const curved = bendHint in SASH_CURVE ? bendHint !== 'none' : /(curv|arc|swoosh|swoop|sweep|wave|crescent|弧|曲)/.test(text);
+      if (curved) {
+        const amount = pick(SASH_CURVE, bendHint, SASH_CURVE.medium);
+        const up = String(hints.bulge || '').toLowerCase() === 'up' || /(bulg\w* (up|toward the shoulder)|arch(ed|es)? up|拱起)/.test(text);
+        if (amount) raw.curve = up ? -amount : amount;
+      }
+      const accent = num(hints.accentLines, 0, 2);
+      if (accent) raw.accentLines = Math.round(accent);
       break;
+    }
     case 'pinstripes':
       raw = { ...base, primitive: 'pinstripes', count: num(hints.count, 1, 16) ?? 9, angle: num(hints.angle, -40, 40) ?? 0 };
       break;

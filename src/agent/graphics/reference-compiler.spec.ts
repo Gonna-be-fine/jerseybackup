@@ -82,6 +82,22 @@ describe('reference compiler', () => {
     expect(hour).toMatchObject({ panelShape: 'hourglass' });
   });
 
+  it('maps curved bands across the body to a curved sash', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#C8102E', elements: [
+        { type: 'sash', color: '#FFFFFF', description: 'White band', hints: { from: 'left-shoulder', to: 'center-hem', curve: 'strong', bulge: 'down', accentLines: 1 } },
+        { type: 'custom-shape', color: '#1A237E', description: 'Curved navy swoosh band sweeping from the right armpit to the left hem', hints: {} },
+        { type: 'sash', color: '#111111', description: 'Straight black diagonal band', hints: {} },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const [white, navy, black] = compiled.graphics;
+    expect(white).toMatchObject({ primitive: 'sash', to: 'center-hem', curve: 0.2, accentLines: 1 });
+    expect(navy).toMatchObject({ primitive: 'sash', curve: 0.12 });
+    expect(black.curve).toBeUndefined();
+  });
+
   it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
     const compiled = compileReferenceAnalysis({
       backVisible: false,

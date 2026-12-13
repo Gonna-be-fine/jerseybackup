@@ -67,6 +67,14 @@ const SAMPLES: Record<string, { colors: Record<string, string>; graphics: any[] 
     graphics: [{ id: 'hex', primitive: 'geometric-mosaic', regionId: 'FRONT_BODY', color: '#1E7B3A', tileShape: 'hexagon', columns: 9, overlap: 0, sizeJitter: 0, minOpacity: 0.5, colors: ['#145A2B', '#1E7B3A'], counterpart: 'same' }],
   },
   // Curved side panels: Rockets-style swoosh stripes and a flared panel with double piping.
+  // Curved sashes: a sagging white swoosh with navy accent line and a bulging blade.
+  'sash-curved': {
+    colors: { FRONT_BODY: '#C8102E', BACK_BODY: '#C8102E', LEFT_SLEEVE: '#1A237E', RIGHT_SLEEVE: '#1A237E', COLLAR: '#1A237E' },
+    graphics: [
+      { id: 'swoosh', primitive: 'sash', regionId: 'FRONT_BODY', color: '#FFFFFF', from: 'left-shoulder', to: 'right-hem', width: 0.09, curve: 0.18, secondaryColor: '#1A237E', accentLines: 1, counterpart: 'mirror' },
+      { id: 'blade', primitive: 'sash', regionId: 'FRONT_BODY', color: '#1A237E', from: 'right-armpit', to: 'left-hem', width: 0.05, taper: 0.6, curve: -0.1, counterpart: 'mirror' },
+    ],
+  },
   'side-panel-curved': {
     colors: { FRONT_BODY: '#C8102E', BACK_BODY: '#C8102E', LEFT_SLEEVE: '#1A237E', RIGHT_SLEEVE: '#1A237E', COLLAR: '#1A237E' },
     graphics: [
