@@ -1,5 +1,5 @@
 import type { CompiledReference } from './reference-compiler';
-import { normalizeSideElements } from './reference-compiler';
+import { isLogoElement, normalizeSideElements } from './reference-compiler';
 import type { NormalizedBox } from '../../image-generation/image-edit.types';
 
 /**
@@ -216,6 +216,14 @@ export function validGarmentBoxes(
 const isApproximate = (element: Record<string, any>) =>
   ['approximate', 'poor', 'partial'].includes(String(element?.libraryFit || '').trim().toLowerCase());
 
+const SUBTLE = /(subtle|faint|barely|low[- ]contrast|slight texture|hint of|微妙|隐约|暗纹)/i;
+const SIGNIFICANT = /(illustration|mascot|logo|camo|camouflage|marble|floral|damask|baroque|paisley|burst|radial|animal|portrait|scene|graphic|迷彩|大理石|花纹|插画)/i;
+/** A low-contrast background texture (not a real print element). */
+export function isSubtleTexture(element: Record<string, any>): boolean {
+  const text = `${element?.description || ''}`;
+  return SUBTLE.test(text) && !SIGNIFICANT.test(text);
+}
+
 /** Placed garment structure, always rebuilt as vectors (never sent to the image model). */
 const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'custom-shape']);
 
@@ -237,8 +245,27 @@ export function routeReferenceAnalysis(
   for (const side of ['front', 'back'] as const) {
     const view = out[side];
     if (!view || !Array.isArray(view.elements) || !view.elements.length) continue;
+    // Logos/crests the model listed as elements: mask their boxes too, so the
+    // fabric pre-processing never keeps or mirrors them.
+    const logoBoxes = view.elements.filter(isLogoElement).map((e: Record<string, any>) => e?.bbox ?? e?.hints?.bbox).filter(Boolean);
+    if (logoBoxes.length) view.textBoxes = [...(Array.isArray(view.textBoxes) ? view.textBoxes : []), ...logoBoxes];
     // Drop logos/text, fix colors, merge left/right copies (same rules as the compiler).
     view.elements = normalizeSideElements(view.elements, view);
+    // A faint, low-contrast texture is not worth a whole generated image (it
+    // would also drag every exact vector element into the image): thin lines
+    // become low-key pinstripes, anything else is dropped.
+    const subtleDropped: string[] = [];
+    view.elements = view.elements.flatMap((e: Record<string, any>) => {
+      const flaggedEl = String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e);
+      if (!flaggedEl || !isSubtleTexture(e)) return [e];
+      subtleDropped.push(String(e?.description || e?.type));
+      const text = String(e?.description || '').toLowerCase();
+      if (/(stripe|line|hatch|slash|条纹|细线)/.test(text)) {
+        return [{ type: 'pinstripes', libraryFit: 'exact', color: e.color, description: e.description,
+          hints: { count: 14, angle: /(diagonal|slant|斜)/.test(text) ? 30 : 0 } }];
+      }
+      return [];
+    });
     const elements: Array<Record<string, any>> = view.elements;
     const isStructural = (e: Record<string, any>) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase());
     // Only the surface print (textures, gradients, artwork) can go to the image
@@ -249,7 +276,7 @@ export function routeReferenceAnalysis(
     const structuralEls = elements.filter(isStructural);
     const flagged = printEls.filter((e) => String(e?.type || '').toLowerCase() === 'complex-artwork' || isApproximate(e));
     if (!flagged.length) {
-      routing[side] = { mode: 'vector' };
+      routing[side] = subtleDropped.length ? { mode: 'vector', subtleTextures: subtleDropped } : { mode: 'vector' };
       continue;
     }
     if (boxes[side]) {
@@ -259,7 +286,7 @@ export function routeReferenceAnalysis(
         type: 'complex-artwork',
         color: printEls[0]?.color,
         description: printEls.map((e) => `${e?.type || 'element'}: ${e?.description || ''}`.trim()).join('; '),
-        hints: { printKind: 'placement', colors, wholePrint: true },
+        hints: { printKind: flagged.every((e) => e?.hints?.printKind === 'repeat') ? 'repeat' : 'placement', colors, wholePrint: true },
       }, ...structuralEls];
       routing[side] = {
         mode: 'image',
@@ -298,9 +325,10 @@ export function planReferenceArtwork(
     const view = (analysis?.[item.side] || {}) as Record<string, any>;
     const fullGarmentBox = garmentBoxes[item.side];
 
-    // Without a garment box, a matching repeat texture on the back reuses the front swatch.
-    if (!fullGarmentBox) {
-      const twin = jobs.find((j) => j.cropSource !== 'garment' && j.printKind === 'repeat' && printKind === 'repeat' && j.side !== item.side && similar(j.description, item.description));
+    // A matching all-over (repeat) texture on the other side reuses the same
+    // generated image: one image-model call instead of two.
+    if (process.env.REFERENCE_ARTWORK_SHARE !== '0') {
+      const twin = jobs.find((j) => j.printKind === 'repeat' && printKind === 'repeat' && j.side !== item.side && similar(j.description, item.description));
       if (twin) {
         if (!twin.regionIds.includes(regionId)) twin.regionIds.push(regionId);
         continue;

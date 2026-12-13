@@ -44,7 +44,9 @@ describe('reference artwork planner', () => {
         front: { garmentBox: garments.front, elements: [{ type: 'complex-artwork', description, hints: { printKind, bbox: [0.1, 0.3, 0.3, 0.5] } }] },
         back: { garmentBox: garments.back, elements: [{ type: 'complex-artwork', description, hints: { printKind } }] },
       });
-      expect(jobs).toHaveLength(2);
+      // A matching all-over texture is generated once and reused on the back.
+      expect(jobs).toHaveLength(printKind === 'repeat' ? 1 : 2);
+      if (printKind === 'repeat') expect(jobs[0].regionIds).toEqual(['FRONT_BODY', 'BACK_BODY']);
       for (const job of jobs) {
         expect(job.cropSource).toBe('garment');
         expect(job.prompt.startsWith(GARMENT_PRINT_PROMPT)).toBe(true);
@@ -151,6 +153,25 @@ describe('reference artwork planner', () => {
     const jobs = planReferenceArtwork(compiled, routed);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ side: 'front', cropSource: 'garment' });
+  });
+
+  it('drops subtle background textures instead of sending the whole side to the image model', () => {
+    // Cavaliers case: exact halftone + "subtle diagonal pinstripe texture" made both sides image-only.
+    const routed = routeReferenceAnalysis({
+      backVisible: true,
+      front: { garmentBox: [0.1, 0.1, 0.48, 0.6], baseColor: '#0B0B0F', elements: [
+        { type: 'halftone', libraryFit: 'exact', color: '#F2B20C', description: 'Gradient halftone dots on the left flank', hints: { motif: 'circle' } },
+        { type: 'complex-artwork', libraryFit: 'approximate', color: '#1A1A1A', description: 'Subtle diagonal pinstripe or slash texture across the black base', hints: {} },
+        { type: 'complex-artwork', color: '#860038', description: 'Cavaliers team logo on the chest', bbox: [0.18, 0.2, 0.42, 0.32], hints: {} },
+      ] },
+      back: { garmentBox: [0.52, 0.1, 0.9, 0.6], baseColor: '#0B0B0F', elements: [
+        { type: 'complex-artwork', libraryFit: 'approximate', color: '#2A0F15', description: 'Tone-on-tone damask pattern covering the back', hints: { printKind: 'repeat' } },
+      ] },
+    });
+    expect(routed.routing.front.mode).toBe('vector');
+    expect(routed.front.elements.map((e: any) => e.type)).toEqual(['halftone', 'pinstripes']);
+    expect(routed.front.textBoxes).toEqual([[0.18, 0.2, 0.42, 0.32]]); // logo box masked in fabric prep
+    expect(routed.routing.back.mode).toBe('image'); // damask is a real pattern, not a subtle texture
   });
 
   it('sends only the approximate elements to the image path when no garment box exists', () => {

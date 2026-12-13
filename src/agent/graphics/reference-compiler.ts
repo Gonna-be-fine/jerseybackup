@@ -321,6 +321,13 @@ const LOGO_LIKE = /(logo|crest|emblem|badge|wordmark|lettering|typography|team n
 /** A "yoke" that is really just a thin line along the collar/armhole. */
 const TRIM_LIKE = /(piping|binding|stripe along|line along|outline along|滚边|包边|细线)/i;
 
+/** Logo / crest / lettering element (added by the user as decals, never rebuilt). */
+export function isLogoElement(e: AnyRecord): boolean {
+  const type = String(e?.type || '').toLowerCase();
+  const text = `${e?.description || ''}`;
+  return (type === 'complex-artwork' || type === 'custom-shape') && LOGO_LIKE.test(text) && !/(pattern|texture|all-over|allover|repeat)/i.test(text);
+}
+
 /**
  * Generic clean-up of one side's elements before compiling:
  * - logo/crest/text elements are dropped (they are user-added decals);
@@ -337,7 +344,7 @@ export function normalizeSideElements(elements: AnyRecord[], view: AnyRecord): A
   const kept = elements.filter((e) => {
     const type = String(e?.type || '').toLowerCase();
     const text = `${e?.description || ''}`;
-    if ((type === 'complex-artwork' || type === 'custom-shape') && LOGO_LIKE.test(text) && !/(pattern|texture|all-over|allover|repeat)/i.test(text)) return false;
+    if (isLogoElement(e)) return false;
     if (type === 'shoulder-yoke' && TRIM_LIKE.test(text)) return false;
     return true;
   });

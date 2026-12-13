@@ -82,6 +82,17 @@ export class ComfyUiProvider implements OnModuleDestroy {
     const snap = (v: number) => Math.max(64, Math.round(v / 64) * 64);
     this.setNodeInput(workflow, process.env.COMFYUI_WIDTH_NODE_ID, process.env.COMFYUI_WIDTH_INPUT || 'width', snap(request.width), false);
     this.setNodeInput(workflow, process.env.COMFYUI_HEIGHT_NODE_ID, process.env.COMFYUI_HEIGHT_INPUT || 'height', snap(request.height), false);
+    // Speed knobs for the edit workflow (e.g. distilled FLUX.2 Klein: 4 steps, cfg 1).
+    const setByClass = (classType: string, input: string, value: unknown) => {
+      for (const node of Object.values(workflow)) {
+        if ((node as any)?.class_type === classType && (node as any).inputs && input in (node as any).inputs) (node as any).inputs[input] = value;
+      }
+    };
+    const steps = Number(process.env.COMFYUI_EDIT_STEPS);
+    if (steps > 0) setByClass('Flux2Scheduler', 'steps', Math.round(steps));
+    const cfg = Number(process.env.COMFYUI_EDIT_CFG);
+    if (cfg > 0) setByClass('CFGGuider', 'cfg', cfg);
+    if (process.env.COMFYUI_EDIT_UNET?.trim()) setByClass('UNETLoader', 'unet_name', process.env.COMFYUI_EDIT_UNET.trim());
 
     try {
       const result = await this.executeWorkflow(baseUrl, workflow, traceId);
