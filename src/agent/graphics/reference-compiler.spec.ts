@@ -30,6 +30,40 @@ describe('reference compiler', () => {
     expect(compiled.unresolved).toHaveLength(0);
   });
 
+  it('merges left/right side-panel copies and fills a missing color (real Gemini output)', () => {
+    const panel = (bbox: number[]) => ({ type: 'side-panel', libraryFit: 'approximate', description: 'Side panel with circular medallions', bbox,
+      hints: { width: 'medium', edgeColor: '#40e0d0', ornament: 'medallion', ornamentColor: '#40e0d0', ornamentCount: 11 } });
+    const compiled = compileReferenceAnalysis({
+      backVisible: true,
+      front: { garmentBox: [0.09, 0.09, 0.48, 0.6], baseColor: '#111822', elements: [panel([0.09, 0.26, 0.13, 0.59]), panel([0.44, 0.26, 0.48, 0.59])] },
+      back: { garmentBox: [0.52, 0.1, 0.9, 0.6], baseColor: '#111822', elements: [panel([0.86, 0.26, 0.9, 0.6])] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const front = compiled.graphics.filter((g) => g.regionId !== 'BACK_BODY' && g.primitive === 'side-panel');
+    expect(front).toHaveLength(1);
+    expect(front[0]).toMatchObject({ sides: 'both', color: '#111822', ornament: 'medallion' });
+    const back = compiled.graphics.filter((g) => g.regionId === 'BACK_BODY');
+    // One listed copy defaults to a symmetric pair; it then merges with the front.
+    expect(back).toHaveLength(0);
+    expect(front[0].counterpart).toBe('same');
+  });
+
+  it('drops logos and trim-only yokes, keeps a shallow real yoke, and maps multi-color side panels', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#D32F2F', elements: [
+        { type: 'complex-artwork', color: '#1A237E', description: 'Rockets team logo graphic centered on the chest', hints: { printKind: 'placement' } },
+        { type: 'shoulder-yoke', color: '#F1B434', description: 'Gold piping stripe running along the armhole and collar trim', hints: {} },
+        { type: 'shoulder-yoke', color: '#FFFFFF', description: 'White upper shoulder section', hints: { edgeShape: 'flat' } },
+        { type: 'side-panel', color: '#F5A623', description: 'Multi-colored paint stroke side panel', hints: { width: 'medium', colors: ['#F5A623', '#1E5AA8', '#D0021B'] } },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics.map((g) => g.primitive)).toEqual(['shoulder-yoke', 'side-panel']);
+    expect(compiled.graphics[0]).toMatchObject({ color: '#FFFFFF', depth: 0.22 });
+    expect(compiled.graphics[1]).toMatchObject({ width: 0.08, colors: ['#F5A623', '#1E5AA8', '#D0021B'] });
+  });
+
   it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
     const compiled = compileReferenceAnalysis({
       backVisible: false,
@@ -108,7 +142,7 @@ describe('reference compiler', () => {
       ] },
     });
     expect(compiled.unresolved).toHaveLength(0);
-    expect(compiled.graphics[0]).toMatchObject({ primitive: 'side-panel', secondaryColor: '#C8102E', width: 0.08 });
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'side-panel', secondaryColor: '#C8102E', width: 0.05 });
     expect(compiled.graphics[1]).toMatchObject({ primitive: 'chest-band', curve: 0.08, y: 0.3 });
   });
 

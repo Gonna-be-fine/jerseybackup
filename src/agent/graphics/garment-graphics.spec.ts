@@ -283,6 +283,12 @@ describe('garment graphics (basketball template)', () => {
     expect(rings.filter((p) => cx(p) > 0.75)).toHaveLength(6);
     // Plain side panel is unchanged.
     expect(buildGraphicPolygons(spec({ primitive: 'side-panel' }), shape)).toHaveLength(2);
+    // Multi-color panel: stacked slices from the first to the last color.
+    const multi = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', colors: ['#FFCC00', '#0055AA', '#CC0000'] }), shape);
+    expect(multi.length).toBeGreaterThan(10);
+    expect(multi[0].fill).not.toBe(multi[multi.length - 1].fill);
+    const bars = buildGraphicPolygons(spec({ primitive: 'side-panel', sides: 'left', ornament: 'bar', ornamentCount: 10 }), shape);
+    expect(bars.filter((p) => p.role === 'ornament')).toHaveLength(10);
   });
 
   it('builds a column of outlined stars on both seams and a tall bolt', async () => {

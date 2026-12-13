@@ -1,4 +1,5 @@
 import type { CompiledReference } from './reference-compiler';
+import { normalizeSideElements } from './reference-compiler';
 import type { NormalizedBox } from '../../image-generation/image-edit.types';
 
 /**
@@ -104,23 +105,47 @@ export function occludedExtensionPrompt(visibleFraction?: number): string {
 
 const FULL_PANEL: NormalizedBox = { x: 0, y: 0, width: 1, height: 1 };
 
-/** Accepts [x0,y0,x1,y1] or {x,y,width,height}, 0..1; returns a sane box or undefined. */
+/** 0-1, percent or Gemini's native 0-1000 scale, judged by the largest coordinate. */
+function scaleOf(max: number): number {
+  if (max <= 1.001) return 1;
+  if (max <= 100.5) return 100;
+  return 1000;
+}
+
+/** A single normalized coordinate (e.g. occluderTop) in any of those scales. */
+export function toUnit(value: unknown): number | undefined {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return undefined;
+  return n / scaleOf(n);
+}
+
+/**
+ * Accepts every box format vision models return: [x0,y0,x1,y1], {x,y,width,height},
+ * numeric strings, a nested list (first box is the jersey, later ones are often
+ * the shorts), and 0-1 / 0-100 / 0-1000 scales. Returns a sane 0-1 box or undefined.
+ */
 export function toBox(value: unknown): NormalizedBox | undefined {
+  let input: unknown = value;
+  if (typeof input === 'string') {
+    const text = input;
+    try { input = JSON.parse(text); } catch { input = text.split(/[\s,]+/).filter(Boolean); }
+  }
+  if (Array.isArray(input) && input.length && Array.isArray(input[0])) input = input[0];
   let box: NormalizedBox | undefined;
-  if (Array.isArray(value) && value.length === 4 && value.every((v) => typeof v === 'number')) {
-    const [x0, y0, x1, y1] = value as number[];
-    box = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
-  } else if (value && typeof value === 'object') {
-    const v = value as Record<string, unknown>;
-    if (['x', 'y', 'width', 'height'].every((k) => typeof v[k] === 'number')) {
-      box = { x: v.x as number, y: v.y as number, width: v.width as number, height: v.height as number };
+  const nums = (list: unknown[]) => list.map((v) => (typeof v === 'string' ? Number(v) : v));
+  if (Array.isArray(input) && input.length === 4) {
+    const [x0, y0, x1, y1] = nums(input) as number[];
+    if ([x0, y0, x1, y1].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+      box = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
     }
+  } else if (input && typeof input === 'object') {
+    const v = input as Record<string, unknown>;
+    const [x, y, width, height] = nums([v.x, v.y, v.width, v.height]) as number[];
+    if ([x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n))) box = { x, y, width, height };
   }
   if (!box) return undefined;
-  // Some models answer in percent.
-  if (box.x > 1 || box.y > 1 || box.width > 1 || box.height > 1) {
-    box = { x: box.x / 100, y: box.y / 100, width: box.width / 100, height: box.height / 100 };
-  }
+  const scale = scaleOf(Math.max(box.x + box.width, box.y + box.height));
+  box = { x: box.x / scale, y: box.y / scale, width: box.width / scale, height: box.height / scale };
   const x = Math.max(0, Math.min(1, box.x));
   const y = Math.max(0, Math.min(1, box.y));
   const width = Math.min(1 - x, box.width);
@@ -208,6 +233,8 @@ export function routeReferenceAnalysis(
   for (const side of ['front', 'back'] as const) {
     const view = out[side];
     if (!view || !Array.isArray(view.elements) || !view.elements.length) continue;
+    // Drop logos/text, fix colors, merge left/right copies (same rules as the compiler).
+    view.elements = normalizeSideElements(view.elements, view);
     const elements: Array<Record<string, any>> = view.elements;
     const isStructural = (e: Record<string, any>) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase());
     // Only the surface print (textures, gradients, artwork) can go to the image
@@ -281,7 +308,7 @@ export function planReferenceArtwork(
     // the layout and scale of the print) and let the prompt unwrap it. Only
     // when no usable garment box exists, fall back to the element bbox.
     // Shorts/logos laid over the hem: crop above them and ask for an extension.
-    const occluderTop = typeof view.occluderTop === 'number' ? (view.occluderTop > 1 ? view.occluderTop / 100 : view.occluderTop) : undefined;
+    const occluderTop = toUnit(view.occluderTop);
     let garmentBox = fullGarmentBox;
     let visibleFraction: number | undefined;
     if (fullGarmentBox && occluderTop !== undefined) {

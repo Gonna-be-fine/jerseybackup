@@ -538,11 +538,12 @@ export class AiService {
     const prompt = [
       'You are a senior sportswear technical designer. Analyze the jersey in this image so it can be rebuilt as a print design.',
       'The image may be a catalog shot (front view left, back view right) OR a photo of a person wearing it (usually only the front is visible). If the back is not visible, set "backVisible": false and leave back.elements empty.',
-      'Describe ONLY the garment print. Ignore the person, background, shadows, fabric folds, shorts, watermarks, logos and any text.',
+      'Describe ONLY the garment print. Ignore the person, background, shadows, fabric folds, shorts, watermarks, logos, crests, sponsor marks and any text or numbers: never list them as elements.',
+      'baseColor = the color covering the LARGEST area of that body panel (not the trim, not a pattern color).',
       'Break each visible side into a base color plus graphic elements. Classify every element with exactly one type from: ' + elementTypes + '.',
-      'Type guide: sash = one straight diagonal band across the body; pinstripes = several thin parallel lines; side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = solid color block over the shoulders/upper chest; chest-band = a horizontal band (straight or arched) running across the chest from side to side; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = stars or lightning bolts placed along the side seams/flanks (a column of small ones, one big partial one, or one tall bolt); halftone = MANY small, separate, solid motifs (dots, diamonds, squares) on a regular grid with gaps between them, whether they shrink gradually or stay the same size; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral, brush texture, radial burst, or any all-over texture that is not geometric tiles.',
-      'libraryFit (every element): "exact" ONLY if the chosen type with its hints would rebuild the element almost identically (same shapes, sizes, spacing, overlap, transparency and layout). Otherwise "approximate": e.g. large or overlapping shapes, tone-on-tone or translucent layers, irregular sizes, motifs inside a panel, textures. When in doubt use "approximate". Give a bbox for every "approximate" element too.',
-      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem (viewer perspective), width narrow|medium|wide; pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide, cut straight|angled, edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond (small motifs in a column inside the panel), ornamentColor (hex), ornamentCount (per side); geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched; hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v; gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt, count, size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined); slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
+      'Type guide: sash = one straight diagonal band across the body; pinstripes = several thin parallel lines; side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = a solid color BLOCK covering the shoulders/upper chest (a thin line along the collar or armholes is trimColor/collarColor, NOT a yoke); chest-band = a horizontal band (straight or arched) running across the chest from side to side; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = stars or lightning bolts placed along the side seams/flanks (a column of small ones, one big partial one, or one tall bolt); halftone = MANY small, separate, solid motifs (dots, diamonds, squares) on a regular grid with gaps between them, whether they shrink gradually or stay the same size; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral, brush texture, radial burst, or any all-over texture that is not geometric tiles.',
+      'libraryFit (every element): judge the chosen type WITH its hints (including overlap, transparency, size variation, ornaments and fades that the type supports). "exact" if the rebuild would look essentially the same as the photo; "approximate" only if something important cannot be expressed by that type at all (e.g. an illustration, photographic texture, irregular hand-drawn shapes, a motif the type has no option for). Give a bbox for every element, and a "color" hex for EVERY element (its dominant color).',
+      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem (viewer perspective), width narrow|medium|wide; pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder), ornamentColor (hex), ornamentCount (per side); geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched; hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v, depth shoulder|upper-chest|chest|armpit (where its lower edge sits); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt, count, size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined); slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
       'halftone -> motif circle|diamond|square, largestAt top|bottom|left|right (where the motifs are BIGGEST; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
@@ -557,13 +558,14 @@ export class AiService {
       raw = this.parseJsonObject(await this.generateZhipuVisionText(prompt, image));
     } else {
       this.logger.log(`Analyzing concept image with Gemini vision model: ${GEMINI_VISION_MODEL}`);
-      const response = await this.generateGeminiContent(GEMINI_VISION_MODEL, [
+      const { body, model } = await this.generateGeminiWithFallback(GEMINI_VISION_MODEL, [
         { text: prompt },
         { inlineData: { data: image.data, mimeType: image.mimeType } },
       ], {
         responseMimeType: 'application/json',
       });
-      raw = this.parseJsonObject(this.extractText(response));
+      if (model !== GEMINI_VISION_MODEL) this.logger.warn(`Vision analysis answered by fallback model ${model}`);
+      raw = { ...this.parseJsonObject(this.extractText(body)), visionModel: model };
     }
 
     // Decide per side whether the print is rebuilt as vectors or as one image.
@@ -2521,10 +2523,51 @@ Constraints & Code Requirements:
 
     const body: any = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(body?.error?.message || `Gemini request failed: ${response.status}`);
+      const error = new Error(body?.error?.message || `Gemini request failed: ${response.status}`) as Error & { status?: number };
+      error.status = response.status;
+      throw error;
     }
 
     return body;
+  }
+
+  /**
+   * Gemini call with retries and model fallback. 500/503 ("high demand") are
+   * retried on the same model; 429 (quota) and 404 (model gone) switch to the
+   * next model in GEMINI_VISION_FALLBACK_MODELS. Returns the model that answered.
+   */
+  private async generateGeminiWithFallback(
+    primaryModel: string,
+    parts: GeminiPart[],
+    config: Record<string, unknown> = {},
+  ): Promise<{ body: any; model: string }> {
+    const fallbacks = (process.env.GEMINI_VISION_FALLBACK_MODELS ?? 'gemini-2.5-flash')
+      .split(',').map((m) => m.trim()).filter(Boolean);
+    const models = Array.from(new Set([primaryModel, ...fallbacks]));
+    const retries = Math.max(0, Number(process.env.GEMINI_RETRIES ?? 2));
+    const errors: string[] = [];
+    for (const model of models) {
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        try {
+          return { body: await this.generateGeminiContent(model, parts, config), model };
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          errors.push(`${model}#${attempt + 1}: ${status || 'network'} ${this.getErrorMessage(error).slice(0, 120)}`);
+          if (status === 500 || status === 503) {
+            if (attempt < retries) {
+              const waitMs = (Number(process.env.GEMINI_RETRY_BASE_MS) || 3000) * 2 ** attempt;
+              this.logger.warn(`Gemini ${model} HTTP ${status}, retrying in ${waitMs}ms`);
+              await new Promise((resolve) => setTimeout(resolve, waitMs));
+              continue;
+            }
+            break; // still overloaded: try the next model
+          }
+          if (status === 429 || status === 404) break; // quota / unknown model: next model
+          throw error; // network or request errors are not model specific
+        }
+      }
+    }
+    throw new Error(`Gemini 所有模型均不可用：${errors.join(' | ')}`);
   }
 
   private extractText(response: any) {
@@ -2647,4 +2690,5 @@ Constraints & Code Requirements:
     return error instanceof Error ? error.message : String(error);
   }
 }
+
 

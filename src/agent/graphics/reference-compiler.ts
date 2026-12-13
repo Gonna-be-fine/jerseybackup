@@ -1,4 +1,5 @@
 import { GraphicSpecSchema, GRAPHIC_ANCHORS, mirrorGraphicSpec, type GraphicSpec } from './garment-graphics';
+import { toBox } from './reference-artwork';
 
 /**
  * Deterministic compiler: vision analysis of a reference image -> exact
@@ -56,6 +57,10 @@ const MOSAIC_ASPECT = { tall: 1.7, regular: 1, wide: 0.7 } as const;
 const MOSAIC_OVERLAP = { none: 0, slight: 0.15, heavy: 0.45 } as const;
 const MOSAIC_JITTER = { uniform: 0, varied: 0.25, random: 0.5 } as const;
 const MOSAIC_OPACITY = { opaque: 1, translucent: 0.4, 'very-translucent': 0.2 } as const;
+/** Side panels are much narrower than sashes (fraction of the body width). */
+const SIDE_PANEL_WIDTH = { narrow: 0.05, medium: 0.08, wide: 0.13 } as const;
+/** shoulder-yoke lower edge, fraction of region height. */
+const YOKE_DEPTH = { shoulder: 0.12, 'upper-chest': 0.22, chest: 0.32, armpit: 0.4 } as const;
 
 function looksLikeChestBand(element: AnyRecord): boolean {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
@@ -106,14 +111,17 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
       raw = { ...base, primitive: 'pinstripes', count: num(hints.count, 1, 16) ?? 9, angle: num(hints.angle, -40, 40) ?? 0 };
       break;
     case 'side-panel': {
-      raw = { ...base, primitive: 'side-panel', width: pick(WIDTH, hints.width, WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
+      const panelColors = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
+      raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
+      if (panelColors.length >= 2) raw.colors = panelColors.slice(0, 5);
       const edgeColor = normalizeHexColor(hints.edgeColor) || normalizeHexColor(hints.trimColor)
         || (/(edge|border|piping|trim|outline|滚边|描边|细边)/.test(text) ? secondaryColor : undefined);
       if (edgeColor && edgeColor !== color) raw.secondaryColor = edgeColor;
       const ornamentHint = String(hints.ornament || '').toLowerCase();
-      const ornament = ['circle', 'medallion', 'star', 'diamond'].includes(ornamentHint)
+      const ornament = ['circle', 'medallion', 'star', 'diamond', 'bar'].includes(ornamentHint)
         ? ornamentHint
         : /(medallion|emblem|seal|ring|纹章|圆形花纹|圆环)/.test(text) ? 'medallion'
+          : /(dash|ladder|bar|短横|横条)/.test(text) && /(column|row|series|stack|一列|一排)/.test(text) ? 'bar'
           : /(dot|circle|圆点)/.test(text) && /(column|row|series|一列|一排)/.test(text) ? 'circle' : undefined;
       if (ornament) {
         raw.ornament = ornament;
@@ -169,9 +177,13 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
     case 'chevron':
       raw = { ...base, primitive: 'chevron', y: pick(CHEVRON_Y, hints.position, CHEVRON_Y.mid), direction: hints.direction === 'up' ? 'up' : 'down', count: num(hints.count, 1, 3) ?? 1 };
       break;
-    case 'shoulder-yoke':
+    case 'shoulder-yoke': {
       raw = { ...base, primitive: 'shoulder-yoke', edgeShape: ['flat', 'arc', 'v'].includes(hints.edgeShape) ? hints.edgeShape : 'arc' };
+      // Default to a shallow yoke: a full block down to the armpit is rare and
+      // covers most of the print when it is wrong.
+      raw.depth = pick(YOKE_DEPTH, hints.depth, YOKE_DEPTH['upper-chest']);
       break;
+    }
     case 'gradient-fade': {
       const stops = (Array.isArray(hints.colors) ? hints.colors : []).map(normalizeHexColor).filter(Boolean) as string[];
       raw = {
@@ -251,7 +263,73 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string): Graphi
 
 /** Two elements describe the same motif on front and back. */
 function sameMotif(a: GraphicSpec, b: GraphicSpec) {
+  // A two-sided panel on one view and a one-sided panel on the other are different graphics.
+  if (a.sides !== undefined && b.sides !== undefined && (a.sides === 'both') !== (b.sides === 'both')) return false;
   return a.primitive === b.primitive && a.color === b.color;
+}
+
+/** Side-seam graphics whose left/right copies the model may list separately. */
+const PAIRED_TYPES = new Set(['side-panel', 'side-symbols', 'slash-strokes']);
+
+/** Logos, crests, wordmarks and numbers are added by the user, never rebuilt as artwork. */
+const LOGO_LIKE = /(logo|crest|emblem|badge|wordmark|lettering|typography|team name|sponsor|number|徽标|队徽|标志|文字|号码)/i;
+/** A "yoke" that is really just a thin line along the collar/armhole. */
+const TRIM_LIKE = /(piping|binding|stripe along|line along|outline along|滚边|包边|细线)/i;
+
+/**
+ * Generic clean-up of one side's elements before compiling:
+ * - logo/crest/text elements are dropped (they are user-added decals);
+ * - a "shoulder-yoke" that only describes collar/armhole trim is dropped
+ *   (trim colors come from collarColor/trimColor);
+ * - a missing element color falls back to its first hint color, then the
+ *   view's base color (otherwise the element would silently disappear);
+ * - left and right copies of a side-seam graphic (judged by the element bbox
+ *   inside the garment box) become one element with sides "both", or keep
+ *   their own side when only one exists.
+ */
+export function normalizeSideElements(elements: AnyRecord[], view: AnyRecord): AnyRecord[] {
+  const garment = toBox(view?.garmentBox);
+  const kept = elements.filter((e) => {
+    const type = String(e?.type || '').toLowerCase();
+    const text = `${e?.description || ''}`;
+    if ((type === 'complex-artwork' || type === 'custom-shape') && LOGO_LIKE.test(text) && !/(pattern|texture|all-over|allover|repeat)/i.test(text)) return false;
+    if (type === 'shoulder-yoke' && TRIM_LIKE.test(text)) return false;
+    return true;
+  });
+  const withColor = kept.map((e) => {
+    if (normalizeHexColor(e?.color)) return e;
+    const hints = e?.hints || {};
+    const fallback = (Array.isArray(hints.colors) ? hints.colors.map(normalizeHexColor).find(Boolean) : undefined)
+      || normalizeHexColor(hints.color) || normalizeHexColor(view?.baseColor);
+    return fallback ? { ...e, color: fallback, colorInferred: true } : e;
+  });
+  const sideOf = (e: AnyRecord): 'left' | 'right' | undefined => {
+    const box = toBox(e?.bbox ?? e?.hints?.bbox);
+    if (!garment || !box) return undefined;
+    const rel = (box.x + box.width / 2 - garment.x) / Math.max(1e-6, garment.width);
+    return rel < 0.4 ? 'left' : rel > 0.6 ? 'right' : undefined;
+  };
+  const out: AnyRecord[] = [];
+  const used = new Set<number>();
+  withColor.forEach((e, i) => {
+    if (used.has(i)) return;
+    const type = String(e?.type || '').toLowerCase();
+    if (!PAIRED_TYPES.has(type) || e?.hints?.sides) {
+      out.push(e);
+      return;
+    }
+    const side = sideOf(e);
+    if (!side) { out.push(e); return; }
+    const twin = withColor.findIndex((o, j) => j > i && !used.has(j)
+      && String(o?.type || '').toLowerCase() === type
+      && normalizeHexColor(o?.color) === normalizeHexColor(e?.color)
+      && sideOf(o) && sideOf(o) !== side);
+    if (twin >= 0) used.add(twin);
+    // Jerseys are symmetric by default: a single listed copy means both sides,
+    // unless the model said otherwise with hints.sides.
+    out.push({ ...e, hints: { ...(e.hints || {}), sides: 'both' } });
+  });
+  return out;
 }
 
 export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference {
@@ -275,7 +353,8 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
   const unresolved: CompiledReference['unresolved'] = [];
   const build = (side: 'front' | 'back', regionId: string) => {
     const specs: GraphicSpec[] = [];
-    const elements: AnyRecord[] = Array.isArray((side === 'front' ? front : back).elements) ? (side === 'front' ? front : back).elements : [];
+    const view: AnyRecord = side === 'front' ? front : back;
+    const elements: AnyRecord[] = normalizeSideElements(Array.isArray(view.elements) ? view.elements : [], view);
     elements.forEach((element, index) => {
       const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId);
       if (spec) specs.push(spec);

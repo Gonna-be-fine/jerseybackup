@@ -96,6 +96,13 @@ describe('reference artwork planner', () => {
 
   it('normalizes percent and object boxes and rejects degenerate ones', () => {
     expect(toBox([0, 0, 1, 1])).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    // Formats seen from Gemini on the sample set.
+    expect(toBox([[0.2, 0.2, 0.53, 0.73]])).toEqual(toBox([0.2, 0.2, 0.53, 0.73]));
+    expect(toBox([[0.1, 0, 0.5, 0.6], [0.1, 0.55, 0.5, 1]])).toEqual(toBox([0.1, 0, 0.5, 0.6])); // jersey + shorts
+    expect(toBox([133, 115, 484, 554])!.x).toBeCloseTo(0.133); // Gemini 0-1000
+    expect(toBox(['158', '149', '446', '716'])!.height).toBeCloseTo(0.567);
+    expect(toBox([[51.8, 20.2, 79.1, 72.8]])!.x).toBeCloseTo(0.518); // percent
+    expect(toBox('[0.1, 0.2, 0.5, 0.7]')).toEqual(toBox([0.1, 0.2, 0.5, 0.7]));
   });
 
   it('asks the model to extend the composition when shorts cover the hem', () => {

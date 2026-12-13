@@ -113,7 +113,7 @@ export const GraphicSpecSchema = z.object({
     .describe('gradient-fade / halftone: how far the effect reaches from solidEdge, fraction of the region (default 0.45).'),
   steps: z.number().int().min(3).max(12).optional().describe('deprecated: gradients are now smooth.'),
   colors: z.array(HexColor).min(2).max(5).optional()
-    .describe('gradient-fade: multi-color gradient stops, listed from solidEdge outward (overrides color). Omit for a single color fading to transparent.'),
+    .describe('gradient-fade: multi-color gradient stops, listed from solidEdge outward (overrides color). geometric-mosaic: tile colors. side-panel: colors blended from the top of the panel to the hem.'),
   hold: z.number().min(0).max(0.9).optional()
     .describe('gradient-fade: fraction of the extent that stays fully solid before the fade starts (default 0; 0.5 = solid block with a soft edge).'),
   columns: z.number().int().min(3).max(24).optional().describe('halftone dots per row (default 9; 12-16 for an all-over print). columns x rows <= 900.'),
@@ -139,8 +139,8 @@ export const GraphicSpecSchema = z.object({
   seed: z.number().int().min(0).max(99999).optional()
     .describe('geometric-mosaic: random seed; same seed = same layout (default derived from id).'),
   // side-panel ornaments
-  ornament: z.enum(['none', 'circle', 'medallion', 'star', 'diamond']).optional()
-    .describe('side-panel: a column of small motifs inside the panel (medallion = ring with a centre dot).'),
+  ornament: z.enum(['none', 'circle', 'medallion', 'star', 'diamond', 'bar']).optional()
+    .describe('side-panel: a column of small motifs inside the panel (medallion = ring with a centre dot, bar = short horizontal dash / ladder).'),
   ornamentColor: HexColor.optional().describe('side-panel: ornament color (defaults to secondaryColor, then white).'),
   ornamentCount: z.number().int().min(1).max(16).optional()
     .describe('side-panel: ornaments per side (default: as many as fit).'),
@@ -498,15 +498,36 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
       const e = seamAt(y);
       outer.push({ x: (side === 'left' ? e.left : e.right) - sign * 0.05, y });
     }
-    const panel: GraphicPolygon = {
-      points: [...outer, ...innerEdge(side, 0).reverse()],
-      fill: spec.color,
-      role: `${side}-panel`,
-    };
-    if (edgeLines < 1) return [panel];
+    const panels: GraphicPolygon[] = [];
+    if (spec.colors && spec.colors.length >= 2) {
+      // Multi-color panel: stacked slices blending the colors top -> hem.
+      const slices = 18;
+      const top = Math.min(y0, innerStartY);
+      for (let k = 0; k < slices; k += 1) {
+        const ya = top + ((1.02 - top) * k) / slices;
+        const yb = top + ((1.02 - top) * (k + 1)) / slices + 0.002;
+        const at = (y: number) => {
+          const e = seamAt(y);
+          const seam = side === 'left' ? e.left : e.right;
+          const iy = Math.max(y, innerStartY);
+          const ie = seamAt(iy);
+          return { o: { x: seam - sign * 0.05, y }, i: { x: (side === 'left' ? ie.left : ie.right) + sign * widthAt(iy), y: iy } };
+        };
+        const a = at(ya);
+        const b = at(yb);
+        panels.push({ points: [a.o, b.o, b.i, a.i], fill: blendStops(spec.colors, (k + 0.5) / slices), role: `${side}-panel` });
+      }
+    } else {
+      panels.push({
+        points: [...outer, ...innerEdge(side, 0).reverse()],
+        fill: spec.color,
+        role: `${side}-panel`,
+      });
+    }
+    if (edgeLines < 1) return panels;
     const a = innerEdge(side, 0);
     const b = innerEdge(side, edgeThickness).reverse();
-    return [panel, { points: [...a, ...b], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge` }];
+    return [...panels, { points: [...a, ...b], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge` }];
   };
 
   const sides = spec.sides || 'both';
@@ -559,9 +580,27 @@ function ornamentPolygons(kind: NonNullable<GraphicSpec['ornament']>, cx: number
       return [{ points: symbolPoints('star', cx, cy, d, d, 0), fill: color, role: 'ornament' }];
     case 'diamond':
       return [{ points: [{ x: cx, y: cy - r * 1.3 }, { x: cx + r, y: cy }, { x: cx, y: cy + r * 1.3 }, { x: cx - r, y: cy }], fill: color, role: 'ornament' }];
+    case 'bar':
+      return [{ points: [{ x: cx - r * 1.1, y: cy - r * 0.28 }, { x: cx + r * 1.1, y: cy - r * 0.28 }, { x: cx + r * 1.1, y: cy + r * 0.28 }, { x: cx - r * 1.1, y: cy + r * 0.28 }], fill: color, role: 'ornament' }];
     default:
       return [{ points: circlePoints(cx, cy, r), fill: color, role: 'ornament' }];
   }
+}
+
+/** Color at t (0..1) along evenly spaced hex stops. */
+export function blendStops(stops: string[], t: number): string {
+  const parse = (hex: string) => {
+    const h = hex.replace('#', '');
+    const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+    return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+  };
+  if (stops.length === 1) return stops[0];
+  const pos = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(pos));
+  const f = pos - i;
+  const a = parse(stops[i]);
+  const b = parse(stops[i + 1]);
+  return '#' + a.map((v, k) => Math.round(v + (b[k] - v) * f).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
 /** Small deterministic PRNG (mulberry32) so a mosaic is reproducible. */
