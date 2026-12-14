@@ -60,7 +60,7 @@ export class AiDesignDto {
   conversationId?: string;
 
   @ApiPropertyOptional({
-    description: '产品/模板类型，用于选择对应的球衣边界模板。建议使用 basketball 或 football；未传时 concept 默认为 basketball，legacy 默认为 sportswear。',
+    description: '产品/模板类型，用于选择对应的服装边界模板。单件上衣用 basketball（或 jersey）；套装用 suit：上衣由 Agent 设计，裤子按联动规则从上衣生成，结果额外返回 suitDesign / pantDesignDocumentV2 / pantLink。未传时 legacy 默认为 basketball。',
     maxLength: 100,
     example: 'basketball',
   })
@@ -68,6 +68,15 @@ export class AiDesignDto {
   @IsString()
   @MaxLength(100)
   productType?: string;
+
+  @ApiPropertyOptional({
+    description: '仅套装（productType=suit）有效。agent：先按上衣联动出裤子底稿，再由 AI 设计裤子款式（侧缝条/侧拼片/腰头/裤脚等）；rules：只用联动规则，不额外调用模型。默认 agent。',
+    enum: ['agent', 'rules'],
+    default: 'agent',
+  })
+  @IsOptional()
+  @IsIn(['agent', 'rules'])
+  pantDesign?: 'agent' | 'rules';
 
   @ApiPropertyOptional({
     description: '必须出现在设计中的球队名称、号码文字或其他指定文字。concept 工作流会将其加入方案的 requiredTexts。',

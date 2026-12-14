@@ -66,6 +66,24 @@ export const GARMENT_REGION_METADATA: Record<
     side: 'right',
     allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
   },
+
+  // basketball-pant-pure.svg: each leg piece is one unfolded leg (front and
+  // back halves joined at the outer side seam). Side stripes, side inserts,
+  // waistband and leg-opening trims are parametric graphics (seam-stripes,
+  // seam-panel, waistband, hem-band), not template regions; the template's
+  // LEFT_DECO / RIGHT_DECO paths are hidden reference geometry only.
+  LEFT_PANT: {
+    name: '左裤腿',
+    description: '球裤左裤腿主体布面（前后片展开，外侧缝在中部）',
+    side: 'left',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+  },
+  RIGHT_PANT: {
+    name: '右裤腿',
+    description: '球裤右裤腿主体布面（前后片展开，外侧缝在中部）',
+    side: 'right',
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+  },
 };
 
 /** Purpose metadata for the actual text paths in basketball-jersey-pure.svg. */
@@ -90,4 +108,32 @@ export const TEXT_GROUP_PURPOSE: Record<string, string> = {
  */
 export const BOUNDARY_TEMPLATE_FILES: Record<string, string> = {
   basketball: 'basketball-jersey-pure.svg',
+  'basketball-pant': 'basketball-pant-pure.svg',
+};
+
+/** Template used for single upper garments and for unknown garment labels. */
+export const DEFAULT_UPPER_TEMPLATE = 'basketball';
+
+/** Template used for a single lower garment (shorts / pants). */
+export const DEFAULT_LOWER_TEMPLATE = 'basketball-pant';
+
+/** Product-domain names and model aliases -> registered template key. */
+export const PRODUCT_TYPE_ALIASES: Record<string, string> = {
+  jersey: 'basketball',
+  top: 'basketball',
+  'basketball-jersey': 'basketball',
+  pant: 'basketball-pant',
+  pants: 'basketball-pant',
+  shorts: 'basketball-pant',
+  'basketball-pants': 'basketball-pant',
+  'basketball-shorts': 'basketball-pant',
+};
+
+/**
+ * A suit (top + pants set) is not one template: it is designed as one
+ * document per piece that share a visual design system.
+ */
+export const SUIT_TEMPLATE_SETS: Record<string, { jersey: string; pant: string }> = {
+  suit: { jersey: 'basketball', pant: 'basketball-pant' },
+  'basketball-suit': { jersey: 'basketball', pant: 'basketball-pant' },
 };

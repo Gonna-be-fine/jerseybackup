@@ -30,6 +30,18 @@ export interface TemplateGraphicsProfile {
   typographyZones: Record<string, RegionRect[]>;
   /** Optional manual anchor corrections (region-normalized, viewer perspective). */
   anchorOverrides?: Record<string, Partial<Record<GraphicAnchor, Point>>>;
+  /**
+   * Outer side seam of a leg piece (region-normalized polyline sorted by y).
+   * Seam primitives (seam-stripes, seam-panel) follow it.
+   */
+  seamLines?: Record<string, Point[]>;
+  /**
+   * Solid trim regions that sit ON TOP of a graphic region in the template.
+   * Renderers must keep them above design overlays.
+   */
+  trimRegionIds?: string[];
+  /** Height of a fixed hem trim, fraction of the graphic region height (0 when none). */
+  hemTrimHeight?: number;
   /** Short design notes injected into the Agent prompt. */
   designNotes: string[];
 }
@@ -56,6 +68,25 @@ const BODY_PAIRS = {
   LEFT_SLEEVE: 'RIGHT_SLEEVE',
   RIGHT_SLEEVE: 'LEFT_SLEEVE',
 };
+
+/**
+ * Primitives that only need the hem / top edge or fill the whole panel.
+ * Shoulder, armpit and side-seam primitives (sash, side-panel, side-stripes,
+ * shoulder-yoke, chest-band...) assume an upper-body outline and are not
+ * meaningful on an unfolded leg piece; legs use the seam primitives instead.
+ */
+export const PANT_LEG_PRIMITIVES: GraphicPrimitive[] = [
+  'seam-stripes',
+  'seam-panel',
+  'waistband',
+  'hem-band',
+  'gradient-fade',
+  'halftone',
+  'pinstripes',
+  'geometric-mosaic',
+  'color-split',
+  'symbol-row',
+];
 
 export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile> = {
   basketball: {
@@ -99,6 +130,31 @@ export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile>
     },
     designNotes: [
       'Keep the chest center clean for the sponsor; sleeves can take cuff bands (hem-band) or stripes.',
+    ],
+  },
+
+  'basketball-pant': {
+    garmentLabel: 'basketball shorts (two unfolded leg pieces)',
+    graphicRegions: {
+      LEFT_PANT: PANT_LEG_PRIMITIVES,
+      RIGHT_PANT: PANT_LEG_PRIMITIVES,
+    },
+    pairedRegions: { LEFT_PANT: 'RIGHT_PANT', RIGHT_PANT: 'LEFT_PANT' },
+    typographyZones: {},
+    // Measured from the (now hidden) LEFT_DECO / RIGHT_DECO stripes of
+    // basketball-pant-pure.svg: the gap between the two stripes is the seam,
+    // x 0.604 at y 0.52 and 0.5905 at y 0.88 on the left leg; the right leg is
+    // its mirror. Extended linearly to the waist and below the hem.
+    seamLines: {
+      LEFT_PANT: [{ x: 0.6235, y: 0 }, { x: 0.604, y: 0.52 }, { x: 0.5855, y: 1.03 }],
+      RIGHT_PANT: [{ x: 0.3765, y: 0 }, { x: 0.396, y: 0.52 }, { x: 0.4145, y: 1.03 }],
+    },
+    trimRegionIds: [],
+    hemTrimHeight: 0,
+    designNotes: [
+      'Each leg region is one unfolded leg: front and back halves joined at the outer side seam, which runs down the middle of the piece (about 60% across the left leg). The left/right edges are the crotch curves, not side seams.',
+      'Side details are built with seam-stripes (thin side stripes / piping) or seam-panel (wide side insert); waist and leg-opening trims with waistband and hem-band. Nothing is fixed by the template: choose the style.',
+      'Always build leg graphics on LEFT_PANT with counterpart "mirror" so both legs match.',
     ],
   },
 };

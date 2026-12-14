@@ -1,5 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { BoundaryService } from '../../boundary/boundary.service';
+import {
+  DEFAULT_LOWER_TEMPLATE,
+  DEFAULT_UPPER_TEMPLATE,
+  PRODUCT_TYPE_ALIASES,
+  SUIT_TEMPLATE_SETS,
+} from '../../boundary/boundary.constants';
 import { tool } from 'langchain';
 import { z } from 'zod';
 
@@ -28,54 +34,82 @@ export class JerseyBoundaryTools {
    */
   /**
    * Resolve model/user aliases to a configured boundary template.
-   * While only one template exists, unsupported generic garment labels map
-   * to that sole template. Once multiple templates are configured, callers
-   * must use an explicit supported productType to avoid choosing the wrong UV.
+   * Exact template keys and known aliases win. Unknown labels that clearly
+   * mean a lower garment map to the pant template; every other unknown label
+   * (e.g. "sportswear", "football", a model-written "basketball jersey") maps
+   * to the upper-garment template, which was the behaviour while only one
+   * template existed. A suit is a set of pieces and never one template.
    */
   resolveProductType(productType: string): string {
     const normalized = (productType || '').trim().toLowerCase();
     const supported = this.boundaryService.getSupportedProductTypes();
 
-    // Product-domain type "jersey" means a single upper garment. Its current
-    // physical SVG template is the basketball jersey template. "suit" means
-    // a top-and-pants set and is intentionally unsupported in this phase.
-    if (normalized === 'suit') {
+    if (this.isSuitProductType(normalized)) {
       throw new BadRequestException(
-        'Product type "suit" is not supported yet; only single-garment "jersey" design is available.',
-      );
-    }
-    if (normalized === 'jersey') {
-      if (supported.includes('basketball')) return 'basketball';
-      throw new BadRequestException(
-        'No jersey boundary template is configured. Expected the basketball jersey template.',
+        `Product type "${normalized}" is a top-and-pants set, not a single template. Design each piece with resolveSuitPieces().`,
       );
     }
     if (supported.includes(normalized)) return normalized;
+    const alias = PRODUCT_TYPE_ALIASES[normalized];
+    if (alias) {
+      if (supported.includes(alias)) return alias;
+      throw new BadRequestException(`Product type "${normalized}" maps to template "${alias}", which is not configured.`);
+    }
     if (supported.length === 1) return supported[0];
+    const looksLikeLowerGarment = /pant|short|trouser|bottom|裤/.test(normalized);
+    const fallback = looksLikeLowerGarment ? DEFAULT_LOWER_TEMPLATE : DEFAULT_UPPER_TEMPLATE;
+    if (supported.includes(fallback)) return fallback;
     throw new BadRequestException(
       `Unsupported productType "${normalized}". Supported templates: ${supported.join(', ')}.`,
     );
   }
 
-  getLangChainTools() {
+  isSuitProductType(productType: string): boolean {
+    return Boolean(SUIT_TEMPLATE_SETS[(productType || '').trim().toLowerCase()]);
+  }
+
+  /** Template key per piece of a suit, e.g. suit -> { jersey: basketball, pant: basketball-pant }. */
+  resolveSuitPieces(productType: string): { jersey: string; pant: string } {
+    const normalized = (productType || '').trim().toLowerCase();
+    const set = SUIT_TEMPLATE_SETS[normalized];
+    if (!set) throw new BadRequestException(`Product type "${normalized}" is not a suit.`);
+    const supported = this.boundaryService.getSupportedProductTypes();
+    for (const piece of [set.jersey, set.pant]) {
+      if (!supported.includes(piece)) {
+        throw new BadRequestException(`Suit "${normalized}" needs template "${piece}", which is not configured.`);
+      }
+    }
+    return { ...set };
+  }
+
+  /**
+   * @param fixedProductType When set, the server owns the template choice:
+   * every tool reads this template and ignores the model's productType
+   * argument, so the Agent can never open the wrong garment.
+   */
+  getLangChainTools(fixedProductType?: string) {
+    const pick = (requested: string) => fixedProductType || requested;
+    const productTypeHint = fixedProductType
+      ? `productType is fixed by the server to "${fixedProductType}"; pass "${fixedProductType}" (any other value is ignored).`
+      : 'For a single upper garment, pass productType exactly as jersey. Never pass suit (a top-and-pants set) or invent alternate types. The backend maps jersey to the configured basketball jersey SVG template.';
     const getBoundary = tool(
       async ({ productType }) =>
-        JSON.stringify(await this.getJerseyBoundary({ productType })),
+        JSON.stringify(await this.getJerseyBoundary({ productType: pick(productType) })),
       {
         name: 'get_jersey_boundary',
         description:
-          'Read the actual jersey SVG template. For a single upper garment, pass productType exactly as jersey. Never pass suit (a top-and-pants set) or invent alternate types. The backend maps jersey to the configured basketball jersey SVG template. Returns semantic physical garment-region IDs, allowed operations, exact logo image slots, named text paths (TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, NUMBER_BACK), their SVG path geometry, transformed bounds and matrices. Do not use legacy COLOUR_* IDs as physical panels.',
+          'Read the actual garment SVG template. ' + productTypeHint + ' Returns semantic physical garment-region IDs, allowed operations, exact logo image slots, named text paths (TEAM_NAME, NUMBER_FRONT, PLAYER_NAME, NUMBER_BACK when the template has them), their SVG path geometry, transformed bounds and matrices. Do not use legacy COLOUR_* IDs as physical panels.',
         schema: z.object({ productType: z.string().min(1).max(100) }),
       },
     );
 
     const getGarmentRegion = tool(
       async ({ productType, regionId }) =>
-        JSON.stringify(await this.getGarmentRegion({ productType, regionId })),
+        JSON.stringify(await this.getGarmentRegion({ productType: pick(productType), regionId })),
       {
         name: 'get_garment_region',
         description:
-          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. For a single upper garment, use productType exactly as jersey. Never use suit. Use the same productType for all boundary tools. Call only when detailed geometry is needed for a specific region.',
+          'Get the exact SVG path geometry, bounds, and transform for one semantic physical garment region. ' + productTypeHint + ' Use the same productType for all boundary tools. Call only when detailed geometry is needed for a specific region.',
         schema: z.object({
           productType: z.string().min(1).max(100),
           regionId: z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128),
@@ -86,7 +120,7 @@ export class JerseyBoundaryTools {
     const validatePlacement = tool(
       async ({ productType, targetRegion, x, y, width, height, rotation }) =>
         JSON.stringify(await this.validateImagePlacement({
-          productType, targetRegion, x, y, width, height, rotation,
+          productType: pick(productType), targetRegion, x, y, width, height, rotation,
         })),
       {
         name: 'validate_image_placement',

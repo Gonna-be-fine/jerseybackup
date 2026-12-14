@@ -133,3 +133,44 @@ describe('JerseyBoundaryTools', () => {
       .rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('JerseyBoundaryTools with jersey + pant templates', () => {
+  let boundaryService: jest.Mocked<Pick<BoundaryService, 'getBoundary' | 'getSupportedProductTypes'>>;
+  let tools: JerseyBoundaryTools;
+
+  beforeEach(() => {
+    boundaryService = {
+      getBoundary: jest.fn().mockResolvedValue({
+        productType: 'basketball-pant', sourceFile: 'p.svg', viewBox: { x: 0, y: 0, width: 1, height: 1 },
+        colorRegions: [], garmentRegions: [], imageSlots: [], textPaths: [],
+      }),
+      getSupportedProductTypes: jest.fn().mockReturnValue(['basketball', 'basketball-pant']),
+    };
+    tools = new JerseyBoundaryTools(boundaryService as unknown as BoundaryService);
+  });
+
+  it('resolves exact keys, aliases and unknown labels by garment kind', () => {
+    expect(tools.resolveProductType('basketball-pant')).toBe('basketball-pant');
+    expect(tools.resolveProductType('jersey')).toBe('basketball');
+    expect(tools.resolveProductType('pant')).toBe('basketball-pant');
+    expect(tools.resolveProductType('Shorts')).toBe('basketball-pant');
+    // Generic / model-written upper-garment labels keep mapping to the jersey.
+    expect(tools.resolveProductType('sportswear')).toBe('basketball');
+    expect(tools.resolveProductType('basketball jersey')).toBe('basketball');
+    expect(tools.resolveProductType('篮球短裤')).toBe('basketball-pant');
+  });
+
+  it('treats suit as a set of pieces, never as one template', () => {
+    expect(() => tools.resolveProductType('suit')).toThrow(BadRequestException);
+    expect(tools.isSuitProductType('Suit')).toBe(true);
+    expect(tools.resolveSuitPieces('suit')).toEqual({ jersey: 'basketball', pant: 'basketball-pant' });
+    expect(() => tools.resolveSuitPieces('basketball')).toThrow(BadRequestException);
+  });
+
+  it('pins every boundary tool to the server-chosen template', async () => {
+    const [getBoundary] = tools.getLangChainTools('basketball-pant');
+    await (getBoundary as any).invoke({ productType: 'jersey' });
+    expect(boundaryService.getBoundary).toHaveBeenCalledWith('basketball-pant');
+    expect(getBoundary.description).toContain('fixed by the server');
+  });
+});

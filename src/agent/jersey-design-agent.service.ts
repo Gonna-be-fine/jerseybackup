@@ -18,6 +18,16 @@ import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { JerseyDesignStateService } from './jersey-design-state.service';
 import { JerseyDesignDocument } from './schemas/jersey-design-document.schema';
 import type { JerseyDesignDocumentV2 } from './schemas/jersey-design-document-v2.schema';
+
+/** Optional knobs for one Agent v2 run (used by the suit pant pass). */
+export interface DesignAgentRunOptions {
+  /** Start from this document instead of an empty one (it must match the template). */
+  initialDocumentV2?: JerseyDesignDocumentV2;
+  /** Model round budget before the rule-repair pass (default 20). */
+  maxModelRounds?: number;
+  /** Tools the Agent must not see in this run (e.g. text/decal tools on a pant). */
+  excludeToolNames?: string[];
+}
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
@@ -1040,6 +1050,7 @@ export class JerseyDesignAgent {
     _initialDocument?: JerseyDesignDocument,
     _allowedPhysicalRegionIds?: string[],
     traceId = 'untracked',
+    options: DesignAgentRunOptions = {},
   ): Promise<JerseyDesignAgentResult & {
     designDocument: JerseyDesignDocument;
     designDocumentV2: JerseyDesignDocumentV2;
@@ -1050,7 +1061,9 @@ export class JerseyDesignAgent {
     const initStartedAt = Date.now();
     // The v2 document is the Agent's working state. V1 is emitted only as a
     // compatibility projection for the existing API/frontend during migration.
-    const currentDocument = await this.designState.createEmptyDocumentV2(productType);
+    const currentDocument = options.initialDocumentV2
+      ? this.designState.cloneDocumentV2(options.initialDocumentV2)
+      : await this.designState.createEmptyDocumentV2(productType);
     await this.designState.assertTemplateMatchesV2(currentDocument, productType);
     this.logger.log(`[AI Design][${traceId}] DONE initialize v2 design state (${Date.now() - initStartedAt}ms)`);
 
@@ -1068,16 +1081,18 @@ export class JerseyDesignAgent {
       productType: this.resolveProductType(productType),
       ruleContext: { boundary: ruleBoundary },
     };
+    const excluded = new Set(options.excludeToolNames || []);
     const tools = [
-      ...this.boundaryTools.getLangChainTools(),
+      // The server owns the template: the Agent cannot open another garment.
+      ...this.boundaryTools.getLangChainTools(this.resolveProductType(productType)),
       ...this.designTools.getLangChainTools(),
       ...this.designStateTools.getLangChainToolsV2(context),
-    ];
+    ].filter((item) => !excluded.has(item.name));
     const toolsByName = new Map<string, any>(tools.map((item) => [item.name, item] as [string, any]));
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
     // One extra budget window is opened for the deterministic-rule repair pass.
-    const MAX_MODEL_ROUNDS = 20;
+    const MAX_MODEL_ROUNDS = options.maxModelRounds ?? 20;
     const REPAIR_MODEL_ROUNDS = 6;
     let maxModelRounds = MAX_MODEL_ROUNDS;
     const MAX_TOOL_ERRORS = 6;
@@ -1293,6 +1308,8 @@ export class JerseyDesignAgent {
       }));
     const legacyPanelOverlays = v2.layers.overlays.flatMap((item) => {
       if (item.type !== 'shape' || item.shape !== 'polygon' || !item.points || !item.fill) return [];
+      // The V1 projection only knows the jersey regions; other templates (pant legs) live in V2 only.
+      if (!['FRONT_BODY', 'BACK_BODY', 'LEFT_SLEEVE', 'RIGHT_SLEEVE', 'COLLAR'].includes(item.regionId)) return [];
       return [{
         id: item.id,
         regionId: item.regionId as 'FRONT_BODY' | 'BACK_BODY' | 'COLLAR' | 'LEFT_SLEEVE' | 'RIGHT_SLEEVE',

@@ -34,6 +34,8 @@ export class GarmentGraphicsService {
     const { region } = await this.boundary.getGarmentRegion(productType, regionId);
     const profile = this.getProfile(productType);
     const shape = buildRegionShape(region, profile.anchorOverrides?.[regionId]);
+    const seamLine = profile.seamLines?.[regionId];
+    if (seamLine) shape.seamLine = seamLine.map((p) => ({ ...p }));
     this.shapes.set(key, shape);
     return shape;
   }

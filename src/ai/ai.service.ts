@@ -34,6 +34,7 @@ import { inpaintMaskBoxes, planReferenceArtwork, routeReferenceAnalysis, validGa
 import { getImageSize } from '../image-generation/image-edit.types';
 import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
 import { prepareInpaintInputs } from '../agent/graphics/reference-prep';
+import { SuitDesignService } from '../agent/suit/suit-design.service';
 
 const AI_COSTS = {
   design: 8,
@@ -134,6 +135,7 @@ export class AiService {
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
     @Optional() private readonly garmentGraphics?: GarmentGraphicsService,
+    @Optional() private readonly suitDesign?: SuitDesignService,
   ) {}
 
   /**
@@ -322,7 +324,13 @@ export class AiService {
 
     let traceId = randomUUID().slice(0, 8);
     const requestStartedAt = Date.now();
-    this.logger.log(`[AI Design][${traceId}] REQUEST received productType=${dto.productType || 'basketball'} workflow=legacy promptLength=${dto.prompt?.length || 0}`);
+    // A suit is designed as its jersey piece (Agent) + a pant piece derived by
+    // deterministic link rules. Resolve the pieces before charging anything.
+    const suitPieces = this.suitDesign?.isSuitProductType(dto.productType)
+      ? this.suitDesign.resolveSuitPieces(dto.productType!)
+      : null;
+    const pieceDto: AiDesignDto = suitPieces ? { ...dto, productType: suitPieces.jersey } : dto;
+    this.logger.log(`[AI Design][${traceId}] REQUEST received productType=${dto.productType || 'basketball'}${suitPieces ? ` (suit: ${suitPieces.jersey} + ${suitPieces.pant})` : ''} workflow=legacy promptLength=${dto.prompt?.length || 0}`);
     const task = await this.traceStep(traceId, 'create task', () =>
       this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design),
     );
@@ -337,8 +345,11 @@ export class AiService {
       charged = true;
 
       const result = await this.traceStep(traceId, 'build design result', () =>
-        this.buildDesignResult(dto, userId, String(task.id)),
+        this.buildDesignResult(pieceDto, userId, String(task.id), false, { suit: Boolean(suitPieces) }),
       );
+      if (suitPieces) {
+        await this.attachLinkedPant(result as Record<string, unknown>, dto, suitPieces.pant, String(task.id));
+      }
       await this.traceStep(traceId, 'persist task result', () => this.completeTask(task, result));
 
       const balance = await this.traceStep(traceId, 'get points balance', () =>
@@ -362,6 +373,61 @@ export class AiService {
     }
   }
 
+  /**
+   * Suit: derive the pant piece from the finished jersey document (rules
+   * baseline), then let the pant Agent restyle it unless dto.pantDesign is
+   * "rules". An Agent failure keeps the baseline; a baseline failure does not
+   * fail the request either: the jersey is complete and billed, and the
+   * result reports pantLink.status so the client can retry or warn.
+   */
+  private async attachLinkedPant(
+    result: Record<string, unknown>,
+    dto: AiDesignDto,
+    pantProductType: string,
+    taskId: string,
+  ) {
+    const suitProductType = dto.productType || 'suit';
+    const suitDesign = this.suitDesign;
+    if (!suitDesign) throw new Error('SuitDesignService is not available.');
+    if (!result.designDocumentV2) {
+      result.suitDesign = null;
+      result.pantLink = { status: 'failed', error: 'The jersey piece has no V2 design document.' };
+      return;
+    }
+    try {
+      const jerseyDocument = JerseyDesignDocumentV2Schema.parse(result.designDocumentV2);
+      let pant = await this.traceStep(taskId, 'link pant piece from jersey', () =>
+        suitDesign.buildLinkedPant(jerseyDocument, pantProductType, taskId),
+      );
+      if (dto.pantDesign !== 'rules') {
+        const baseline = pant;
+        try {
+          pant = await this.traceStep(taskId, 'design pant piece / Agent', () =>
+            suitDesign.designPantWithAgent(jerseyDocument, baseline, dto.prompt, taskId),
+          );
+        } catch (error) {
+          this.logger.warn(`[AI Design][${taskId}] pant Agent failed, keeping the rules baseline: ${this.getErrorMessage(error)}`);
+          pant = { ...baseline, agentError: this.getErrorMessage(error) };
+        }
+      }
+      result.suitDesign = suitDesign.composeSuit(suitProductType, jerseyDocument, pant);
+      result.pantDesignDocumentV2 = pant.document;
+      result.pantLink = {
+        status: 'completed',
+        source: pant.source,
+        mapped: pant.mapped,
+        skipped: pant.skipped,
+        ruleReport: pant.ruleReport,
+        agentError: pant.agentError,
+      };
+      const jerseyExplanation = typeof result.explanation === 'string' ? result.explanation : '';
+      result.explanation = [jerseyExplanation, pant.document.metadata.explanation].filter(Boolean).join('\n');
+    } catch (error) {
+      this.logger.error(`[AI Design][${taskId}] pant link failed: ${this.getErrorMessage(error)}`);
+      result.suitDesign = null;
+      result.pantLink = { status: 'failed', error: this.getErrorMessage(error) };
+    }
+  }
 
   /**
    * Staged concept workflow. One initial request is charged; selecting a
@@ -1623,10 +1689,11 @@ export class AiService {
     userId: number,
     taskId: string,
     _requireAgentResult = false,
+    options: { suit?: boolean } = {},
   ) {
     // V2 is the only execution path. A failure must reach the request handler.
     let result: any = await this.traceStep(taskId, 'V2 design Agent', () =>
-      this.tryBuildToolDrivenDesignResult(dto, taskId),
+      this.tryBuildToolDrivenDesignResult(dto, taskId, options),
     );
     if (!result) {
       throw new Error('V2 design Agent returned no design result.');
@@ -1929,7 +1996,7 @@ export class AiService {
   /**
    * V2 tool-driven execution. Failures propagate instead of invoking another design path.
    */
-  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string) {
+  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string, options: { suit?: boolean } = {}) {
     const startedAt = Date.now();
     this.logger.log('[AI Design][' + traceId + '] START tool-driven Agent path');
     if (!this.hasZhipuKey()) {
@@ -1983,6 +2050,11 @@ export class AiService {
       '- Front/back: share the same visual DNA (motif, palette, edge language) with different scale or placement. Not identical, never unrelated.',
       '- Keep all text and numbers visually clear of panel overlays: place text in clean negative space, never let a diagonal sash cross through the team name or jersey number. Use one consistent high-contrast typography palette for front and back.',
       ...graphicsProfile.designNotes.map((note) => '- ' + note),
+      ...(options.suit
+        ? [
+            '- This jersey is the top of a matching suit. The shorts are designed after it from your result: FRONT_BODY color -> legs, side-panel -> a side insert down the leg seam, side-stripes (or the COLLAR/sleeve trim color) -> side stripes down the leg seam, hem-band -> leg cuffs, and gradient-fade / halftone / pinstripes / geometric-mosaic / top-bottom color-split are carried over. Sashes, yokes, chest bands, chevrons and symbols stay on the jersey only, so make sure the palette and the side / hem treatment express the concept.',
+          ]
+        : []),
       '',
       '# Tool rules',
       '- set_region_color: every solid fill, including COLLAR and sleeves. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',

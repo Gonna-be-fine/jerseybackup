@@ -9,6 +9,7 @@ import { JerseyDesignStateTools } from './tools/jersey-design-state.tools';
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
 import { JerseyDesignTools } from './tools/jersey-design.tools';
 import { GarmentGraphicsService } from './graphics/garment-graphics.service';
+import { SuitDesignService } from './suit/suit-design.service';
 
 @Module({
   imports: [BoundaryModule, ResourcesModule, ImageGenerationModule],
@@ -20,7 +21,8 @@ import { GarmentGraphicsService } from './graphics/garment-graphics.service';
     JerseyDesignStateService,
     JerseyDesignStateTools,
     GarmentGraphicsService,
+    SuitDesignService,
   ],
-  exports: [JerseyBoundaryTools, JerseyDesignTools, JerseyDesignAgent, JerseyDesignStateService, JerseyDesignStateTools, ZhipuChatModelProvider, GarmentGraphicsService],
+  exports: [JerseyBoundaryTools, JerseyDesignTools, JerseyDesignAgent, JerseyDesignStateService, JerseyDesignStateTools, ZhipuChatModelProvider, GarmentGraphicsService, SuitDesignService],
 })
 export class AgentModule {}
