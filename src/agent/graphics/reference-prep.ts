@@ -1,5 +1,6 @@
 import sharp = require('sharp');
 import type { NormalizedBox } from '../../image-generation/image-edit.types';
+import { pushPullFill } from '../../image-generation/image-compose';
 import type { Point } from './garment-graphics';
 
 /**
@@ -29,6 +30,12 @@ export interface FabricPrepOptions {
   neckMargin?: number;
   /** Lettering, numbers, logos on this view: 0..1 boxes of the WHOLE image. */
   textBoxes?: NormalizedBox[];
+  /**
+   * Fill / outline colors of the lettering on this view. When given, only
+   * the letter-colored pixels inside each text box are repainted (dilated a
+   * little), not the whole box: a box-sized hole comes back as a flat patch.
+   */
+  letterColors?: string[];
 }
 
 const GRID_W = 96;
@@ -134,7 +141,8 @@ export function buildFabricMask(options: Omit<FabricPrepOptions, 'crop'> & { cro
     }
   }
   // Remove lettering / numbers / logos so they are neither kept nor mirrored.
-  if (options.crop && options.textBoxes?.length) {
+  // (With letter colors this is done per pixel in prepareInpaintInputs.)
+  if (options.crop && options.textBoxes?.length && !options.letterColors?.length) {
     const crop = options.crop;
     for (const box of options.textBoxes) {
       const pad = 0.025;
@@ -150,6 +158,67 @@ export function buildFabricMask(options: Omit<FabricPrepOptions, 'crop'> & { cro
   return current;
 }
 
+/** Inside-the-outline grid over the WHOLE panel (hidden hem included): 255 inside. */
+function insideOutlineGrid(options: Pick<FabricPrepOptions, 'outline'>): Buffer {
+  const polys = subpaths(options.outline?.length ? options.outline : GENERIC_TANK_OUTLINE);
+  const grid = Buffer.alloc(GRID_W * GRID_H);
+  for (let r = 0; r < GRID_H; r += 1) {
+    const xs = crossings(polys, (r + 0.5) / GRID_H);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      for (let c = 0; c < GRID_W; c += 1) {
+        const u = (c + 0.5) / GRID_W;
+        if (u >= xs[k] && u <= xs[k + 1]) grid[r * GRID_W + c] = 255;
+      }
+    }
+  }
+  return grid;
+}
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const v = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/**
+ * Letter pixels inside the text boxes (1 = repaint), on the visible crop.
+ * A box whose pixels barely match the letter colors (a logo in other
+ * colors) or almost all match (letters the color of the fabric) is
+ * repainted whole, as before.
+ */
+export function letterPixelMask(
+  crop: Buffer,
+  width: number,
+  height: number,
+  options: Pick<FabricPrepOptions, 'crop' | 'textBoxes' | 'letterColors'>,
+): Uint8Array {
+  const out = new Uint8Array(width * height);
+  const colors = (options.letterColors || []).map(hexToRgb).filter(Boolean) as Array<[number, number, number]>;
+  if (!options.crop || !options.textBoxes?.length || !colors.length) return out;
+  const c = options.crop;
+  const pad = 0.012;
+  const near = (p: number) => colors.some(([r, g, b]) => Math.hypot(crop[p * 3] - r, crop[p * 3 + 1] - g, crop[p * 3 + 2] - b) < 80);
+  for (const box of options.textBoxes) {
+    const x0 = Math.max(0, Math.floor(((box.x - pad - c.x) / c.width) * width));
+    const x1 = Math.min(width, Math.ceil(((box.x + box.width + pad - c.x) / c.width) * width));
+    const y0 = Math.max(0, Math.floor(((box.y - pad - c.y) / c.height) * height));
+    const y1 = Math.min(height, Math.ceil(((box.y + box.height + pad - c.y) / c.height) * height));
+    if (x1 <= x0 || y1 <= y0) continue;
+    let matched = 0;
+    for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) if (near(y * width + x)) matched += 1;
+    const share = matched / ((x1 - x0) * (y1 - y0));
+    const whole = share < 0.03 || share > 0.85;
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        const p = y * width + x;
+        if (whole || near(p)) out[p] = 1;
+      }
+    }
+  }
+  return out;
+}
+
 export interface InpaintInputs {
   /** The garment crop scaled to the output size (bottom padded when shorts hide the hem). */
   imageDataUrl: string;
@@ -161,6 +230,8 @@ export interface InpaintInputs {
   height: number;
   /** Share of the canvas that will be repainted. */
   maskedRatio: number;
+  /** Share of the garment fabric (inside the outline) that will be repainted. */
+  fabricMaskedRatio: number;
 }
 
 const round64 = (v: number) => Math.max(64, Math.round(v / 64) * 64);
@@ -202,14 +273,30 @@ export async function prepareInpaintInputs(reference: Buffer, options: FabricPre
     .resize(width, visibleH, { fit: 'fill', kernel: 'cubic' }).threshold(48).extractChannel(0).raw().toBuffer();
   const mask = Buffer.alloc(width * height, 255);
   grown.copy(mask, 0, 0, width * visibleH);
+  // Letter-shaped holes, grown so anti-aliased edges and outlines go too.
+  if (options.letterColors?.length && options.textBoxes?.length) {
+    const letters = letterPixelMask(crop, width, visibleH, options);
+    const raw = Buffer.alloc(width * visibleH);
+    for (let p = 0; p < raw.length; p += 1) raw[p] = letters[p] ? 255 : 0;
+    const radius = Math.max(3, Math.round(width / 110));
+    const blurred = await sharp(raw, { raw: { width, height: visibleH, channels: 1 } }).blur(radius).extractChannel(0).raw().toBuffer();
+    for (let p = 0; p < blurred.length; p += 1) if (blurred[p] > 10) mask[p] = 255;
+  }
   const maskPng = await sharp(mask, { raw: { width, height, channels: 1 } }).blur(2).png().toBuffer();
   const soft = await sharp(maskPng).extractChannel(0).raw().toBuffer();
 
+  // Holes outside the outline are clipped away by the panel anyway: the
+  // "too much to repaint" decision only looks at the fabric.
+  const inside = await sharp(insideOutlineGrid(options), { raw: { width: GRID_W, height: GRID_H, channels: 1 } })
+    .resize(width, height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+  let insideCount = 0;
+  let insideMasked = 0;
   let masked = 0;
   const preview = Buffer.from(image);
   for (let p = 0; p < width * height; p += 1) {
     const a = soft[p] / 255;
     masked += a;
+    if (inside[p] > 127) { insideCount += 1; insideMasked += a; }
     preview[p * 3] = Math.round(preview[p * 3] * (1 - a * 0.6) + 255 * a * 0.6);
     preview[p * 3 + 1] = Math.round(preview[p * 3 + 1] * (1 - a * 0.6));
     preview[p * 3 + 2] = Math.round(preview[p * 3 + 2] * (1 - a * 0.6) + 255 * a * 0.6);
@@ -223,5 +310,35 @@ export async function prepareInpaintInputs(reference: Buffer, options: FabricPre
     width,
     height,
     maskedRatio: masked / (width * height),
+    fabricMaskedRatio: insideCount ? insideMasked / insideCount : masked / (width * height),
   };
+}
+
+export interface ExtractInput {
+  /** The garment crop with everything that is not print smoothed away. */
+  imageDataUrl: string;
+  width: number;
+  height: number;
+  /** Share of the garment fabric that was smoothed away. */
+  fabricMaskedRatio: number;
+}
+
+/**
+ * Input for "extract the flat print": the same mask as inpainting
+ * (background, collar, trims, vector side panels, lettering, a hidden hem),
+ * but the masked pixels are filled with a smooth blend of the surrounding
+ * colors and the image model redraws the WHOLE canvas. Nothing of the photo
+ * is composited back, so wrinkles, shading and mesh never reach the print;
+ * the smoothing only stops the model from seeing (and redrawing) the
+ * garment outline, the trims and the side panels.
+ */
+export async function prepareExtractInput(reference: Buffer, options: FabricPrepOptions): Promise<ExtractInput> {
+  const inputs = await prepareInpaintInputs(reference, options);
+  const { width, height } = inputs;
+  const decode = (url: string) => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+  const image = await sharp(decode(inputs.imageDataUrl)).removeAlpha().raw().toBuffer();
+  const mask = await sharp(decode(inputs.maskDataUrl)).greyscale().extractChannel(0).raw().toBuffer();
+  const filled = pushPullFill(image, mask, width, height);
+  const png = await sharp(filled, { raw: { width, height, channels: 3 } }).png().toBuffer();
+  return { imageDataUrl: `data:image/png;base64,${png.toString('base64')}`, width, height, fabricMaskedRatio: inputs.fabricMaskedRatio };
 }

@@ -80,6 +80,62 @@ export const GARMENT_PRINT_PROMPT =
 const GARMENT_NEGATIVE = `${BASE_NEGATIVE}, jersey, tank top, shirt, garment, clothing, mockup, product photo, silhouette, neckline, armhole, sleeve, trim, piping, side panel, ribbed collar, white background, grey background, empty background, isolated object, border, frame, split image, two panels, diptych, shorts, waistband, drawstring, hem band`;
 const PLACEMENT_NEGATIVE = `${BASE_NEGATIVE}, tiled, repeated pattern, split image, two panels, diptych, vertical seam, mirrored halves`;
 
+/**
+ * Prompt for "extract the flat print": the model redraws the whole canvas
+ * from the (pre-smoothed) garment crop. The base color is named explicitly
+ * (a plain palette list made models pick an accent as the background), and
+ * the result must be a flat print file, not a photo.
+ */
+export function buildExtractPrompt(input: { description?: string; baseColor?: string; motifColors?: string[]; occluded?: boolean }): string {
+  const motif = (input.motifColors || []).filter((c) => c && c !== input.baseColor).slice(0, 4);
+  return [
+    GARMENT_PRINT_PROMPT,
+    descriptionPrompt(input.description || '').trim(),
+    'Blurry smudged areas are places where the collar, trims, side panels, lettering or background were removed: continue the pattern through them.',
+    input.occluded ? 'The bottom of the panel was hidden in the photo: continue the print down to the bottom edge.' : '',
+    input.baseColor ? `Background and dominant color: ${input.baseColor}, covering most of the canvas.` : '',
+    motif.length ? `The motifs use only ${motif.join(', ')}. Do not use any other color, and never make ${motif[0]} the background.` : '',
+    'The result must look like a clean vector-style print file: flat solid colors with crisp edges, no photographic shading, no fabric folds, no highlights, no gradients that come from lighting.',
+    'Remove every letter, word, number and logo (team name, player name, numbers, brand marks) and continue the pattern where they were.',
+  ].filter(Boolean).join(' ');
+}
+
+export const EXTRACT_NEGATIVE = 'wrinkles, folds, shadows, lighting, perspective, fabric texture, mesh, text, letters, numbers, logo, jersey outline, collar, neckline, armhole, side panel, background';
+
+/**
+ * Order of the extraction jobs: sides with little to smooth away first;
+ * a side with too much hidden (`ratio` > maxRatio, e.g. a huge team name)
+ * is redrawn from an already extracted OTHER side instead of from its own
+ * mostly-blank crop. `siblings` lists the candidates, best first; empty =
+ * no usable other side (generate from the description).
+ */
+export function orderExtractJobs(
+  items: Array<{ id: string; side: 'front' | 'back'; ratio: number }>,
+  maxRatio: number,
+): Array<{ id: string; heavy: boolean; siblings: string[] }> {
+  const light = items.filter((i) => i.ratio <= maxRatio).sort((a, b) => a.ratio - b.ratio);
+  const heavy = items.filter((i) => i.ratio > maxRatio).sort((a, b) => a.ratio - b.ratio);
+  return [
+    ...light.map((i) => ({ id: i.id, heavy: false, siblings: [] as string[] })),
+    ...heavy.map((i) => ({ id: i.id, heavy: true, siblings: light.filter((l) => l.side !== i.side).map((l) => l.id) })),
+  ];
+}
+
+/** Redraw one panel's print from the flat print already extracted for the other panel. */
+export function buildSiblingPrompt(input: { side: 'front' | 'back'; otherSide: 'front' | 'back'; description?: string; baseColor?: string; motifColors?: string[] }): string {
+  const motif = (input.motifColors || []).filter((c) => c && c !== input.baseColor).slice(0, 4);
+  const layout = descriptionPrompt(input.description || '').trim().replace(/^The print in the photo:/, `The ${input.side} print:`);
+  return [
+    `This image is the flat sublimation print of the ${input.otherSide} panel of a jersey.`,
+    `Create the matching flat print for the ${input.side} panel of the same jersey: the same motifs, style, line widths, scale, density and colors, as one continuous full-bleed print filling the whole canvas edge to edge.`,
+    layout,
+    layout ? `Follow that ${input.side} layout; do not simply copy the ${input.otherSide} panel.` : '',
+    input.baseColor ? `Background and dominant color: ${input.baseColor}.` : '',
+    motif.length ? `The motifs use only ${motif.join(', ')}.` : '',
+    'Clean vector-style print file: flat solid colors with crisp edges, no shading, no fabric folds. No text, letters, numbers, logos, jersey outline, collar or background.',
+  ].filter(Boolean).join(' ');
+}
+
 /** The vision model's own description of this print, passed through as-is. */
 function descriptionPrompt(description: string): string {
   const text = (description || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
@@ -280,8 +336,17 @@ export function routeReferenceAnalysis(
     // The vision model decides per side whether there is artwork the vector
     // library cannot draw. Imperfect geometric matches stay vector. Older
     // analyses without that verdict fall back to "a complex-artwork element exists".
-    const verdict = view.artwork && typeof view.artwork === 'object' && typeof view.artwork.present === 'boolean' ? view.artwork : null;
-    const present = verdict ? verdict.present === true : artElements.length > 0;
+    let verdict = view.artwork && typeof view.artwork === 'object' && typeof view.artwork.present === 'boolean' ? view.artwork : null;
+    let present = verdict ? verdict.present === true : artElements.length > 0;
+    // Textures the vision model listed as geometric that the vector library
+    // can only caricature (ethnic ornament, multi-color shard camo, brush /
+    // claw textures, dots visible only inside other shapes): image mode.
+    const promoted = !present && boxes[side] ? complexPrintOf(vectorElements, view.baseColor) : null;
+    if (promoted) {
+      verdict = promoted;
+      view.artwork = promoted;
+      present = true;
+    }
     if (!present) {
       view.elements = vectorElements;
       routing[side] = { mode: 'vector', ...(artElements.length ? { ignoredArtElements: artElements.map((e) => e?.description || e?.type) } : {}) };
@@ -301,9 +366,13 @@ export function routeReferenceAnalysis(
       // The whole panel is inpainted from the photo, so the surface print
       // (gradients, dots, stripes...) is already in the image; only the
       // structural graphics are redrawn as vectors on top.
-      const structural = vectorElements.filter((e) => STRUCTURAL_TYPES.has(String(e?.type || '').toLowerCase()));
+      // A promoted print already contains its claw marks / shapes.
+      const structural = vectorElements.filter((e) => {
+        const type = String(e?.type || '').toLowerCase();
+        return STRUCTURAL_TYPES.has(type) && !(promoted && (type === 'slash-strokes' || type === 'custom-shape'));
+      });
       view.elements = [art, ...structural];
-      routing[side] = { mode: 'image', artwork: description, vectorElements: structural.map((e) => e?.type) };
+      routing[side] = { mode: 'image', artwork: description, vectorElements: structural.map((e) => e?.type), ...(promoted ? { promotedFrom: promoted.from } : {}) };
     } else {
       view.elements = [art, ...vectorElements];
       routing[side] = { mode: 'mixed', artwork: description, reason: 'no usable garmentBox' };
@@ -312,6 +381,54 @@ export function routeReferenceAnalysis(
   if (boxes.rejected.length) routing.rejectedGarmentBoxes = boxes.rejected;
   out.routing = routing;
   return out as Record<string, any> & { routing: Record<string, any> };
+}
+
+/** Surface textures a promoted print replaces. */
+const TEXTURE_ELEMENT_TYPES = new Set(['geometric-mosaic', 'halftone', 'pinstripes', 'gradient-fade', 'slash-strokes', 'custom-shape']);
+const COMPLEX_PRINT_WORDS = /(ethnic|tribal|folk|aztec|batik|songket|ikat|damask|filigree|paisley|baroque|arabesque|ornament|camo|camouflage|brush|grunge|paint(ed)? stroke|splatter|spray|distressed|marble|tie[- ]?dye|watercolou?r|claw|scratch|民族|迷彩|笔刷|花纹)/i;
+const CLIPPED_TEXTURE = /\b(inside|within|filling|filled into|clipped to|layered (over|with))\b/i;
+const SHARD_WORDS = /(shard|shatter|fragment|splinter|碎)/i;
+
+function hexDistance(a: string, b: string): number {
+  const v = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [v(a), v(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+
+/**
+ * A synthetic artwork verdict when the side's surface elements describe a
+ * print the vector library cannot draw convincingly; null otherwise.
+ */
+export function complexPrintOf(elements: Array<Record<string, any>>, baseColor?: string): (Record<string, any> & { from: string[] }) | null {
+  const textures = elements.filter((e) => TEXTURE_ELEMENT_TYPES.has(String(e?.type || '').toLowerCase()));
+  const hits = textures.filter((e) => {
+    const type = String(e?.type || '').toLowerCase();
+    // Claw marks / single shapes are drawn as vectors; only surface textures decide.
+    if (type === 'slash-strokes' || type === 'custom-shape') return false;
+    const text = `${e?.description || ''}`;
+    if (COMPLEX_PRINT_WORDS.test(text)) return true;
+    if ((type === 'halftone' || type === 'geometric-mosaic') && CLIPPED_TEXTURE.test(text)) return true;
+    if (type === 'geometric-mosaic' && SHARD_WORDS.test(text)) {
+      // Shards in two or more colors that differ from the base: camouflage, not a tone-on-tone mosaic.
+      const colors = [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])]
+        .filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c));
+      const distinct = colors.filter((c, i) => colors.findIndex((d) => hexDistance(c, d) < 40) === i)
+        .filter((c) => !baseColor || !/^#[0-9a-f]{6}$/i.test(baseColor) || hexDistance(c, baseColor) >= 40);
+      return distinct.length >= 2;
+    }
+    return false;
+  });
+  if (!hits.length) return null;
+  const description = textures.map((e) => e?.description).filter(Boolean).join('; ').slice(0, 400);
+  const colors = Array.from(new Set(textures.flatMap((e) => [e?.color, ...(Array.isArray(e?.hints?.colors) ? e.hints.colors : [])])
+    .filter((c): c is string => typeof c === 'string' && c.startsWith('#'))));
+  return {
+    present: true,
+    description,
+    printKind: /(all[- ]?over|allover|repeat|entire|whole|across the (body|back|panel))/i.test(description) ? 'repeat' : 'placement',
+    colors,
+    from: hits.map((e) => String(e.type)),
+  };
 }
 
 /** Relative luminance-ish lightness 0..1 of a hex color. */
@@ -368,6 +485,30 @@ export function hemOccluderTop(view: Record<string, any>, garment: NormalizedBox
   return top;
 }
 
+/** Share of the garment width an occluder must span to hide the whole hem. */
+const HEM_CUT_MIN_WIDTH = 0.6;
+
+/**
+ * Where to cut the crop because the hem is hidden. The vision model's
+ * occluderTop is one height for the whole width; when its occluder boxes
+ * only cover a corner (shorts lying over one side), cutting there would also
+ * drop the visible print next to them. Then nothing is cut: the occluder
+ * boxes are masked like lettering instead.
+ */
+export function hemCutTop(view: Record<string, any>, garment: NormalizedBox | undefined): number | undefined {
+  const explicit = toUnit(view?.occluderTop);
+  if (!garment) return explicit;
+  const boxes = (Array.isArray(view?.occluders) ? view.occluders : [])
+    .map((raw: unknown) => toBox(raw))
+    .filter((b: NormalizedBox | undefined): b is NormalizedBox => Boolean(b))
+    .filter((b: NormalizedBox) => b.y + b.height > garment.y + garment.height * 0.5);
+  if (!boxes.length) return explicit ?? hemOccluderTop(view, garment);
+  const widest = Math.max(...boxes.map((b: NormalizedBox) =>
+    Math.min(b.x + b.width, garment.x + garment.width) - Math.max(b.x, garment.x)));
+  if (widest < garment.width * HEM_CUT_MIN_WIDTH) return undefined;
+  return explicit ?? hemOccluderTop(view, garment);
+}
+
 export function planReferenceArtwork(
   compiled: CompiledReference,
   analysis: Record<string, any>,
@@ -402,7 +543,7 @@ export function planReferenceArtwork(
     // the layout and scale of the print) and let the prompt unwrap it. Only
     // when no usable garment box exists, fall back to the element bbox.
     // Shorts/logos laid over the hem: crop above them and ask for an extension.
-    const occluderTop = toUnit(view.occluderTop) ?? hemOccluderTop(view, fullGarmentBox);
+    const occluderTop = hemCutTop(view, fullGarmentBox);
     let garmentBox = fullGarmentBox;
     let visibleFraction: number | undefined;
     if (fullGarmentBox && occluderTop !== undefined) {

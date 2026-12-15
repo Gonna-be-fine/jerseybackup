@@ -306,7 +306,10 @@ export class JerseyDesignStateTools {
         if (!context.allowedPhysicalRegionIds.includes(regionId)) {
           throw new Error(`Unknown physical garment region "${regionId}".`);
         }
-        const dataUrl = await this.imageGeneration.generateImage(prompt, aspectRatio);
+        // Generated artwork is laid on a garment panel: it must be opaque and
+        // fill the canvas (models sometimes paint a fake transparency grid).
+        const fullBleed = `${prompt.trim()} Opaque full-bleed artwork filling the whole canvas edge to edge on a solid colored background; no transparency, no checkerboard pattern, no white border or margin, no garment shape.`;
+        const dataUrl = await this.imageGeneration.generateImage(fullBleed, aspectRatio);
         const mimeType = dataUrl.match(/^data:([^;]+);base64,/)?.[1] || 'image/png';
         const assetId = randomUUID();
         context.addGeneratedAsset({ id: assetId, dataUrl, mimeType, prompt });

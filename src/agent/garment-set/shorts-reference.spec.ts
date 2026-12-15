@@ -44,7 +44,7 @@ describe('compileShortsReference', () => {
     expect(compiled.summary).toEqual(['底色 #0B1F4D', '侧边条', '腰头', '裤脚边', '渐变', '裤腿斜带', '裤侧符号', '其他图形 2 个（AI 手绘）']);
     // Nothing is dropped: shapes the library cannot express are kept for the Agent.
     expect(compiled.shapes).toEqual([
-      { type: 'custom-shape', color: '#C8102E', description: 'one big diamond on the thigh', bbox: [0.35, 0.7, 0.42, 0.78] },
+      { type: 'custom-shape', color: '#C8102E', description: 'one big diamond on the thigh', bbox: [0.35, 0.7, 0.42, 0.78], legY: [0.24, 0.48], onSeam: false },
       { type: 'flame', color: '#FF6A00', description: 'flames rising from the hem', bbox: undefined },
     ]);
     // Every compiled graphic renders on the real shorts template.

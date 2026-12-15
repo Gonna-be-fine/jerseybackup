@@ -176,6 +176,9 @@ function seamFields(spec: GraphicSpec): Record<string, unknown> | null {
       accentLines: spec.accentLines,
       edgeWidth: spec.edgeWidth,
       colors: spec.colors,
+      edgeShape: spec.edgeShape === 'wave' || spec.edgeShape === 'zigzag' || spec.edgeShape === 'spikes' || spec.edgeShape === 'torn' ? spec.edgeShape : undefined,
+      amplitude: spec.edgeShape ? spec.amplitude : undefined,
+      count: spec.edgeShape ? spec.count : undefined,
     };
   }
   if (spec.primitive === 'side-stripes') {

@@ -121,14 +121,14 @@ export const GraphicSpecSchema = z.object({
     .describe('side-symbols / symbol-row motif (default star). triangle in side-symbols = sawtooth tooth whose base sits on the side seam and points inward; chevron = V arrow; slash = short diagonal bar (hatching); circle = dot.'),
   y: z.number().min(0).max(1).optional().describe('chevron apex / chest-band centre (first stripe) / slash-strokes group centre / symbol-row centre line / color-split dividing line (solidEdge top/bottom, default 0.55), fraction of region height.'),
   length: z.number().min(0.03).max(0.9).optional().describe('slash-strokes: stroke length; side-symbols: length of the column the symbols are spread over (fraction of region height, default 0.5); color-split spikes: longest spike (default 0.18).'),
-  direction: z.enum(['down', 'up']).optional().describe('chevron: V points down (default) or up.'),
+  direction: z.enum(['down', 'up']).optional().describe('chevron: V points down (default) or up. seam-symbols: up flips the symbols vertically (a bolt shooting up).'),
   // shoulder yoke
   depth: z.number().min(0.05).max(0.7).optional()
     .describe('shoulder-yoke lower edge height, fraction of region height (default just below the armpit).'),
   edgeShape: z.enum(EDGE_SHAPES).optional()
-    .describe('Dividing edge profile. shoulder-yoke lower edge (default arc), color-split edge (default flat), chest-band edges (default flat). flat/arc/v use curve; wave/zigzag/torn use amplitude + count; spikes (color-split only) = streaks/flames shooting from the solid area into the other color (count, length).'),
+    .describe('Dividing edge profile. shoulder-yoke lower edge (default arc), color-split edge (default flat), chest-band edges (default flat). flat/arc/v use curve; wave/zigzag/torn use amplitude + count; spikes (color-split) = streaks/flames shooting from the solid area into the other color (count, length). side-panel inner edge / seam-panel both edges (default flat): wave, zigzag (sawtooth teeth), spikes (flame tongues pointing up into the body), torn (ragged brush edge); amplitude + count.'),
   amplitude: z.number().min(0).max(0.2).optional()
-    .describe('wave / zigzag / torn edge depth, fraction of region height (default 0.035 wave, 0.03 zigzag, 0.02 torn).'),
+    .describe('wave / zigzag / torn edge depth, fraction of region height (default 0.035 wave, 0.03 zigzag, 0.02 torn). side-panel / seam-panel edges: how far the teeth / flames / brush strokes reach into the body, fraction of region width (default 0.035).'),
   curve: z.number().min(-0.3).max(0.3).optional()
     .describe('shoulder-yoke: how far the centre of the arc/V drops below its ends (default 0.08; negative bulges up). side-panel: bend of the inner edge at mid height (fraction of region width; >0 bulges toward the centre, <0 pinches). sash: bow of the band between its anchors (0.05-0.25; >0 the arc sags toward the hem, <0 it bulges toward the shoulders; 0 = straight).'),
   // gradient fade / halftone
@@ -554,6 +554,64 @@ function buildPinstripes(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   return polygons;
 }
 
+/** Side / seam panel edges drawn as a profile instead of a smooth line. */
+const JAGGED_PANEL_EDGES: EdgeShape[] = ['wave', 'zigzag', 'spikes', 'torn'];
+
+function isJaggedPanelEdge(spec: GraphicSpec): boolean {
+  return Boolean(spec.edgeShape && JAGGED_PANEL_EDGES.includes(spec.edgeShape));
+}
+
+/**
+ * Extra panel width along its height: t = 0 at the top of the panel, 1 at
+ * the hem; d >= 0 is how far the edge reaches into the body (fraction of
+ * region width). zigzag = sawtooth teeth, spikes = flame tongues with a sharp
+ * tip near their top, wave = smooth bumps, torn = ragged brush strokes.
+ */
+function panelEdgeProfile(spec: GraphicSpec): Array<{ t: number; d: number }> {
+  const a = spec.amplitude ?? (spec.edgeShape === 'spikes' ? 0.07 : spec.edgeShape === 'zigzag' ? 0.03 : 0.035);
+  const edge = spec.edgeShape;
+  const out: Array<{ t: number; d: number }> = [];
+  if (edge === 'zigzag') {
+    const count = Math.max(2, Math.min(16, spec.count ?? 9));
+    for (let k = 0; k <= count * 2; k += 1) out.push({ t: k / (count * 2), d: k % 2 ? a : 0 });
+  } else if (edge === 'spikes') {
+    const count = Math.max(2, Math.min(12, spec.count ?? 7));
+    const rand = seededRandom(hashString(`${spec.id}-spikes`));
+    for (let k = 0; k < count; k += 1) {
+      const t0 = k / count;
+      const reach = a * (0.55 + 0.45 * rand());
+      out.push({ t: t0, d: 0 }, { t: t0 + 0.18 / count, d: reach }, { t: t0 + 0.97 / count, d: reach * 0.08 });
+    }
+    out.push({ t: 1, d: 0 });
+  } else if (edge === 'wave') {
+    const count = Math.max(1, Math.min(10, spec.count ?? 4));
+    const n = count * 10;
+    for (let i = 0; i <= n; i += 1) out.push({ t: i / n, d: a * (0.5 - 0.5 * Math.cos(2 * Math.PI * count * (i / n))) });
+  } else if (edge === 'torn') {
+    const rand = seededRandom(hashString(`${spec.id}-torn`));
+    const n = 48;
+    let prev = 0;
+    for (let i = 0; i <= n; i += 1) {
+      const r = rand();
+      const notch = rand() < 0.18 ? 0.5 + rand() * 0.6 : 0;
+      out.push({ t: i / n, d: Math.max(0, a * (0.25 + 0.45 * r + 0.2 * prev + notch)) });
+      prev = r;
+    }
+  }
+  return out;
+}
+
+function edgeOffsetAt(profile: Array<{ t: number; d: number }>, t: number): number {
+  if (!profile.length) return 0;
+  if (t <= profile[0].t) return profile[0].d;
+  for (let i = 1; i < profile.length; i += 1) {
+    const a = profile[i - 1];
+    const b = profile[i];
+    if (t <= b.t) return b.t - a.t < 1e-9 ? b.d : a.d + ((b.d - a.d) * (t - a.t)) / (b.t - a.t);
+  }
+  return profile[profile.length - 1].d;
+}
+
 function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
   const startAt = spec.startAt || 'armpit';
   const y0 = startAt === 'waist'
@@ -608,6 +666,7 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   };
 
   const make = (side: 'left' | 'right'): GraphicPolygon[] => {
+    if (isJaggedPanelEdge(spec)) return makeJagged(side);
     const outer: Point[] = [];
     const sign = side === 'left' ? 1 : -1;
     for (const y of ys) {
@@ -652,6 +711,48 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
       lines.push({ points: [...c, ...d], fill: spec.secondaryColor || spec.color, role: `${side}-panel-edge-2` });
     }
     return [...panels, ...lines];
+  };
+
+  // Wave / sawtooth / flame / brush inner edge: the panel is cut into
+  // horizontal slices (each polygon stays under the 32-point limit).
+  const profile = isJaggedPanelEdge(spec) ? panelEdgeProfile(spec) : [];
+  const span = 1.02 - innerStartY;
+  const makeJagged = (side: 'left' | 'right'): GraphicPolygon[] => {
+    const sign = side === 'left' ? 1 : -1;
+    const seamX = (y: number) => (side === 'left' ? seamAt(y).left : seamAt(y).right);
+    const innerX = (y: number, extra: number) => {
+      const iy = Math.max(y, innerStartY);
+      return seamX(iy) + sign * (widthAt(iy) + edgeOffsetAt(profile, (iy - innerStartY) / span) + extra);
+    };
+    const top = Math.min(y0, innerStartY);
+    const multi = Boolean(spec.colors && spec.colors.length >= 2);
+    const slices = multi ? 18 : 8;
+    const breaks = [...profile.map((p) => innerStartY + p.t * span), ...ys];
+    const innerLine = (ya: number, yb: number, extra: number): Point[] =>
+      [ya, ...breaks.filter((y) => y > ya + 1e-6 && y < yb - 1e-6).sort((a, b) => a - b), yb].map((y) => ({ x: innerX(y, extra), y }));
+    const out: GraphicPolygon[] = [];
+    for (let k = 0; k < slices; k += 1) {
+      const ya = top + ((1.02 - top) * k) / slices;
+      const yb = top + ((1.02 - top) * (k + 1)) / slices + 0.002;
+      out.push({
+        points: [{ x: seamX(ya) - sign * 0.05, y: ya }, { x: seamX(yb) - sign * 0.05, y: yb }, ...innerLine(ya, yb, 0).reverse()],
+        fill: multi ? blendStops(spec.colors!, (k + 0.5) / slices) : spec.color,
+        role: `${side}-panel`,
+      });
+    }
+    for (let n = 0; n < Math.min(2, edgeLines); n += 1) {
+      const offset = n * edgeThickness * 2.6;
+      for (let k = 0; k < slices; k += 1) {
+        const ya = top + ((1.02 - top) * k) / slices;
+        const yb = top + ((1.02 - top) * (k + 1)) / slices + 0.002;
+        out.push({
+          points: [...innerLine(ya, yb, offset), ...innerLine(ya, yb, offset + edgeThickness).reverse()],
+          fill: spec.secondaryColor || spec.color,
+          role: `${side}-panel-edge${n ? '-2' : ''}`,
+        });
+      }
+    }
+    return out;
   };
 
   const sides = spec.sides || 'both';
@@ -1486,6 +1587,35 @@ function buildSeamPanel(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[]
   const edge = (sign: 1 | -1, extra: number) => ys.map((y) => ({ x: seamXAt(shape, y) + sign * (widthAt(y) / 2 + extra), y }));
 
   const polygons: GraphicPolygon[] = [];
+  if (isJaggedPanelEdge(spec)) {
+    // Teeth / flames / brush strokes on both edges, mirrored around the seam;
+    // sliced so each polygon stays under the 32-point limit.
+    const profile = panelEdgeProfile(spec);
+    const span = 1.03 - y0;
+    const breaks = [...profile.map((p) => y0 + p.t * span), ...ys];
+    const at = (y: number, sign: 1 | -1, extra: number) => ({
+      x: seamXAt(shape, y) + sign * (widthAt(y) / 2 + edgeOffsetAt(profile, (y - y0) / span) + extra),
+      y,
+    });
+    const line = (ya: number, yb: number, sign: 1 | -1, extra: number) =>
+      [ya, ...breaks.filter((y) => y > ya + 1e-6 && y < yb - 1e-6).sort((p, q) => p - q), yb].map((y) => at(y, sign, extra));
+    const multi = Boolean(spec.colors && spec.colors.length >= 2);
+    const slices = multi ? 16 : 8;
+    const lines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
+    const thick = spec.edgeWidth ?? 0.01;
+    for (let k = 0; k < slices; k += 1) {
+      const ya = y0 + (span * k) / slices;
+      const yb = y0 + (span * (k + 1)) / slices + 0.002;
+      polygons.push({ points: [...line(ya, yb, -1, 0), ...line(ya, yb, 1, 0).reverse()], fill: multi ? blendStops(spec.colors!, (k + 0.5) / slices) : spec.color, role: 'seam-panel' });
+      for (let n = 0; n < Math.min(2, lines); n += 1) {
+        const offset = n * thick * 2.6;
+        for (const sign of [-1, 1] as const) {
+          polygons.push({ points: [...line(ya, yb, sign, offset), ...line(ya, yb, sign, offset + thick).reverse()], fill: spec.secondaryColor || spec.color, role: `seam-panel-edge-${n + 1}` });
+        }
+      }
+    }
+    return polygons;
+  }
   if (spec.colors && spec.colors.length >= 2) {
     const slices = 16;
     for (let k = 0; k < slices; k += 1) {
@@ -1663,6 +1793,8 @@ function buildSeamSymbols(spec: GraphicSpec, shape: RegionShape): GraphicPolygon
   const outline = spec.secondaryColor && spec.secondaryColor !== spec.color ? spec.secondaryColor : undefined;
   const palette = spec.colors?.length ? spec.colors : [spec.color];
   const polygons: GraphicPolygon[] = [];
+  // direction 'up' flips the symbols vertically (a bolt shooting up from the hem).
+  const flip = spec.direction === 'up' ? -1 : 1;
   for (let i = 0; i < count; i += 1) {
     const fy = count === 1 ? centreY : centreY - span / 2 + (span * i) / (count - 1);
     const cx = seamXAt(shape, fy) * shape.width;
@@ -1671,9 +1803,9 @@ function buildSeamSymbols(spec: GraphicSpec, shape: RegionShape): GraphicPolygon
     const h = symbol === 'bolt' ? (count === 1 ? span * shape.height : size * 1.7) : size * SYMBOL_ASPECT[symbol];
     if (outline) {
       const grow = Math.max(shape.width * 0.008, size * 0.12);
-      polygons.push({ points: symbolPoints(symbol, cx, cy, w + grow * 2, h + grow * 2, rot).map((p) => fromPx(shape, p)), fill: outline, role: `${symbol}-outline` });
+      polygons.push({ points: symbolPoints(symbol, cx, cy, w + grow * 2, (h + grow * 2) * flip, rot).map((p) => fromPx(shape, p)), fill: outline, role: `${symbol}-outline` });
     }
-    polygons.push({ points: symbolPoints(symbol, cx, cy, w, h, rot).map((p) => fromPx(shape, p)), fill: palette[i % palette.length], role: symbol });
+    polygons.push({ points: symbolPoints(symbol, cx, cy, w, h * flip, rot).map((p) => fromPx(shape, p)), fill: palette[i % palette.length], role: symbol });
   }
   return polygons;
 }

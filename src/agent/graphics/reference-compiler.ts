@@ -117,6 +117,23 @@ function edgeShapeFrom(hint: unknown, text: string, fallback: EdgeShape): EdgeSh
 }
 
 /** Motif named by a hint or the description (side-symbols / symbol-row). */
+/** Side-panel / seam-panel edge profile from a hint (wave | zigzag | flame | brush) or the description. */
+const PANEL_EDGE_DEPTH: Record<string, number> = { small: 0.02, medium: 0.035, large: 0.055 };
+export function panelEdgeFrom(hint: unknown, text: string): 'wave' | 'zigzag' | 'spikes' | 'torn' | undefined {
+  const h = String(hint || '').toLowerCase();
+  if (h === 'zigzag' || h === 'sawtooth' || h === 'jagged') return 'zigzag';
+  if (h === 'flame' || h === 'flames' || h === 'spikes' || h === 'fire') return 'spikes';
+  if (h === 'brush' || h === 'torn' || h === 'ragged') return 'torn';
+  if (h === 'wave' || h === 'wavy') return 'wave';
+  if (h === 'straight' || h === 'none' || h === 'smooth') return undefined;
+  const t = text.toLowerCase();
+  if (/(flame|fire|blaze|火焰|火苗)/.test(t)) return 'spikes';
+  if (/(zig-?zag|sawtooth|saw-tooth|jagged|serrated|teeth|锯齿)/.test(t)) return 'zigzag';
+  if (/(brush|torn|ragged|grunge|paint stroke|distressed|drip|笔刷|撕裂|毛边)/.test(t)) return 'torn';
+  if (/(wavy|wave|波浪)/.test(t)) return 'wave';
+  return undefined;
+}
+
 function symbolFrom(hint: unknown, text: string): GraphicSymbol {
   const key = String(hint || '').trim().toLowerCase();
   if ((GRAPHIC_SYMBOLS as readonly string[]).includes(key)) return key as GraphicSymbol;
@@ -232,6 +249,14 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
               : /(lower|hem|bottom|widen|flare|下摆|变宽)/.test(text) ? 'flare' : 'bow')
             : undefined;
       if (panelShape && panelShape !== 'straight') raw.panelShape = panelShape;
+      const panelEdge = panelEdgeFrom(hints.edge, text);
+      if (panelEdge) {
+        raw.edgeShape = panelEdge;
+        const depth = PANEL_EDGE_DEPTH[String(hints.amplitude || '').toLowerCase()];
+        if (depth !== undefined) raw.amplitude = panelEdge === 'spikes' ? depth * 1.8 : depth;
+        const teeth = num(hints.count, 2, 16);
+        if (teeth !== undefined && (panelEdge === 'zigzag' || panelEdge === 'spikes' || panelEdge === 'wave')) raw.count = Math.round(teeth);
+      }
       const piping = num(hints.pipingCount, 0, 2);
       if (piping !== undefined) raw.accentLines = Math.round(piping);
       else if (/(double|two|twin|pair of) (thin )?(piping|lines|stripes)|双线|两条/.test(text)) raw.accentLines = 2;
@@ -487,6 +512,20 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
   if (secondaryColor && ['sash', 'chevron', 'shoulder-yoke'].includes(raw.primitive) && hints.accentLines) raw.secondaryColor = secondaryColor;
   const parsed = GraphicSpecSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+/** Surface textures the shorts describe with the same hints as the jersey. */
+const SHARED_TEXTURE_TYPES = ['pinstripes', 'geometric-mosaic', 'halftone'];
+
+/**
+ * A shorts texture element -> graphic spec, with the jersey compiler's own
+ * hint and description rules (tile shape, size, overlap, opacity, angle...).
+ * Returns null for any other type.
+ */
+export function compileTextureElement(element: AnyRecord, id: string, regionId: string): GraphicSpec | null {
+  const type = String(element?.type || '').toLowerCase();
+  if (!SHARED_TEXTURE_TYPES.includes(type)) return null;
+  return elementToSpec({ ...element, type }, id, regionId);
 }
 
 /** Two elements describe the same motif on front and back. */
