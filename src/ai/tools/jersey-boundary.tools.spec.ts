@@ -160,11 +160,11 @@ describe('JerseyBoundaryTools with jersey + pant templates', () => {
     expect(tools.resolveProductType('篮球短裤')).toBe('basketball-pant');
   });
 
-  it('treats suit as a set of pieces, never as one template', () => {
+  it('treats a multi-piece product as a set of pieces, never as one template', () => {
     expect(() => tools.resolveProductType('suit')).toThrow(BadRequestException);
-    expect(tools.isSuitProductType('Suit')).toBe(true);
-    expect(tools.resolveSuitPieces('suit')).toEqual({ jersey: 'basketball', pant: 'basketball-pant' });
-    expect(() => tools.resolveSuitPieces('basketball')).toThrow(BadRequestException);
+    expect(() => tools.resolveProductType('basketball-suit')).toThrow(BadRequestException);
+    // Single-piece product ids still resolve to their template.
+    expect(tools.resolveProductType('basketball-pant')).toBe('basketball-pant');
   });
 
   it('pins every boundary tool to the server-chosen template', async () => {

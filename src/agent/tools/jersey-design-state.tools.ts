@@ -6,7 +6,13 @@ import { JerseyDesignStateService } from '../jersey-design-state.service';
 import type { JerseyDesignDocument } from '../schemas/jersey-design-document.schema';
 import { PanelOverlayV2Schema, VisualDesignSystemSchema } from '../schemas/jersey-design-document-v2.schema';
 import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v2.schema';
-import { JerseyDesignOutputSchema } from '../schemas/jersey-design.schema';
+import {
+  JerseyDecalToolSchema,
+  JerseyDesignOutputSchema,
+  JerseyTextToolSchema,
+  RegionDecalToolSchema,
+  RegionTextToolSchema,
+} from '../schemas/jersey-design.schema';
 import { ImageGenerationService } from '../../image-generation/image-generation.service';
 import type { GeneratedDesignAsset } from './jersey-design.tools';
 import {
@@ -16,6 +22,7 @@ import {
 } from '../rules/design-rules';
 import { GarmentGraphicsService } from '../graphics/garment-graphics.service';
 import { GRAPHIC_ANCHORS, GraphicSpecSchema } from '../graphics/garment-graphics';
+import { getTemplateGraphicsProfile } from '../graphics/template-profiles';
 
 
 export interface JerseyDesignToolContextV2 {
@@ -27,6 +34,9 @@ export interface JerseyDesignToolContextV2 {
   productType?: string;
   /** Enables the deterministic check_design_rules tool when provided. */
   ruleContext?: { boundary: DesignRuleBoundary };
+  /** Regions that accept free text / decals (allowedOperations text / decal). */
+  textRegionIds?: string[];
+  decalRegionIds?: string[];
 }
 
 export interface JerseyDesignToolContext {
@@ -343,7 +353,16 @@ export class JerseyDesignStateTools {
       },
     );
 
-    const addText = tool(
+    // Jersey-style templates keep the exact text-path / logo-slot tools the
+    // jersey Agent has always used; other templates (shorts...) place text
+    // and decals by region.
+    const profile = context.productType ? getTemplateGraphicsProfile(context.productType) : null;
+    const regionPlacement = profile?.promptKind === 'generic';
+    const lowerGarment = Boolean(profile?.seamLines);
+    const textRegionIds = context.textRegionIds || [];
+    const decalRegionIds = context.decalRegionIds || [];
+
+    const jerseyText = tool(
       async (textLayer) => {
         const expectedRegion = ['PLAYER_NAME', 'NUMBER_BACK'].includes(textLayer.targetPathId)
           ? 'BACK_BODY'
@@ -361,11 +380,30 @@ export class JerseyDesignStateTools {
       {
         name: 'add_text',
         description: 'Add or update editable jersey typography. Coordinates x/y are normalized center coordinates inside targetRegion. Team name/front number use FRONT_BODY; player name/back number use BACK_BODY.',
-        schema: JerseyDesignOutputSchema.shape.texts.element.extend({
+        schema: JerseyTextToolSchema.extend({
           id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
         }),
       },
     );
+
+    const regionText = tool(
+      (textLayer) => {
+        if (!textRegionIds.includes(textLayer.targetRegion)) {
+          throw new Error(`Region "${textLayer.targetRegion}" does not accept text. Use one of: ${textRegionIds.join(', ') || 'none'}.`);
+        }
+        const next = this.state.upsertTextV2(context.getDocument(), { ...textLayer, targetPathId: 'CUSTOM' });
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: textLayer.id, targetRegion: textLayer.targetRegion, x: textLayer.x, y: textLayer.y });
+      },
+      {
+        name: 'add_text',
+        description: 'Add or update editable text (e.g. a leg number or a short wordmark). targetRegion = a region that accepts text (' + (textRegionIds.join(', ') || 'none') + '); x/y = normalized centre inside that region bounding box (0..1). Keep it small and clear of stripes and panels. Re-call with the same id to adjust.',
+        schema: RegionTextToolSchema.extend({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+        }),
+      },
+    );
+    const addText = (regionPlacement ? regionText : jerseyText) as typeof jerseyText;
 
     const addPattern = tool(
       async (pattern) => {
@@ -384,7 +422,7 @@ export class JerseyDesignStateTools {
       },
     );
 
-    const addDecal = tool(
+    const jerseyDecal = tool(
       async (decal) => {
         const next = this.state.upsertDecalV2(context.getDocument(), decal);
         context.setDocument(next);
@@ -393,11 +431,30 @@ export class JerseyDesignStateTools {
       {
         name: 'add_decal',
         description: 'Add or update an independent team badge, crest or sponsor decal specification. Keep it separate from panel surface artwork.',
-        schema: JerseyDesignOutputSchema.shape.decals.element.extend({
+        schema: JerseyDecalToolSchema.extend({
           id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
         }),
       },
     );
+
+    const regionDecal = tool(
+      (decal) => {
+        if (!decalRegionIds.includes(decal.targetRegion)) {
+          throw new Error(`Region "${decal.targetRegion}" does not accept decals. Use one of: ${decalRegionIds.join(', ') || 'none'}.`);
+        }
+        const next = this.state.upsertDecalV2(context.getDocument(), decal);
+        context.setDocument(next);
+        return JSON.stringify({ updated: true, layerId: decal.id, targetRegion: decal.targetRegion, x: decal.x, y: decal.y });
+      },
+      {
+        name: 'add_decal',
+        description: 'Add or update an independent team badge / crest decal specification. This template has no logo slots: place it by region (' + (decalRegionIds.join(', ') || 'none') + ') with x/y = normalized centre inside that region (0..1); scale 0.2-0.5 keeps it small. Keep it separate from panel surface artwork.',
+        schema: RegionDecalToolSchema.extend({
+          id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/),
+        }),
+      },
+    );
+    const addDecal = (regionPlacement ? regionDecal : jerseyDecal) as typeof jerseyDecal;
 
     const removeLayer = tool(
       async ({ layerId }) => {
@@ -477,9 +534,13 @@ export class JerseyDesignStateTools {
           'halftone = dots (dotShape circle|diamond|square|hexagon = honeycomb) that shrink away from solidEdge; solidEdge left + sides both = dots strongest along both side seams, columns x rows <= 60 (default 9 x 5), extent 0.2-0.5; use a tone close to the base or opacity 0.4-0.7 so it stays a texture.',
           'geometric-mosaic = all-over field of larger geometric tiles: tileShape diamond|triangle|hexagon|shard, columns 4-12 (tiles across), tileAspect (1.6 = tall argyle diamonds), overlap 0-0.6, sizeJitter 0-0.5, colors 2-5 tone-on-tone hex, minOpacity 0.2-1 (lower = translucent layering), solidEdge + extent = where the tiles are strongest and how far they reach; seed changes the random layout.',
           'side-panel ornaments: ornament circle|medallion|star|diamond|bar|chevron|slash adds a column of small motifs inside the panel (bar = ladder of short dashes, chevron = stacked V arrows, slash = diagonal hatching), ornamentColor, ornamentCount 1-16, ornamentSize 0.2-0.95 of the panel width. side-panel colors (2-5 hex) blends the panel from top to hem.',
-          'Shorts / pant templates only (leg regions such as LEFT_PANT, with an outer side seam down the middle of each unfolded leg): seam-stripes = 1-6 thin lines centred on the leg seam (count, width 0.006-0.03 per line, gap, colors cycle, y = start height, 0 = from the waistband, taper, cut angled = pointed top); seam-panel = wide side insert centred on the seam (width 0.05-0.25, panelShape straight|flare|bow|crescent|hourglass, taper, curve, cut angled, colors 2-5 blend top -> hem, secondaryColor + accentLines 1-2 = piping on both edges); waistband = 1-3 bands following the waist edge (height, count, gap, colors); hem-band on a leg = leg cuffs. The jersey side-seam primitives (side-panel, side-stripes, side-symbols) do not exist on legs.',
+          ...(lowerGarment
+            ? ['Shorts / pant templates only (leg regions such as LEFT_PANT, with an outer side seam down the middle of each unfolded leg): seam-stripes = 1-6 thin lines centred on the leg seam (count, width 0.006-0.03 per line, gap, colors cycle, y = start height, 0 = from the waistband, taper, cut angled = pointed top); seam-panel = wide side insert centred on the seam (width 0.05-0.25, panelShape straight|flare|bow|crescent|hourglass, taper, curve, cut angled, colors 2-5 blend top -> hem, secondaryColor + accentLines 1-2 = piping on both edges); waistband = 1-3 bands following the waist edge (height, count, gap, colors); hem-band on a leg = leg cuffs; leg-sash = one straight diagonal band crossing the leg through the side seam (y = where it crosses the seam, default 0.55, angle 10-60, width 0.05-0.2, secondaryColor = piping on both edges); leg-chevron = 1-3 V bands with the apex on the side seam (y, direction down|up, angle 8-40, width, gap, secondaryColor = accent V); seam-symbols = a column of symbols down the side seam (symbol star|bolt|triangle|chevron|diamond|slash|circle, count 1-16, width = size 0.03-0.1, y / length = column centre and span, angle, colors cycle, secondaryColor = outline). The jersey side-seam primitives (side-panel, side-stripes, side-symbols) do not exist on legs.']
+            : []),
           'Combine sparingly: one focal graphic plus at most one texture (pinstripes/gradient-fade/halftone) usually looks best.',
-          'Customer wording -> primitive: 弧形斜带/弧线/弧形条纹/弯曲斜带 -> sash with curve; 斜带/斜线/斜向分割 -> sash; 竖纹/细条纹 -> pinstripes; 侧边/侧片/侧身拼色 -> side-panel; 下摆条/下摆边 -> hem-band; V形纹/人字纹 -> chevron; 肩部拼色/肩部拼接/肩部色块 -> shoulder-yoke (not just recoloring the straps); 渐变/渐隐/淡出/彩色渐变/多色渐变 -> gradient-fade (colors for multi-color); 爪痕/斜划/撕裂线 -> slash-strokes; 侧边星星/闪电/侧边锯齿/三角齿/侧边箭头/侧边斜纹 -> side-symbols (star/bolt/triangle/chevron/slash); 上下拼色/撞色分割/半身拼色/左右拼色/波浪分割/锯齿分割/撕裂分割/火焰/尖刺/放射拉丝 -> color-split; 侧边细线/侧边多条线/侧边滚条/赛车条纹 -> side-stripes; 一排星星/一排菱形/星星横排 -> symbol-row; 胸前多条细横纹 -> chest-band count; 笔刷横条/撕裂横条 -> chest-band edgeShape torn; 六边形网点/蜂窝点 -> halftone hexagon; 网点/波点/点阵渐变 -> halftone; 菱格/菱形拼块/三角拼块/六边形/碎片几何/叠加半透明几何 -> geometric-mosaic; 侧片里的圆形花纹/纹章/图腾 -> side-panel ornament. 裤子：裤侧条/侧边滚条/裤边条 -> seam-stripes; 裤侧拼片/侧边拼色/侧插片 -> seam-panel; 腰头/裤腰 -> waistband; 裤脚边/裤口边 -> hem-band. 迷彩/大理石/花纹/笔刷等复杂印花 -> generate_panel_overlay (image generation) when that tool is available. Custom shapes not covered by a primitive (e.g. one single diamond) -> add_panel_overlay.',
+          'Customer wording -> primitive: 弧形斜带/弧线/弧形条纹/弯曲斜带 -> sash with curve; 斜带/斜线/斜向分割 -> sash; 竖纹/细条纹 -> pinstripes; 侧边/侧片/侧身拼色 -> side-panel; 下摆条/下摆边 -> hem-band; V形纹/人字纹 -> chevron; 肩部拼色/肩部拼接/肩部色块 -> shoulder-yoke (not just recoloring the straps); 渐变/渐隐/淡出/彩色渐变/多色渐变 -> gradient-fade (colors for multi-color); 爪痕/斜划/撕裂线 -> slash-strokes; 侧边星星/闪电/侧边锯齿/三角齿/侧边箭头/侧边斜纹 -> side-symbols (star/bolt/triangle/chevron/slash); 上下拼色/撞色分割/半身拼色/左右拼色/波浪分割/锯齿分割/撕裂分割/火焰/尖刺/放射拉丝 -> color-split; 侧边细线/侧边多条线/侧边滚条/赛车条纹 -> side-stripes; 一排星星/一排菱形/星星横排 -> symbol-row; 胸前多条细横纹 -> chest-band count; 笔刷横条/撕裂横条 -> chest-band edgeShape torn; 六边形网点/蜂窝点 -> halftone hexagon; 网点/波点/点阵渐变 -> halftone; 菱格/菱形拼块/三角拼块/六边形/碎片几何/叠加半透明几何 -> geometric-mosaic; 侧片里的圆形花纹/纹章/图腾 -> side-panel ornament.'
+            + (lowerGarment ? ' 裤子：裤侧条/侧边滚条/裤边条 -> seam-stripes; 裤侧拼片/侧边拼色/侧插片 -> seam-panel; 腰头/裤腰 -> waistband; 裤脚边/裤口边 -> hem-band; 裤腿斜带/斜向色带 -> leg-sash; 裤腿V形纹/人字纹 -> leg-chevron; 侧边星星/闪电/三角齿/一列符号 -> seam-symbols.' : '')
+            + ' 迷彩/大理石/花纹/笔刷等复杂印花 -> generate_panel_overlay (image generation) when that tool is available. Custom shapes not covered by a primitive (e.g. one single diamond) -> add_panel_overlay.',
           'Only describe effects in your final explanation that you actually built with these parameters.',
           'counterpart "mirror" builds the left/right flipped version on the paired panel (front<->back) so both sides share the motif; "same" copies it unflipped.',
         ].join(' '),

@@ -44,6 +44,12 @@ export interface TemplateGraphicsProfile {
   hemTrimHeight?: number;
   /** Short design notes injected into the Agent prompt. */
   designNotes: string[];
+  /**
+   * jersey (default) = the jersey Agent prompt and text-path / logo-slot
+   * tools, unchanged; generic = prompt built from the template capabilities,
+   * text and decals placed by region.
+   */
+  promptKind?: 'jersey' | 'generic';
 }
 
 const CORE_BODY_PRIMITIVES: GraphicPrimitive[] = ['sash', 'pinstripes', 'side-panel', 'hem-band'];
@@ -79,6 +85,9 @@ export const PANT_LEG_PRIMITIVES: GraphicPrimitive[] = [
   'seam-stripes',
   'seam-panel',
   'waistband',
+  'leg-sash',
+  'leg-chevron',
+  'seam-symbols',
   'hem-band',
   'gradient-fade',
   'halftone',
@@ -135,6 +144,7 @@ export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile>
 
   'basketball-pant': {
     garmentLabel: 'basketball shorts (two unfolded leg pieces)',
+    promptKind: 'generic',
     graphicRegions: {
       LEFT_PANT: PANT_LEG_PRIMITIVES,
       RIGHT_PANT: PANT_LEG_PRIMITIVES,
@@ -153,7 +163,7 @@ export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile>
     hemTrimHeight: 0,
     designNotes: [
       'Each leg region is one unfolded leg: front and back halves joined at the outer side seam, which runs down the middle of the piece (about 60% across the left leg). The left/right edges are the crotch curves, not side seams.',
-      'Side details are built with seam-stripes (thin side stripes / piping) or seam-panel (wide side insert); waist and leg-opening trims with waistband and hem-band. Nothing is fixed by the template: choose the style.',
+      'Side details are built with seam-stripes (thin side stripes / piping), seam-panel (wide side insert) or seam-symbols (a column of stars / bolts / teeth down the seam); a leg-sash or leg-chevron can cross the seam; waist and leg-opening trims with waistband and hem-band. Nothing is fixed by the template: choose the style.',
       'Always build leg graphics on LEFT_PANT with counterpart "mirror" so both legs match.',
     ],
   },

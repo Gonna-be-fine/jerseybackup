@@ -37,11 +37,14 @@ export const GRAPHIC_PRIMITIVES = [
   'seam-stripes',
   'seam-panel',
   'waistband',
+  'leg-sash',
+  'leg-chevron',
+  'seam-symbols',
 ] as const;
 export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
 
 /** Primitives that follow the outer side seam of a leg piece (template seamLines). */
-export const SEAM_PRIMITIVES: GraphicPrimitive[] = ['seam-stripes', 'seam-panel'];
+export const SEAM_PRIMITIVES: GraphicPrimitive[] = ['seam-stripes', 'seam-panel', 'leg-sash', 'leg-chevron', 'seam-symbols'];
 
 /** Surface textures: they may sit under typography and are judged by contrast only. */
 export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone', 'geometric-mosaic'];
@@ -91,14 +94,14 @@ export const GraphicSpecSchema = z.object({
   to: z.enum(GRAPHIC_ANCHORS).optional().describe('sash end anchor (default right-hem).'),
   // shared size parameter
   width: z.number().min(0.003).max(0.6).optional()
-    .describe('sash band width / pinstripe line width / side-panel width / chevron band thickness, as a fraction of region width. seam-stripes: thickness of each line (0.006-0.03); seam-panel: total panel width across the seam (0.04-0.3).'),
+    .describe('sash band width / pinstripe line width / side-panel width / chevron band thickness, as a fraction of region width.'),
   taper: z.number().min(-0.9).max(0.9).optional()
-    .describe('sash: >0 narrows toward "to" (blade look). side-panel / seam-stripes / seam-panel: >0 wider at hem, <0 narrower at hem.'),
+    .describe('sash: >0 narrows toward "to" (blade look). side-panel: >0 wider at hem.'),
   accentLines: z.number().int().min(0).max(2).optional()
     .describe('sash / chevron: thin parallel accent lines in secondaryColor (0-2; defaults to 1 when secondaryColor is set). shoulder-yoke: 1 = thin trim line under the yoke edge (default when secondaryColor is set).'),
   // pinstripes
   count: z.number().int().min(1).max(40).optional()
-    .describe('pinstripes line count (max 16) / hem-band, waistband or chevron band count (max 3) / chest-band stacked stripes (max 5) / side-stripes lines per side or seam-stripes lines (max 6) / symbols in a side-symbols column or symbol-row (max 12 / 16) / color-split waves, zigzag teeth or spikes (max 40).'),
+    .describe('pinstripes line count (max 16) / hem-band or chevron band count (max 3) / chest-band stacked stripes (max 5) / side-stripes lines per side (max 6) / symbols in a side-symbols column or symbol-row (max 12 / 16) / color-split waves, zigzag teeth or spikes (max 40).'),
   angle: z.number().min(-80).max(80).optional()
     .describe('Degrees. pinstripes: 0 = vertical (max 40). hem-band / gradient-fade / halftone: tilt, 0 = straight (max 40). chevron: arm angle from horizontal (default 22). slash-strokes: angle from horizontal, positive rises to the right (default 55).'),
   xStart: z.number().min(0).max(1).optional().describe('pinstripes coverage start (default 0.04).'),
@@ -106,9 +109,9 @@ export const GraphicSpecSchema = z.object({
   // side panel
   sides: z.enum(['both', 'left', 'right']).optional(),
   startAt: z.enum(['armpit', 'chest', 'waist']).optional(),
-  cut: z.enum(['straight', 'angled']).optional().describe('side-panel top edge: straight or a sharp diagonal cut. seam-stripes / seam-panel: angled = pointed tip at the top end.'),
+  cut: z.enum(['straight', 'angled']).optional().describe('side-panel top edge: straight or a sharp diagonal cut.'),
   // hem band
-  height: z.number().min(0.01).max(0.3).optional().describe('hem-band / waistband band height, fraction of region height.'),
+  height: z.number().min(0.01).max(0.3).optional().describe('hem-band band height, fraction of region height.'),
   gap: z.number().min(0).max(0.2).optional().describe('hem-band / chevron / stacked chest-band gap between bands and color-split gap between edge stripes (fraction of region height); side-stripes gap between lines (fraction of region width).'),
   offset: z.number().min(0).max(0.5).optional()
     .describe('hem-band distance from the hem, fraction of region height. Default 0 = flush with the hem edge; values below 0.04 are snapped flush. Use >= 0.06 only for a stripe deliberately floating above the hem.'),
@@ -116,7 +119,7 @@ export const GraphicSpecSchema = z.object({
   x: z.number().min(0).max(1).optional().describe('slash-strokes / side-symbols: horizontal centre of the group, fraction of region width (slash default 0.25, symbols default 0.07 = on the side seam). side-stripes: inset of the first line from the seam (default 0.02). color-split with solidEdge left/right: x of the dividing line (default 0.5).'),
   symbol: z.enum(GRAPHIC_SYMBOLS).optional()
     .describe('side-symbols / symbol-row motif (default star). triangle in side-symbols = sawtooth tooth whose base sits on the side seam and points inward; chevron = V arrow; slash = short diagonal bar (hatching); circle = dot.'),
-  y: z.number().min(0).max(1).optional().describe('chevron apex / chest-band centre (first stripe) / slash-strokes group centre / symbol-row centre line / color-split dividing line (solidEdge top/bottom, default 0.55), fraction of region height. seam-stripes / seam-panel: where they start (default 0 = from the waistband).'),
+  y: z.number().min(0).max(1).optional().describe('chevron apex / chest-band centre (first stripe) / slash-strokes group centre / symbol-row centre line / color-split dividing line (solidEdge top/bottom, default 0.55), fraction of region height.'),
   length: z.number().min(0.03).max(0.9).optional().describe('slash-strokes: stroke length; side-symbols: length of the column the symbols are spread over (fraction of region height, default 0.5); color-split spikes: longest spike (default 0.18).'),
   direction: z.enum(['down', 'up']).optional().describe('chevron: V points down (default) or up.'),
   // shoulder yoke
@@ -1567,6 +1570,114 @@ function buildWaistband(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[]
   return polygons;
 }
 
+/**
+ * leg-sash: one straight diagonal band crossing the leg through the outer
+ * side seam at height y (default 0.55); on the worn shorts it wraps from the
+ * front around the side to the back. angle 10-60 (default 25, positive
+ * rises to the right; the mirrored leg flips it), width = band thickness
+ * (fraction of region width, default 0.1), secondaryColor = thin piping on
+ * both edges.
+ */
+function buildLegSash(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const y = spec.y ?? 0.55;
+  const raw = spec.angle ?? 25;
+  const deg = Math.sign(raw || 1) * Math.min(60, Math.max(10, Math.abs(raw)));
+  const rad = (deg * Math.PI) / 180;
+  const centre = { x: seamXAt(shape, y) * shape.width, y: y * shape.height };
+  const dir = { x: Math.cos(rad), y: -Math.sin(rad) };
+  const reach = Math.hypot(shape.width, shape.height) * 1.1;
+  const a = sub(centre, mul(dir, reach));
+  const b = add(centre, mul(dir, reach));
+  const half = ((spec.width ?? 0.1) * shape.width) / 2;
+  const polygons: GraphicPolygon[] = [{ points: band(a, b, half, half).map((p) => fromPx(shape, p)), fill: spec.color, role: 'leg-sash' }];
+  if (spec.secondaryColor) {
+    const n = unit({ x: -dir.y, y: dir.x });
+    const line = Math.max(shape.width * 0.006, half * 0.15);
+    for (const side of [1, -1]) {
+      const offset = mul(n, side * (half + line * 1.6));
+      polygons.push({
+        points: band(add(a, offset), add(b, offset), line / 2, line / 2).map((p) => fromPx(shape, p)),
+        fill: spec.secondaryColor,
+        role: 'leg-sash-piping',
+      });
+    }
+  }
+  return polygons;
+}
+
+/**
+ * leg-chevron: 1-3 V bands centred on the outer side seam (apex on the seam
+ * at height y, default 0.55), direction down/up, angle 8-40 arm angle,
+ * width = band thickness, gap, secondaryColor = one thin accent V.
+ */
+function buildLegChevron(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const count = Math.min(3, spec.count ?? 1);
+  const thick = (spec.width ?? 0.04) * shape.width;
+  const gap = (spec.gap ?? 0.02) * shape.height;
+  const rad = (Math.min(40, Math.max(8, Math.abs(spec.angle ?? 22))) * Math.PI) / 180;
+  const sign = spec.direction === 'up' ? -1 : 1;
+  const apexY = (spec.y ?? 0.55) * shape.height;
+  const cx = seamXAt(shape, spec.y ?? 0.55) * shape.width;
+  const reach = shape.width * 1.1; // past both crotch edges; the outline clips it
+  const rise = Math.tan(rad) * reach;
+  const vThick = thick / Math.cos(rad);
+  const vBand = (ay: number, vt: number): V[] => [
+    { x: cx - reach, y: ay - sign * rise },
+    { x: cx, y: ay },
+    { x: cx + reach, y: ay - sign * rise },
+    { x: cx + reach, y: ay - sign * (rise + vt) },
+    { x: cx, y: ay - sign * vt },
+    { x: cx - reach, y: ay - sign * (rise + vt) },
+  ];
+  const polygons: GraphicPolygon[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const ay = apexY - sign * i * (vThick + gap);
+    polygons.push({ points: vBand(ay, vThick).map((p) => fromPx(shape, p)), fill: spec.color, role: 'leg-chevron' });
+  }
+  if (spec.secondaryColor) {
+    const lineT = Math.max(shape.width * 0.006, thick * 0.25) / Math.cos(rad);
+    const lineGap = Math.max(shape.height * 0.008, vThick * 0.35);
+    polygons.push({
+      points: vBand(apexY + sign * (lineGap + lineT), lineT).map((p) => fromPx(shape, p)),
+      fill: spec.secondaryColor,
+      role: 'leg-chevron-accent',
+    });
+  }
+  return polygons;
+}
+
+/**
+ * seam-symbols: a column of small motifs running down the outer side seam
+ * (stars, bolts, triangles, chevrons, diamonds, slashes, circles), centred
+ * on it. count 1-16, width = symbol size (default 0.06), y / length =
+ * column centre and span (defaults 0.55 / 0.6), angle rotates them (slash
+ * default 40), colors cycle, secondaryColor = outline.
+ */
+function buildSeamSymbols(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const symbol = spec.symbol || 'star';
+  const count = Math.max(1, Math.min(16, spec.count ?? 5));
+  const size = (spec.width ?? 0.06) * shape.width;
+  const centreY = spec.y ?? 0.55;
+  const span = spec.length ?? 0.6;
+  const rot = spec.angle ?? (symbol === 'slash' ? 40 : symbol === 'triangle' ? 90 : 0);
+  const outline = spec.secondaryColor && spec.secondaryColor !== spec.color ? spec.secondaryColor : undefined;
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const polygons: GraphicPolygon[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const fy = count === 1 ? centreY : centreY - span / 2 + (span * i) / (count - 1);
+    const cx = seamXAt(shape, fy) * shape.width;
+    const cy = fy * shape.height;
+    const w = size;
+    const h = symbol === 'bolt' ? (count === 1 ? span * shape.height : size * 1.7) : size * SYMBOL_ASPECT[symbol];
+    if (outline) {
+      const grow = Math.max(shape.width * 0.008, size * 0.12);
+      polygons.push({ points: symbolPoints(symbol, cx, cy, w + grow * 2, h + grow * 2, rot).map((p) => fromPx(shape, p)), fill: outline, role: `${symbol}-outline` });
+    }
+    polygons.push({ points: symbolPoints(symbol, cx, cy, w, h, rot).map((p) => fromPx(shape, p)), fill: palette[i % palette.length], role: symbol });
+  }
+  return polygons;
+}
+
 // ---------------------------------------------------------------------------
 // Dividing edges (color-split, shoulder-yoke, chest-band)
 // ---------------------------------------------------------------------------
@@ -1830,6 +1941,9 @@ const DEFAULT_Z: Record<GraphicPrimitive, number> = {
   'seam-panel': 2,
   'seam-stripes': 3,
   waistband: 3,
+  'leg-sash': 4,
+  'leg-chevron': 4,
+  'seam-symbols': 4,
 };
 
 const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape) => GraphicPolygon[]> = {
@@ -1851,6 +1965,9 @@ const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape)
   'seam-stripes': buildSeamStripes,
   'seam-panel': buildSeamPanel,
   waistband: buildWaistband,
+  'leg-sash': buildLegSash,
+  'leg-chevron': buildLegChevron,
+  'seam-symbols': buildSeamSymbols,
 };
 
 export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
@@ -1869,7 +1986,7 @@ const ALWAYS_PACKED: GraphicPrimitive[] = ['halftone', 'geometric-mosaic'];
  * document caps overlays at 200 (a medallion side panel on front + back was
  * 140 loose polygons).
  */
-const PACKED_WHEN_LARGE: GraphicPrimitive[] = ['color-split', 'symbol-row', 'side-panel', 'side-symbols', 'side-stripes', 'shoulder-yoke', 'chest-band', 'seam-panel', 'seam-stripes'];
+const PACKED_WHEN_LARGE: GraphicPrimitive[] = ['color-split', 'symbol-row', 'side-panel', 'side-symbols', 'side-stripes', 'shoulder-yoke', 'chest-band', 'seam-panel', 'seam-stripes', 'seam-symbols'];
 const MAX_LOOSE_POLYGONS = 12;
 /** Sliced primitives whose slices overlap: translucent ones must be one layer. */
 const SLICED: GraphicPrimitive[] = ['color-split', 'shoulder-yoke', 'chest-band', 'seam-panel'];

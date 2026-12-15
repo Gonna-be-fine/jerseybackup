@@ -1068,7 +1068,11 @@ export class JerseyDesignAgent {
     this.logger.log(`[AI Design][${traceId}] DONE initialize v2 design state (${Date.now() - initStartedAt}ms)`);
 
     const allowedPhysicalRegionIds = await this.getTemplateRegionIds(productType);
-    const ruleBoundary = (await this.getTemplateBoundary(productType)) as unknown as DesignRuleBoundary;
+    const templateBoundary = await this.getTemplateBoundary(productType);
+    const ruleBoundary = templateBoundary as unknown as DesignRuleBoundary;
+    const regionsWith = (operation: string) => templateBoundary.garmentRegions
+      .filter((region) => region.allowedOperations?.includes(operation))
+      .map((region) => region.id);
     const generatedAssets: GeneratedDesignAsset[] = [];
     const context = {
       getDocument: () => currentDocument,
@@ -1080,6 +1084,8 @@ export class JerseyDesignAgent {
       addGeneratedAsset: (asset: GeneratedDesignAsset) => generatedAssets.push(asset),
       productType: this.resolveProductType(productType),
       ruleContext: { boundary: ruleBoundary },
+      textRegionIds: regionsWith('text'),
+      decalRegionIds: regionsWith('decal'),
     };
     const excluded = new Set(options.excludeToolNames || []);
     const tools = [

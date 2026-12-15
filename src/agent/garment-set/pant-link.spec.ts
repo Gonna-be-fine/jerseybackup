@@ -49,6 +49,24 @@ describe('planPantFromJersey', () => {
     expect(plan.graphics).toEqual([expect.objectContaining({ primitive: 'seam-stripes', count: 2, width: 0.03, colors: ['#FFFFFF', '#C8102E'] })]);
   });
 
+  it('turns a jersey chevron into a leg chevron and side symbols into seam symbols', () => {
+    const plan = planPantFromJersey(jersey({
+      graphics: [
+        graphic({ id: 'v', primitive: 'chevron', color: '#C8102E', direction: 'up', angle: -25, width: 0.12, count: 2 }),
+        graphic({ id: 'stars', primitive: 'side-symbols', color: '#FFFFFF', symbol: 'star', count: 6, width: 0.2, x: 0.07, sides: 'both' }),
+      ],
+    }), OPTIONS);
+    const chevron = plan.graphics.find((g) => g.primitive === 'leg-chevron')!;
+    expect(chevron).toMatchObject({ direction: 'up', angle: 25, width: 0.08, count: 2, regionId: 'LEFT_PANT', counterpart: 'mirror' });
+    const symbols = plan.graphics.find((g) => g.primitive === 'seam-symbols')!;
+    expect(symbols).toMatchObject({ symbol: 'star', count: 6, width: 0.1 });
+    expect(symbols.x).toBeUndefined();
+    expect(symbols.sides).toBeUndefined();
+    // Seam symbols are the side treatment: no extra trim stripe.
+    expect(plan.graphics.some((g) => g.id === 'pant-seam-trim')).toBe(false);
+    expect(plan.skipped).toEqual([]);
+  });
+
   it('adds a thin seam stripe in the jersey trim color when the jersey has no side element', () => {
     const plan = planPantFromJersey(jersey({ colorControls: { FRONT_BODY: '#111827', COLLAR: '#E8B430' } }), OPTIONS);
     expect(plan.graphics).toEqual([expect.objectContaining({ id: 'pant-seam-trim', primitive: 'seam-stripes', color: '#E8B430', count: 1 })]);

@@ -3,12 +3,22 @@ import { TYPOGRAPHY_FONT_IDS } from '../../ai/config/typography.catalog';
 
 const HexColorSchema = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
+/** Text purposes of the jersey template text paths. CUSTOM = free text placed by region (any template). */
+export const JERSEY_TEXT_PATH_IDS = ['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK'] as const;
+/** Logo image slots of the jersey template. */
+export const JERSEY_LOGO_SLOT_IDS = ['LOGO_TEAM', 'LOGO_TOP_LEFT', 'LOGO_TOP_RIGHT', 'LOGO_BACK', 'LOGO_BOTTOM'] as const;
+const RegionIdSchema = z.string().min(1).max(80).regex(/^[A-Z][A-Z0-9_]*$/);
+
+/**
+ * Stored text layer. Jersey texts keep their text-path purpose and a body
+ * region; any template can also carry CUSTOM text placed by region + x/y.
+ */
 const TextElementSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   text: z.string().min(1).max(40),
-  targetPathId: z.enum(['TEAM_NAME', 'NUMBER_FRONT', 'PLAYER_NAME', 'NUMBER_BACK']),
+  targetPathId: z.enum([...JERSEY_TEXT_PATH_IDS, 'CUSTOM']),
   // Physical body panel used as the text placement coordinate space.
-  targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']).optional(),
+  targetRegion: RegionIdSchema.optional(),
   // Normalized center point inside targetRegion bounds (0..1).
   x: z.number().min(0).max(1).optional(),
   y: z.number().min(0).max(1).optional(),
@@ -30,7 +40,12 @@ const TextElementSchema = z.object({
 const DecalSchema = z.object({
   id: z.string().min(1).max(40).regex(/^[a-z0-9_-]+$/).optional(),
   role: z.string().min(1).max(64),
-  targetSlotId: z.enum(['LOGO_TEAM', 'LOGO_TOP_LEFT', 'LOGO_TOP_RIGHT', 'LOGO_BACK', 'LOGO_BOTTOM']),
+  /** Template logo slot (jersey). Templates without slots place decals by region instead. */
+  targetSlotId: z.string().regex(/^LOGO_[A-Z0-9_]+$/).max(80).optional(),
+  /** Region-based placement: region + normalized centre inside its bounds (0..1). */
+  targetRegion: RegionIdSchema.optional(),
+  x: z.number().min(0).max(1).optional(),
+  y: z.number().min(0).max(1).optional(),
   libraryKeyword: z.string().max(100).optional(),
   designIdea: z.string().max(500),
   imagenPrompt: z.string().min(1).max(1000),
@@ -43,6 +58,31 @@ const DecalSchema = z.object({
   mimeType: z.string().optional(),
   status: z.enum(['not_requested', 'completed', 'failed']).optional(),
   generationError: z.string().max(500).optional(),
+});
+
+/**
+ * Tool argument schemas exactly as the jersey Agent has always seen them
+ * (text-path purposes + body region, real logo slots). Region-based tools
+ * for other templates are built from the stored schemas above.
+ */
+export const JerseyTextToolSchema = TextElementSchema.extend({
+  targetPathId: z.enum(JERSEY_TEXT_PATH_IDS),
+  targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']).optional(),
+});
+export const JerseyDecalToolSchema = DecalSchema.omit({ targetRegion: true, x: true, y: true }).extend({
+  targetSlotId: z.enum(JERSEY_LOGO_SLOT_IDS),
+});
+/** Free text on any template region that allows text. */
+export const RegionTextToolSchema = TextElementSchema.omit({ targetPathId: true }).extend({
+  targetRegion: RegionIdSchema,
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+/** Decal placed on a region (templates without logo slots). */
+export const RegionDecalToolSchema = DecalSchema.omit({ targetSlotId: true }).extend({
+  targetRegion: RegionIdSchema,
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
 });
 
 const PatternSchema = z.object({

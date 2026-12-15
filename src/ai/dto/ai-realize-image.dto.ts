@@ -34,11 +34,30 @@ export class AiRealizeImageDto {
   @MaxLength(1000)
   prompt?: string;
 
-  @ApiPropertyOptional({ description: '产品/模板类型。', example: 'jersey', maxLength: 100 })
+  @ApiPropertyOptional({ description: '产品类型（同 /ai/design）：jersey / pant / suit，或 basketball-jersey / basketball-pant / basketball-suit。', example: 'jersey', maxLength: 100 })
   @IsOptional()
   @IsString()
   @MaxLength(100)
   productType?: string;
+
+  @ApiPropertyOptional({ description: '本次还原的部件 ID（jersey、pant…）。不传 = 产品的全部部件。', type: [String], example: ['pant'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  pieces?: string[];
+
+  @ApiPropertyOptional({ description: '前端当前各部件的 V2 设计文档（key 为部件 ID），未还原的部件保留并作为参照。', type: 'object', additionalProperties: true })
+  @IsOptional()
+  @IsObject()
+  currentDocuments?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: '按部件提供的编辑器颜色上下文（key 为部件 ID）。', type: 'object', additionalProperties: true })
+  @IsOptional()
+  @IsObject()
+  pieceInputs?: Record<string, {
+    availableColorParts?: Array<{ id: string; name?: string; color?: string }>;
+    currentColors?: Record<string, string>;
+  }>;
 
   @ApiPropertyOptional({ description: '需要加到设计里的文字（队名/号码）。不传则不加文字。', maxLength: 100 })
   @IsOptional()

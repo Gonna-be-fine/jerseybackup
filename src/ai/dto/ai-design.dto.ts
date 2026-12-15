@@ -60,7 +60,7 @@ export class AiDesignDto {
   conversationId?: string;
 
   @ApiPropertyOptional({
-    description: '产品/模板类型，用于选择对应的服装边界模板。单件上衣用 basketball（或 jersey）；套装用 suit：上衣由 Agent 设计，裤子按联动规则从上衣生成，结果额外返回 suitDesign / pantDesignDocumentV2 / pantLink。未传时 legacy 默认为 basketball。',
+    description: '产品类型（见 product-definitions）：basketball-jersey（别名 basketball / jersey）、basketball-pant（别名 pant / shorts）、basketball-suit（别名 suit）。产品由一个或多个部件组成；结果中 pieces / garmentSet 按部件返回，顶层字段仍是第一个设计的部件。未传时为 basketball-jersey。',
     maxLength: 100,
     example: 'basketball',
   })
@@ -70,13 +70,44 @@ export class AiDesignDto {
   productType?: string;
 
   @ApiPropertyOptional({
-    description: '仅套装（productType=suit）有效。agent：先按上衣联动出裤子底稿，再由 AI 设计裤子款式（侧缝条/侧拼片/腰头/裤脚等）；rules：只用联动规则，不额外调用模型。默认 agent。',
+    description: '本次要设计的部件 ID（jersey、pant…）。不传 = 产品的全部部件。其余部件保持不变，可通过 currentDocuments 作为参照。',
+    type: [String],
+    example: ['pant'],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  pieces?: string[];
+
+  @ApiPropertyOptional({
+    description: '前端当前各部件的 V2 设计文档（key 为部件 ID）。未在 pieces 中的部件作为参照和保留内容；模板不匹配或格式错误的文档会被忽略。',
+    type: 'object',
+    additionalProperties: true,
+  })
+  @IsOptional()
+  @IsObject()
+  currentDocuments?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: '按部件提供的编辑器上下文（key 为部件 ID）：availableColorParts / currentColors。未提供时，只有单部件产品使用顶层 availableColorParts / currentColors。',
+    type: 'object',
+    additionalProperties: true,
+  })
+  @IsOptional()
+  @IsObject()
+  pieceInputs?: Record<string, {
+    availableColorParts?: Array<{ id: string; name?: string; color?: string }>;
+    currentColors?: Record<string, string>;
+  }>;
+
+  @ApiPropertyOptional({
+    description: '跟随部件（如套装裤子，参照上衣）的设计方式。agent：先按联动规则出底稿，再由 AI 设计款式；rules：只用联动规则，不额外调用模型。默认 agent。',
     enum: ['agent', 'rules'],
     default: 'agent',
   })
   @IsOptional()
   @IsIn(['agent', 'rules'])
-  pantDesign?: 'agent' | 'rules';
+  linkedDesign?: 'agent' | 'rules';
 
   @ApiPropertyOptional({
     description: '必须出现在设计中的球队名称、号码文字或其他指定文字。concept 工作流会将其加入方案的 requiredTexts。',

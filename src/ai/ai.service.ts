@@ -34,7 +34,36 @@ import { inpaintMaskBoxes, planReferenceArtwork, routeReferenceAnalysis, validGa
 import { getImageSize } from '../image-generation/image-edit.types';
 import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
 import { prepareInpaintInputs } from '../agent/graphics/reference-prep';
-import { SuitDesignService } from '../agent/suit/suit-design.service';
+import { GarmentSetService } from '../agent/garment-set/garment-set.service';
+import { buildShortsRealizationPrompt, compileShortsReference } from '../agent/garment-set/shorts-reference';
+import type { PieceLinkInfo } from '../agent/garment-set/garment-set-document.schema';
+import type { ProductDefinition, ProductPieceDefinition } from '../boundary/product-definitions';
+import type { JerseyDesignDocumentV2 } from '../agent/schemas/jersey-design-document-v2.schema';
+import type { DesignRuleReport } from '../agent/rules/design-rules';
+
+/** How one garment piece is designed inside a product (see designProductPieces). */
+interface PieceRunContext {
+  pieceId?: string;
+  pieceLabel?: string;
+  /** Set for multi-piece products: the prompt then speaks about the whole set. */
+  productLabel?: string;
+  /** Start from this document (a linked baseline) instead of an empty one. */
+  initialDocumentV2?: JerseyDesignDocumentV2;
+  /** Summaries of the product's other, already designed pieces. */
+  references?: Array<{ pieceId: string; label: string; summary: string }>;
+  /** Notes for a piece other pieces are derived from. */
+  sourceNotes?: string[];
+  /** Notes for a piece that follows a leading piece. */
+  linkNotes?: string[];
+  /** The shared visual design system is owned by another piece. */
+  fixedVisualSystem?: boolean;
+  /** false hides generate_panel_overlay (e.g. a linked piece of a vector-only set). */
+  allowImageArtwork?: boolean;
+  maxModelRounds?: number;
+}
+
+/** Model round budget of a linked piece that starts from a baseline. */
+const LINKED_PIECE_MAX_ROUNDS = 8;
 
 const AI_COSTS = {
   design: 8,
@@ -135,7 +164,7 @@ export class AiService {
     private readonly imageGenerationService: ImageGenerationService,
     private readonly svgPatternPipeline: SvgPatternPipelineService,
     @Optional() private readonly garmentGraphics?: GarmentGraphicsService,
-    @Optional() private readonly suitDesign?: SuitDesignService,
+    @Optional() private readonly garmentSet?: GarmentSetService,
   ) {}
 
   /**
@@ -324,13 +353,12 @@ export class AiService {
 
     let traceId = randomUUID().slice(0, 8);
     const requestStartedAt = Date.now();
-    // A suit is designed as its jersey piece (Agent) + a pant piece derived by
-    // deterministic link rules. Resolve the pieces before charging anything.
-    const suitPieces = this.suitDesign?.isSuitProductType(dto.productType)
-      ? this.suitDesign.resolveSuitPieces(dto.productType!)
-      : null;
-    const pieceDto: AiDesignDto = suitPieces ? { ...dto, productType: suitPieces.jersey } : dto;
-    this.logger.log(`[AI Design][${traceId}] REQUEST received productType=${dto.productType || 'basketball'}${suitPieces ? ` (suit: ${suitPieces.jersey} + ${suitPieces.pant})` : ''} workflow=legacy promptLength=${dto.prompt?.length || 0}`);
+    // A product is a set of garment pieces. Resolve the product and the pieces
+    // to design before charging anything, so a bad request costs nothing.
+    if (!this.garmentSet) throw new Error('GarmentSetService is not available.');
+    const product = this.garmentSet.resolveProduct(dto.productType);
+    const targets = this.garmentSet.resolveTargetPieces(product, dto.pieces);
+    this.logger.log(`[AI Design][${traceId}] REQUEST received productType=${dto.productType || 'basketball'} product=${product.id} pieces=${targets.map((p) => p.id).join('+')} workflow=legacy promptLength=${dto.prompt?.length || 0}`);
     const task = await this.traceStep(traceId, 'create task', () =>
       this.createTask(userId, 'ai_design', dto.prompt, AI_COSTS.design),
     );
@@ -345,11 +373,8 @@ export class AiService {
       charged = true;
 
       const result = await this.traceStep(traceId, 'build design result', () =>
-        this.buildDesignResult(pieceDto, userId, String(task.id), false, { suit: Boolean(suitPieces) }),
+        this.designProductPieces(product, targets, dto, userId, String(task.id)),
       );
-      if (suitPieces) {
-        await this.attachLinkedPant(result as Record<string, unknown>, dto, suitPieces.pant, String(task.id));
-      }
       await this.traceStep(traceId, 'persist task result', () => this.completeTask(task, result));
 
       const balance = await this.traceStep(traceId, 'get points balance', () =>
@@ -374,59 +399,183 @@ export class AiService {
   }
 
   /**
-   * Suit: derive the pant piece from the finished jersey document (rules
-   * baseline), then let the pant Agent restyle it unless dto.pantDesign is
-   * "rules". An Agent failure keeps the baseline; a baseline failure does not
-   * fail the request either: the jersey is complete and billed, and the
-   * result reports pantLink.status so the client can retry or warn.
+   * Design the requested pieces of a product in product order (a leading
+   * piece before the pieces linked to it). Pieces not requested keep the
+   * client's current document and serve as reference. The first requested
+   * piece is primary: its failure fails the request; any later piece fails
+   * on its own (pieceErrors) and the rest of the result still ships.
+   *
+   * Result: the primary piece's fields at top level (backward compatible with
+   * single-garment clients), plus pieces / garmentSet / designedPieces.
    */
-  private async attachLinkedPant(
-    result: Record<string, unknown>,
+  private async designProductPieces(
+    product: ProductDefinition,
+    targets: ProductPieceDefinition[],
     dto: AiDesignDto,
-    pantProductType: string,
+    userId: number,
     taskId: string,
-  ) {
-    const suitProductType = dto.productType || 'suit';
-    const suitDesign = this.suitDesign;
-    if (!suitDesign) throw new Error('SuitDesignService is not available.');
-    if (!result.designDocumentV2) {
-      result.suitDesign = null;
-      result.pantLink = { status: 'failed', error: 'The jersey piece has no V2 design document.' };
-      return;
+    /**
+     * Optional per-piece runner (e.g. the reference-image flow). Returning
+     * null falls back to the normal piece design (designOnePiece).
+     */
+    runPiece?: (
+      piece: ProductPieceDefinition,
+      documents: Record<string, JerseyDesignDocumentV2>,
+      targetIds: string[],
+    ) => Promise<{ result: Record<string, any>; info: PieceLinkInfo } | null>,
+  ): Promise<Record<string, any>> {
+    const garmentSet = this.garmentSet!;
+    const documents = garmentSet.readCurrentDocuments(product, dto.currentDocuments);
+    const targetIds = targets.map((piece) => piece.id);
+    const pieceResults: Record<string, Record<string, any>> = {};
+    const pieceInfo: Record<string, PieceLinkInfo> = {};
+    const pieceErrors: Record<string, string> = {};
+    for (const piece of product.pieces) {
+      if (documents[piece.id] && !targetIds.includes(piece.id)) pieceInfo[piece.id] = { source: 'kept', mapped: [], skipped: [] };
     }
-    try {
-      const jerseyDocument = JerseyDesignDocumentV2Schema.parse(result.designDocumentV2);
-      let pant = await this.traceStep(taskId, 'link pant piece from jersey', () =>
-        suitDesign.buildLinkedPant(jerseyDocument, pantProductType, taskId),
-      );
-      if (dto.pantDesign !== 'rules') {
-        const baseline = pant;
-        try {
-          pant = await this.traceStep(taskId, 'design pant piece / Agent', () =>
-            suitDesign.designPantWithAgent(jerseyDocument, baseline, dto.prompt, taskId),
-          );
-        } catch (error) {
-          this.logger.warn(`[AI Design][${taskId}] pant Agent failed, keeping the rules baseline: ${this.getErrorMessage(error)}`);
-          pant = { ...baseline, agentError: this.getErrorMessage(error) };
-        }
+
+    for (const [index, piece] of targets.entries()) {
+      try {
+        const { result, info } = await this.traceStep(taskId, `design piece [${piece.id}]`, () =>
+          (async () => (runPiece ? await runPiece(piece, documents, targetIds) : null)
+            ?? this.designOnePiece(product, piece, targetIds, dto, documents, userId, taskId))(),
+        );
+        pieceResults[piece.id] = { ...result, piece: piece.id, link: info };
+        pieceInfo[piece.id] = info;
+        const parsed = JerseyDesignDocumentV2Schema.safeParse(result.designDocumentV2);
+        if (parsed.success) documents[piece.id] = parsed.data;
+      } catch (error) {
+        if (index === 0) throw error;
+        pieceErrors[piece.id] = this.getErrorMessage(error);
+        this.logger.error(`[AI Design][${taskId}] piece ${piece.id} failed, keeping the other pieces: ${pieceErrors[piece.id]}`);
       }
-      result.suitDesign = suitDesign.composeSuit(suitProductType, jerseyDocument, pant);
-      result.pantDesignDocumentV2 = pant.document;
-      result.pantLink = {
-        status: 'completed',
-        source: pant.source,
-        mapped: pant.mapped,
-        skipped: pant.skipped,
-        ruleReport: pant.ruleReport,
-        agentError: pant.agentError,
-      };
-      const jerseyExplanation = typeof result.explanation === 'string' ? result.explanation : '';
-      result.explanation = [jerseyExplanation, pant.document.metadata.explanation].filter(Boolean).join('\n');
-    } catch (error) {
-      this.logger.error(`[AI Design][${taskId}] pant link failed: ${this.getErrorMessage(error)}`);
-      result.suitDesign = null;
-      result.pantLink = { status: 'failed', error: this.getErrorMessage(error) };
     }
+
+    const primary = pieceResults[targets[0].id];
+    const designedPieces = Object.keys(pieceResults);
+    const explanation: unknown = designedPieces.length > 1
+      ? designedPieces.map((id) => {
+          const label = product.pieces.find((piece) => piece.id === id)?.label || id;
+          const text: unknown = pieceResults[id].explanation;
+          return `【${label}】${typeof text === 'string' ? text : ''}`;
+        }).join('\n')
+      : primary.explanation;
+    return {
+      ...primary,
+      explanation,
+      productType: product.id,
+      designedPieces,
+      pieces: pieceResults,
+      pieceErrors,
+      garmentSet: garmentSet.composeSet(product, documents, pieceInfo),
+      additionalCostPoints: designedPieces.reduce((sum, id) => sum + Number(pieceResults[id].additionalCostPoints || 0), 0),
+    };
+  }
+
+  /**
+   * One piece. A piece linked to a leading piece that has a document starts
+   * from the deterministic baseline and gets a short Agent pass (or only the
+   * baseline with linkedDesign=rules); if that pass fails the baseline ships.
+   * Any other piece is designed from scratch by the Agent.
+   */
+  private async designOnePiece(
+    product: ProductDefinition,
+    piece: ProductPieceDefinition,
+    targetIds: string[],
+    dto: AiDesignDto,
+    documents: Record<string, JerseyDesignDocumentV2>,
+    userId: number,
+    taskId: string,
+  ): Promise<{ result: Record<string, any>; info: PieceLinkInfo }> {
+    const garmentSet = this.garmentSet!;
+    const multiPiece = product.pieces.length > 1;
+    const link = garmentSet.incomingLink(product, piece.id);
+    const source = link ? documents[link.from] : undefined;
+    const pieceInput = dto.pieceInputs?.[piece.id];
+    const pieceDto: AiDesignDto = {
+      ...dto,
+      productType: piece.template,
+      pieces: undefined,
+      currentDocuments: undefined,
+      pieceInputs: undefined,
+      availableColorParts: pieceInput?.availableColorParts ?? (multiPiece ? [] : dto.availableColorParts),
+      currentColors: pieceInput?.currentColors ?? (multiPiece ? {} : dto.currentColors),
+    };
+
+    let baseline: Awaited<ReturnType<GarmentSetService['buildLinkedBaseline']>> | undefined;
+    if (link && source) {
+      baseline = await this.traceStep(taskId, `link ${piece.id} from ${link.from}`, () =>
+        garmentSet.buildLinkedBaseline(source, link, piece.template, taskId),
+      );
+      if (dto.linkedDesign === 'rules') {
+        return {
+          result: this.pieceResultFromDocument(baseline.document, baseline.ruleReport),
+          info: { source: 'rules', from: link.from, mapped: baseline.mapped, skipped: baseline.skipped },
+        };
+      }
+    }
+
+    const context: PieceRunContext = {
+      pieceId: piece.id,
+      pieceLabel: piece.label,
+      productLabel: multiPiece ? product.label : undefined,
+      initialDocumentV2: baseline?.document,
+      references: product.pieces
+        .filter((other) => other.id !== piece.id && documents[other.id])
+        .map((other) => ({ pieceId: other.id, label: other.label, summary: garmentSet.describeDocument(documents[other.id]) })),
+      sourceNotes: garmentSet.outgoingLinks(product, piece.id)
+        .filter((outgoing) => targetIds.includes(outgoing.to))
+        .map((outgoing) => outgoing.sourceNote),
+      linkNotes: baseline && link ? [link.targetNote] : [],
+      fixedVisualSystem: Boolean(baseline),
+      // A linked piece only gets image artwork when its leader uses artwork too.
+      allowImageArtwork: baseline ? garmentSet.hasImageArtwork(source) : true,
+      maxModelRounds: baseline ? LINKED_PIECE_MAX_ROUNDS : undefined,
+    };
+
+    try {
+      const result = (await this.buildDesignResult(pieceDto, userId, taskId, false, context)) as Record<string, unknown>;
+      if (baseline && link && result.designDocumentV2) {
+        const designed = JerseyDesignDocumentV2Schema.parse(result.designDocumentV2);
+        // The shared palette always comes from the leading piece.
+        const withPalette = JerseyDesignDocumentV2Schema.parse({
+          ...designed,
+          visualDesignSystem: source?.visualDesignSystem ?? designed.visualDesignSystem,
+        });
+        result.designDocumentV2 = withPalette;
+        return {
+          result,
+          info: { source: 'agent', from: link.from, mapped: garmentSet.describeLinkedResult(withPalette), skipped: baseline.skipped },
+        };
+      }
+      return { result, info: { source: 'agent', mapped: [], skipped: [] } };
+    } catch (error) {
+      if (!baseline || !link) throw error;
+      const message = this.getErrorMessage(error);
+      this.logger.warn(`[AI Design][${taskId}] ${piece.id} Agent failed, keeping the ${link.from} baseline: ${message}`);
+      return {
+        result: this.pieceResultFromDocument(baseline.document, baseline.ruleReport),
+        info: { source: 'rules', from: link.from, mapped: baseline.mapped, skipped: baseline.skipped, agentError: message },
+      };
+    }
+  }
+
+  /** Result shape of a piece that was not run through the Agent (rules baseline). */
+  private pieceResultFromDocument(document: JerseyDesignDocumentV2, ruleReport: DesignRuleReport): Record<string, any> {
+    return {
+      jerseyColors: document.layers.colorControls,
+      colorsRationale: document.metadata.colorsRationale || '',
+      texts: document.layers.texts,
+      decals: document.layers.decals,
+      patterns: document.layers.patterns,
+      regionLayers: [],
+      panelOverlays: [],
+      panelImages: [],
+      explanation: document.metadata.explanation || '',
+      designDocumentV2: document,
+      designRuleReport: ruleReport,
+      additionalCostPoints: 0,
+    };
   }
 
   /**
@@ -609,6 +758,7 @@ export class AiService {
       'You are a senior sportswear technical designer. Analyze the jersey in this image so it can be rebuilt as a print design.',
       'The image may be a catalog shot (front view left, back view right) OR a photo of a person wearing it (usually only the front is visible). If the back is not visible, set "backVisible": false and leave back.elements empty.',
       'Describe ONLY the garment print. Ignore the person, background, shadows, fabric folds, shorts, watermarks, logos, crests, sponsor marks and any text or numbers: never list them as elements.',
+      'Shorts are never part of front/back: when the image shows the shorts or pants of the uniform, describe them separately in "shorts" (see below).',
       'baseColor = the color covering the LARGEST area of that body panel (not the trim, not a pattern color).',
       'Break each visible side into a base color plus graphic elements. Classify every element with exactly one type from: ' + elementTypes + '.',
       'Type guide: sash = one diagonal band across the body, straight or curved (an arc or swoosh from a shoulder/armpit down to the hem or waist); pinstripes = several thin parallel lines; side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = a solid color BLOCK covering the shoulders/upper chest (a thin line along the collar or armholes is trimColor/collarColor, NOT a yoke); chest-band = a horizontal band (straight or arched) running across the chest from side to side, OR a group of 2-5 thin stacked parallel stripes across the chest, OR a band with a wavy / zigzag / torn-brush edge; color-split = the body divided into two LARGE color areas (top vs bottom, or left half vs right half) by one dividing edge that is straight, angled, arched, V-shaped, wavy, zigzag, torn/brushed or spiky (streaks, flames or grass-like spikes shooting from one color into the other); a two-tone body is a color-split, never a gradient or a yoke when the block reaches below the chest; side-stripes = 1-6 THIN parallel lines running down along the side seam(s) (racing stripes, multi-line piping), not a solid panel; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = a column of motifs placed along the side seams/flanks: stars, lightning bolts, sawtooth teeth / triangle shards sitting on the seam (triangle), stacked V arrows (chevron), diamonds, diagonal hatching bars (slash) or dots (circle) (a column of small ones, one big partial star, or one tall bolt); symbol-row = a horizontal ROW of small repeated symbols (stars, diamonds, dots...) across the chest or a band; halftone = MANY small, separate, solid motifs (dots, diamonds, squares, hexagons/honeycomb) on a regular grid with gaps between them, whether they shrink gradually or stay the same size; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral, brush texture, radial burst, or any all-over texture that is not geometric tiles.',
@@ -624,7 +774,8 @@ export class AiService {
       'textBoxes = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every piece of lettering, number, logo, crest or sponsor mark printed on that view (team name, player name, numbers, brand logos); [] if none. These are NOT elements.',
       'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but lies over it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts covering the hem must be listed here even when occluderTop is also set.',
       'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but covers part of it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts that cover the hem must be listed here even when you also set occluderTop.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"occluders":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":true,"description":"tone-on-tone damask ornament over the whole back","printKind":"repeat","colors":["#5A1122","#420C18"],"bbox":[0.55,0.15,0.9,0.6]},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"uncertainties":["..."]}',
+      'shorts = the shorts / pants of the uniform. {"present": false} when no shorts are visible. Otherwise: {"present": true, "box": [x0,y0,x1,y1] (0-1 of the WHOLE image, the shorts only), "baseColor": hex of the largest area, "side": {"type": "none" | "stripes" (thin lines down the outer side seam) | "panel" (one wide contrast insert along the side), "colors": [hex] (stripes from the seam outward / panel top to hem), "count": number of stripe lines, "width": "thin" | "medium" | "wide", "startsAt": "waist" | "hip" | "mid-thigh", "pointedTop": true when the stripe/panel ends in a point at the top, "shape": "straight" | "flare" | "bow" | "crescent" | "hourglass", "pipingColor": hex of a thin edge line along the panel or null}, "waistband": {"present": bool, "colors": [hex], "count": 1-3 bands}, "cuffs": {"present": bool, "colors": [hex], "count": 1-3 bands at the leg opening}, "elements": [{"type": "gradient-fade" | "halftone" | "pinstripes" | "color-split" | "geometric-mosaic" | "symbol-row" | "leg-sash" (one diagonal band crossing the leg through the side seam; "angle" degrees, positive rises to the right, "width" thin|medium|wide, "pipingColor") | "leg-chevron" (V bands with the apex on the side seam; "direction" down|up, "count") | "seam-symbols" (a column of stars / bolts / triangles / diamonds / chevrons / slashes / circles down the side seam; "symbol", "count") | "custom-shape" (any other geometric shape; "bbox" [x0,y0,x1,y1] 0-1 of the WHOLE image), "color": hex, "colors": [hex], "description": "..."}], "artwork": {"present": false} or {"present": true, "description": "...", "printKind": "repeat" | "placement", "colors": [hex]} for prints the geometric types cannot draw (camouflage, marble, illustrations), "textBoxes": [[x0,y0,x1,y1]] around lettering, numbers and logos on the shorts}. Never list lettering, numbers or logos of the shorts as elements.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"occluders":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":true,"description":"tone-on-tone damask ornament over the whole back","printKind":"repeat","colors":["#5A1122","#420C18"],"bbox":[0.55,0.15,0.9,0.6]},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"shorts":{"present":true,"box":[0.3,0.62,0.7,0.95],"baseColor":"#112233","side":{"type":"stripes","colors":["#FFFFFF","#C8102E"],"count":2,"width":"thin","startsAt":"waist","pointedTop":false,"shape":"straight","pipingColor":null},"waistband":{"present":true,"colors":["#C8102E"],"count":1},"cuffs":{"present":false,"colors":[],"count":0},"elements":[],"artwork":{"present":false},"textBoxes":[]},"uncertainties":["..."]}',
     ].join('\n');
 
     const provider = (process.env.VISION_PROVIDER || 'gemini').trim().toLowerCase();
@@ -1222,7 +1373,16 @@ export class AiService {
       throw new BadRequestException('请上传 PNG / JPG / WEBP 格式的参考图片。');
     }
     const image = { mimeType: match[1], data: match[2] };
-    const productType = this.jerseyDesignAgent.resolveProductType(dto.productType || 'jersey');
+    // A product is a set of pieces: the jersey is rebuilt from the photo's
+    // jersey exactly as before, the shorts from the photo's shorts (or, when
+    // the photo shows none, derived from the jersey like /ai/design does).
+    if (!this.garmentSet) throw new Error('GarmentSetService is not available.');
+    const garmentSet = this.garmentSet;
+    const product = garmentSet.resolveProduct(dto.productType || 'jersey');
+    const targets = garmentSet.resolveTargetPieces(product, dto.pieces);
+    const isJerseyPiece = (piece: ProductPieceDefinition) => (getTemplateGraphicsProfile(piece.template).promptKind ?? 'jersey') === 'jersey';
+    const isShortsPiece = (piece: ProductPieceDefinition) => Boolean(getTemplateGraphicsProfile(piece.template).seamLines);
+    const multiPiece = product.pieces.length > 1;
     const primaryText = dto.primaryText?.trim() || undefined;
     const prompt = dto.prompt?.trim() || 'Recreate the uploaded reference jersey as an editable design.';
     const analysisOnly = Boolean(dto.analysisOnly);
@@ -1249,6 +1409,8 @@ export class AiService {
       );
       const visualAnalysis = await timed('vision analysis', () => this.analyzeConceptImagePart(image));
       const compiled = compileReferenceAnalysis(visualAnalysis);
+      const shortsAnalysis = visualAnalysis.shorts;
+      const shortsCompiled = compileShortsReference(shortsAnalysis);
 
       if (analysisOnly) {
         timings.total = Date.now() - startedAt;
@@ -1258,11 +1420,22 @@ export class AiService {
           message: '已完成视觉解析和编译（未调用设计 Agent，未扣积分）。',
           visualAnalysis,
           compiled,
+          shortsCompiled,
           timings,
         };
         await this.completeTask(task, result);
         const balance = await this.pointsService.getBalance(userId);
         return { costPoints: 0, pointsBalance: balance.pointsBalance, result };
+      }
+
+      // Shorts need shorts in the photo or a jersey to derive them from; fail before charging.
+      const currentDocuments = garmentSet.readCurrentDocuments(product, dto.currentDocuments);
+      for (const piece of targets.filter(isShortsPiece)) {
+        const link = garmentSet.incomingLink(product, piece.id);
+        const canDerive = Boolean(link && (targets.some((t) => t.id === link.from) || currentDocuments[link.from]));
+        if (!shortsCompiled.present && !canDerive) {
+          throw new BadRequestException('参考图里没有识别到短裤，无法还原球裤。请换一张包含短裤的图片。');
+        }
       }
 
       await timed('charge points', () => this.chargeForTask(userId, cost, 'ai_design'));
@@ -1275,48 +1448,143 @@ export class AiService {
         {},
         primaryText,
       );
-
-      // Complex prints run alongside the Agent; a failure there must never
-      // sink the vector part of the design.
       const noArtwork = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
-      const artworkPromise = dto.skipArtwork
-        ? Promise.resolve(noArtwork)
-        : timed('reference artwork', () => this.buildReferenceArtworkOverlays(image, visualAnalysis, traceId, productType))
-          .catch((error) => ({
-            ...noArtwork,
-            skipped: [{ description: 'reference artwork', reason: this.getErrorMessage(error) }],
-          }));
+      const colorInputs = (pieceId: string) => {
+        const input = dto.pieceInputs?.[pieceId];
+        return {
+          availableColorParts: input?.availableColorParts ?? (multiPiece ? [] : dto.availableColorParts || []),
+          currentColors: input?.currentColors ?? (multiPiece ? {} : dto.currentColors || {}),
+        };
+      };
 
-      const design = await timed('design agent', () => this.buildDesignResult(
-        {
-          workflow: 'legacy',
-          conversationId: traceId,
-          prompt: designPrompt,
-          productType,
-          primaryText,
-          availableColorParts: dto.availableColorParts || [],
-          currentColors: dto.currentColors || {},
-          generateCustomDecal: false,
-        },
-        userId,
-        traceId,
-        true,
-      ));
-      this.mergeReferenceArtwork(design, await artworkPromise);
-      if (dto.skipArtwork && design.referenceArtwork) {
-        design.referenceArtwork.disabledByRequest = true;
-      }
+      const runPiece = async (
+        piece: ProductPieceDefinition,
+        documents: Record<string, JerseyDesignDocumentV2>,
+        targetIds: string[],
+      ): Promise<{ result: Record<string, any>; info: PieceLinkInfo } | null> => {
+        const references = product.pieces
+          .filter((other) => other.id !== piece.id && documents[other.id])
+          .map((other) => ({ pieceId: other.id, label: other.label, summary: garmentSet.describeDocument(documents[other.id]) }));
 
-      const designDocument = await this.createDesignDocument(design, productType);
+        if (isJerseyPiece(piece)) {
+          // Linked pieces the photo does not show follow this jersey.
+          const sourceNotes = garmentSet.outgoingLinks(product, piece.id)
+            .filter((link) => targetIds.includes(link.to))
+            .filter((link) => {
+              const target = product.pieces.find((p) => p.id === link.to);
+              return !(target && isShortsPiece(target) && shortsCompiled.present);
+            })
+            .map((link) => link.sourceNote);
+          // A single jersey runs with no context: the exact previous prompt.
+          const context: PieceRunContext = sourceNotes.length || references.length
+            ? { pieceId: piece.id, pieceLabel: piece.label, productLabel: multiPiece ? product.label : undefined, sourceNotes, references }
+            : {};
+          // Complex prints run alongside the Agent; a failure there must never
+          // sink the vector part of the design.
+          const artworkPromise = dto.skipArtwork
+            ? Promise.resolve(noArtwork)
+            : timed('reference artwork', () => this.buildReferenceArtworkOverlays(image, visualAnalysis, traceId, piece.template))
+              .catch((error) => ({
+                ...noArtwork,
+                skipped: [{ description: 'reference artwork', reason: this.getErrorMessage(error) }],
+              }));
+          const design = (await timed('design agent', () => this.buildDesignResult(
+            {
+              workflow: 'legacy',
+              conversationId: traceId,
+              prompt: designPrompt,
+              productType: piece.template,
+              primaryText,
+              ...colorInputs(piece.id),
+              generateCustomDecal: false,
+            },
+            userId,
+            traceId,
+            true,
+            context,
+          ))) as Record<string, any>;
+          this.mergeReferenceArtwork(design, await artworkPromise);
+          if (dto.skipArtwork && design.referenceArtwork) {
+            design.referenceArtwork.disabledByRequest = true;
+          }
+          return { result: design, info: { source: 'agent', mapped: [], skipped: [] } };
+        }
+
+        if (isShortsPiece(piece) && shortsCompiled.present) {
+          const allowArtwork = Boolean(shortsCompiled.artwork) && !dto.skipArtwork && this.imageGenerationService.isEnabled();
+          // In a set the customer text belongs to the jersey.
+          const pieceText = multiPiece ? undefined : primaryText;
+          const shortsPrompt = buildShortsRealizationPrompt({
+            originalPrompt: prompt,
+            compiled: shortsCompiled,
+            shortsAnalysis,
+            requiredText: pieceText,
+            allowArtwork,
+          });
+          const context: PieceRunContext = {
+            pieceId: piece.id,
+            pieceLabel: piece.label,
+            productLabel: multiPiece ? product.label : undefined,
+            references,
+            allowImageArtwork: allowArtwork,
+          };
+          const result = (await timed(`design agent [${piece.id}]`, () => this.buildDesignResult(
+            {
+              workflow: 'legacy',
+              conversationId: traceId,
+              prompt: shortsPrompt,
+              productType: piece.template,
+              primaryText: pieceText,
+              ...colorInputs(piece.id),
+              generateCustomDecal: false,
+            },
+            userId,
+            traceId,
+            true,
+            context,
+          ))) as Record<string, any>;
+          return { result, info: { source: 'agent', mapped: ['按参考图还原：' + shortsCompiled.summary.join('，')], skipped: [] } };
+        }
+        // Not in the photo: the normal piece design (linked baseline + Agent).
+        return null;
+      };
+
+      const designDto: AiDesignDto = {
+        workflow: 'legacy',
+        conversationId: traceId,
+        prompt,
+        productType: product.id,
+        pieces: targets.map((piece) => piece.id),
+        currentDocuments: dto.currentDocuments,
+        pieceInputs: dto.pieceInputs,
+        primaryText,
+        availableColorParts: dto.availableColorParts || [],
+        currentColors: dto.currentColors || {},
+        generateCustomDecal: false,
+      };
+      const design = await timed('design pieces', () =>
+        this.designProductPieces(product, targets, designDto, userId, traceId, runPiece),
+      );
+
+      // The V1 projection only exists for jersey templates.
+      const designDocument = isJerseyPiece(targets[0])
+        ? await this.createDesignDocument(design, targets[0].template)
+        : undefined;
       timings.total = Date.now() - startedAt;
+      const restoredShorts = shortsCompiled.present && targets.some(isShortsPiece);
       const result = {
         status: 'design_ready' as const,
         referenceImageUrl,
-        message: '已根据参考图完成视觉解析，并转换为可编辑的球衣设计数据。',
+        message: !targets.some(isJerseyPiece)
+          ? '已根据参考图完成视觉解析，并转换为可编辑的球裤设计数据。'
+          : restoredShorts
+            ? '已根据参考图完成视觉解析，并转换为可编辑的上衣和球裤设计数据。'
+            : '已根据参考图完成视觉解析，并转换为可编辑的球衣设计数据。',
         design,
         designDocument,
         visualAnalysis,
         compiled,
+        shortsCompiled,
         designPrompt,
         timings,
       };
@@ -1689,7 +1957,7 @@ export class AiService {
     userId: number,
     taskId: string,
     _requireAgentResult = false,
-    options: { suit?: boolean } = {},
+    options: PieceRunContext = {},
   ) {
     // V2 is the only execution path. A failure must reach the request handler.
     let result: any = await this.traceStep(taskId, 'V2 design Agent', () =>
@@ -1820,14 +2088,25 @@ export class AiService {
     const generatedDecals: Array<Record<string, any>> = [];
     for (const [index, decal] of (result.decals || []).entries()) {
       const slot = decalSlots.find((item) => item.id === decal.targetSlotId);
+      // Templates without logo slots place decals by region + normalized x/y.
+      const placement = decal as { targetRegion?: string; x?: number; y?: number; leftRatio?: number; topRatio?: number };
+      const regionBounds = !slot && placement.targetRegion
+        ? decalBoundary.garmentRegions.find((region) => region.id === placement.targetRegion)?.bounds
+        : null;
+      const regionCenter = regionBounds && decalViewBox
+        ? {
+            left: this.clampNumber((regionBounds.x + regionBounds.width * (placement.x ?? 0.5) - decalViewBox.x) / decalViewBox.width, 0, 1, 0.5),
+            top: this.clampNumber((regionBounds.y + regionBounds.height * (placement.y ?? 0.5) - decalViewBox.y) / decalViewBox.height, 0, 1, 0.5),
+          }
+        : null;
       const positionedDecal = {
         ...decal,
         leftRatio: slot && decalViewBox
           ? this.clampNumber((slot.x + slot.width / 2 - decalViewBox.x) / decalViewBox.width, 0, 1, 0.5)
-          : decal.leftRatio ?? 0.5,
+          : regionCenter?.left ?? placement.leftRatio ?? 0.5,
         topRatio: slot && decalViewBox
           ? this.clampNumber((slot.y + slot.height / 2 - decalViewBox.y) / decalViewBox.height, 0, 1, 0.42)
-          : decal.topRatio ?? 0.42,
+          : regionCenter?.top ?? placement.topRatio ?? 0.42,
       };
       if (!dto.generateCustomDecal || !this.imageGenerationService.isEnabled()) {
         if (dto.generateCustomDecal) {
@@ -1865,8 +2144,19 @@ export class AiService {
           status: 'completed',
         });
       } catch (error) {
-        this.logger.error(`[AI Design][${taskId}] decal image generation failed id=${decal.id || decal.role}: ${this.getErrorMessage(error)}`);
-        throw error;
+        // A decal is optional decoration: a refused or failed image (e.g. the
+        // provider's content filter on a trademarked character) must not throw
+        // away the finished design. The decal ships as failed with the reason.
+        const message = this.getErrorMessage(error);
+        this.logger.error(`[AI Design][${taskId}] decal image generation failed id=${decal.id || decal.role}: ${message}`);
+        const flagged = /flagged|safety|policy|blocked|content|违规|敏感/i.test(message);
+        generatedDecals.push({
+          ...positionedDecal,
+          status: 'failed',
+          generationError: (flagged
+            ? '图片服务拒绝了这个队徽内容（可能涉及版权角色或品牌形象），请换成原创描述再试'
+            : '队徽图片生成失败：' + message).slice(0, 500),
+        });
       }
     }
     result.decals = generatedDecals;
@@ -1996,7 +2286,7 @@ export class AiService {
   /**
    * V2 tool-driven execution. Failures propagate instead of invoking another design path.
    */
-  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string, options: { suit?: boolean } = {}) {
+  private async tryBuildToolDrivenDesignResult(dto: AiDesignDto, traceId: string, options: PieceRunContext = {}) {
     const startedAt = Date.now();
     this.logger.log('[AI Design][' + traceId + '] START tool-driven Agent path');
     if (!this.hasZhipuKey()) {
@@ -2034,7 +2324,31 @@ export class AiService {
     const graphicRegions = Object.entries(graphicsProfile.graphicRegions)
       .map(([regionId, primitives]) => `${regionId}: ${primitives.join('/')}`)
       .join('; ');
-    const systemPrompt = [
+    // The generic prompt and tool set follow what this template can carry:
+    // text / decals on regions that allow them (or on real text paths / logo slots).
+    const textRegionIds = boundary.garmentRegions.filter((region) => region.allowedOperations?.includes('text')).map((region) => region.id);
+    const decalRegionIds = boundary.garmentRegions.filter((region) => region.allowedOperations?.includes('decal')).map((region) => region.id);
+    const hasText = (boundary.textPaths || []).length > 0 || textRegionIds.length > 0;
+    const hasSlots = (boundary.imageSlots || []).length > 0 || decalRegionIds.length > 0;
+    // The leading piece of a set owns the customer's required text and the crest.
+    const followsLeader = Boolean(options.linkNotes?.length);
+    const fixedVisualSystem = Boolean(options.fixedVisualSystem);
+    const allowImageArtwork = options.allowImageArtwork !== false && this.imageGenerationService.isEnabled();
+    const excludedTools = [
+      ...(hasText ? [] : ['add_text']),
+      ...(hasSlots ? [] : ['add_decal', 'search_jersey_assets']),
+      ...(fixedVisualSystem ? ['set_visual_design_system'] : []),
+      ...(allowImageArtwork ? [] : ['generate_panel_overlay']),
+    ];
+    const pairs = Array.from(new Set(Object.entries(graphicsProfile.pairedRegions)
+      .map(([a, b]) => [a, b].sort().join(' <-> '))));
+    const textRegions = Array.from(new Set(boundary.textPaths.map((item) => item.pathId)));
+    const pieceLabel = options.pieceLabel || graphicsProfile.garmentLabel;
+    // Jersey-style templates keep the exact prompt the jersey Agent was tuned
+    // with; other templates (shorts...) get a prompt built from their
+    // capabilities.
+    const useJerseyPrompt = (graphicsProfile.promptKind ?? 'jersey') === 'jersey' && !options.initialDocumentV2 && !fixedVisualSystem;
+    const jerseyPrompt = [
       '# Role',
       'You are a senior sportswear designer editing a ' + graphicsProfile.garmentLabel + ' design document through tools. All changes happen via tool calls. Your final reply is only a concise Chinese explanation of the design: never output JSON, SVG or path data.',
       '',
@@ -2050,11 +2364,7 @@ export class AiService {
       '- Front/back: share the same visual DNA (motif, palette, edge language) with different scale or placement. Not identical, never unrelated.',
       '- Keep all text and numbers visually clear of panel overlays: place text in clean negative space, never let a diagonal sash cross through the team name or jersey number. Use one consistent high-contrast typography palette for front and back.',
       ...graphicsProfile.designNotes.map((note) => '- ' + note),
-      ...(options.suit
-        ? [
-            '- This jersey is the top of a matching suit. The shorts are designed after it from your result: FRONT_BODY color -> legs, side-panel -> a side insert down the leg seam, side-stripes (or the COLLAR/sleeve trim color) -> side stripes down the leg seam, hem-band -> leg cuffs, and gradient-fade / halftone / pinstripes / geometric-mosaic / top-bottom color-split are carried over. Sashes, yokes, chest bands, chevrons and symbols stay on the jersey only, so make sure the palette and the side / hem treatment express the concept.',
-          ]
-        : []),
+      ...(options.sourceNotes || []).map((note) => '- ' + note),
       '',
       '# Tool rules',
       '- set_region_color: every solid fill, including COLLAR and sleeves. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',
@@ -2071,19 +2381,76 @@ export class AiService {
       '# Context',
       'Current color values from the editor (a starting point, not a constraint): ' + JSON.stringify(dto.currentColors || {}) + '.',
       'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.',
+      ...(options.references || []).map((ref) => `Other piece of this ${options.productLabel || 'set'} (${ref.label}, already designed, keep consistent with it): ${ref.summary}.`),
       'Template summary: ' + JSON.stringify(boundarySummary),
     ].join('\n');
+    const genericPrompt = [
+      '# Role',
+      'You are a senior sportswear designer editing a ' + graphicsProfile.garmentLabel + ' design document through tools' + (options.productLabel ? ` (the ${pieceLabel} piece of a ${options.productLabel})` : '') + '. All changes happen via tool calls. Your final reply is only a concise Chinese explanation of the design: never output JSON, SVG or path data.',
+      '',
+      '# Workflow',
+      options.initialDocumentV2
+        ? '1. Call get_design_state (it already holds a baseline: keep, adjust with the same id or remove its layers as needed) and get_jersey_boundary to inspect the real template.'
+        : '1. Call get_design_state and get_jersey_boundary to inspect the real template.',
+      fixedVisualSystem
+        ? '2. The visual design system (palette, motifs) is shared with the rest of the set and fixed: build within it, do not try to change it.'
+        : '2. Call set_visual_design_system ONCE before any other mutation: style direction, a purposeful palette with roles, 1-3 motifs (each with a front and back expression), front/back relationship and typography direction. It is the source of truth for every later layer; update it only if the direction materially changes.',
+      '3. Build the garment: base colors -> 1-2 bold add_graphic elements' + (pairs.length ? ' (with counterpart for paired regions)' : '') + ' -> repeat textures only if they add value' + (hasText ? ' -> typography' : '') + (hasSlots ? ' -> at most one crest' : '') + '.',
+      '4. Call check_design_rules, fix every ERROR and every WARNING that is not a deliberate choice, then finish.',
+      '',
+      '# Design principles',
+      fixedVisualSystem
+        ? '- Palette: use only the shared visual design system palette; never introduce other colors.'
+        : '- Palette: follow the customer brief exactly when it names colors; otherwise choose a palette that expresses the brief. Use about 60% dominant / 30% secondary / 10% accent, at most 3 hue families plus black/white/grey. Never introduce colors outside your own visualDesignSystem palette.',
+      '- Hierarchy: one clear focal graphic, supporting details are quieter. Fewer, bolder layers beat many small ones; restraint looks premium.',
+      ...(pairs.length ? ['- Paired regions (' + pairs.join(', ') + '): share the same visual DNA (motif, palette, edge language). Not identical by accident, never unrelated.'] : []),
+      ...(hasText ? ['- Text is optional on this garment: add it only when the customer asks for lettering / a number here, or a small leg number clearly fits the concept. Keep it in clean negative space, clear of stripes and panels, in a high-contrast palette color.'] : ['- This garment has no text positions: do not plan lettering on it.']),
+      ...graphicsProfile.designNotes.map((note) => '- ' + note),
+      ...(options.sourceNotes || []).map((note) => '- ' + note),
+      ...(options.linkNotes || []).map((note) => '- ' + note),
+      '',
+      '# Tool rules',
+      '- set_region_color: every solid fill. Valid region IDs: ' + (physicalRegionIds.join(', ') || 'none') + '. Never use COLOUR_* IDs.',
+      '- add_graphic: the default for every stripe, band, panel, split, gradient and dot field. Pick primitive + parameters; exact geometry is computed from the real template. Re-call with the same id to adjust. Allowed: ' + (graphicRegions || 'none') + '.',
+      '- add_panel_overlay: only for an unusual vector shape that add_graphic cannot express, a template-shape, or an existing SVG/image asset. Avoid hand-written polygons when a primitive fits.',
+      allowImageArtwork
+        ? '- generate_panel_overlay: for complex non-repeating artwork that vectors cannot express (camo, marble, brush prints, multi-color / rainbow gradients 彩色渐变) on a panel. Never to make a solid color, and never with text, numbers, logos or a garment silhouette in the image.'
+        : '- There is no generate_panel_overlay tool in this run: build the design with colors, add_graphic, vector overlays and patterns.',
+      '- add_pattern: only for genuinely repeating textures. Prefer a fitting preset; use generated_svg only when needed. Presets: ' + JSON.stringify(availablePatterns) + '.',
+      ...(hasText ? ['- add_text: free text placed by region (' + (textRegionIds.join(', ') || textRegions.join(', ')) + '). x/y are normalized centre coordinates inside that region bounding box (0..1); inspect the region bounds from get_jersey_boundary first. A leg number usually sits low on the front half of the leg, away from the side seam.'] : []),
+      ...(hasSlots ? ['- add_decal: at most 1 here, a small crest placed by region (' + (decalRegionIds.join(', ') || 'image slots') + ') with x/y inside that region and scale 0.2-0.5, only when the customer asks for a logo on this garment. Do not invent sponsors, stars, balls or number badges.'] : []),
+      '- Use stable lowercase IDs for every layer.',
+      '',
+      '# Context',
+      'Current color values from the editor (a starting point, not a constraint): ' + JSON.stringify(dto.currentColors || {}) + '.',
+      ...(hasText
+        ? [followsLeader
+            ? 'The customer\'s required text (' + (dto.primaryText || 'none') + ') is already on the other piece; do not repeat it here unless the request asks for it on this garment.'
+            : 'If the customer supplies required text, preserve it exactly: ' + (dto.primaryText || 'none') + '.']
+        : []),
+      ...(options.references || []).map((ref) => `Other piece of this ${options.productLabel || 'set'} (${ref.label}, already designed, keep consistent with it): ${ref.summary}.`),
+      'Template summary: ' + JSON.stringify(boundarySummary),
+    ].join('\n');
+    const systemPrompt = useJerseyPrompt ? jerseyPrompt : genericPrompt;
 
     try {
-      const customerRequest = 'Customer design request:\n' + dto.prompt;
-      const agentResult = await this.traceStep(traceId, 'design execution / Agent v2', () =>
+      const customerRequest = useJerseyPrompt
+        ? 'Customer design request:\n' + dto.prompt
+        : 'Customer design request' + (options.productLabel ? ` for the whole ${options.productLabel}` : '') + ':\n' + dto.prompt
+          + (options.productLabel ? `\n\nDesign the ${pieceLabel} piece now.` : '');
+      const agentResult = await this.traceStep(traceId, `design execution / Agent v2${options.pieceId ? ` [${options.pieceId}]` : ''}`, () =>
         this.jerseyDesignAgent.generateDesignDocument(
           systemPrompt,
           customerRequest,
           productType,
           undefined,
           physicalRegionIds.length ? physicalRegionIds : undefined,
-          traceId,
+          options.pieceId ? `${traceId}:${options.pieceId}` : traceId,
+          {
+            initialDocumentV2: options.initialDocumentV2,
+            maxModelRounds: options.maxModelRounds,
+            excludeToolNames: useJerseyPrompt ? [] : excludedTools,
+          },
         ),
       );
       const combinedAgentResult = agentResult;
@@ -2097,7 +2464,8 @@ export class AiService {
         'add_pattern',
         'add_decal',
       ]);
-      if (!agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name) && !item.content.startsWith('{"error":true'))) {
+      // Starting from a baseline, "keep it as is" is a valid outcome.
+      if (!options.initialDocumentV2 && !agentResult.toolResults.some((item) => item.name && mutationToolNames.has(item.name) && !item.content.startsWith('{"error":true'))) {
         throw new Error('Agent completed without making any design-state changes.');
       }
       const actualRegionIds = new Set(boundary.garmentRegions.map((region) => region.id));

@@ -76,13 +76,13 @@ export const GARMENT_REGION_METADATA: Record<
     name: '左裤腿',
     description: '球裤左裤腿主体布面（前后片展开，外侧缝在中部）',
     side: 'left',
-    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
   },
   RIGHT_PANT: {
     name: '右裤腿',
     description: '球裤右裤腿主体布面（前后片展开，外侧缝在中部）',
     side: 'right',
-    allowedOperations: ['fill', 'overlay', 'pattern', 'decal'],
+    allowedOperations: ['fill', 'overlay', 'pattern', 'decal', 'text'],
   },
 };
 
@@ -129,11 +129,3 @@ export const PRODUCT_TYPE_ALIASES: Record<string, string> = {
   'basketball-shorts': 'basketball-pant',
 };
 
-/**
- * A suit (top + pants set) is not one template: it is designed as one
- * document per piece that share a visual design system.
- */
-export const SUIT_TEMPLATE_SETS: Record<string, { jersey: string; pant: string }> = {
-  suit: { jersey: 'basketball', pant: 'basketball-pant' },
-  'basketball-suit': { jersey: 'basketball', pant: 'basketball-pant' },
-};

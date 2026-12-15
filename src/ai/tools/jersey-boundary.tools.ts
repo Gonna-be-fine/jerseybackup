@@ -4,8 +4,8 @@ import {
   DEFAULT_LOWER_TEMPLATE,
   DEFAULT_UPPER_TEMPLATE,
   PRODUCT_TYPE_ALIASES,
-  SUIT_TEMPLATE_SETS,
 } from '../../boundary/boundary.constants';
+import { isMultiPieceProduct } from '../../boundary/product-definitions';
 import { tool } from 'langchain';
 import { z } from 'zod';
 
@@ -38,15 +38,16 @@ export class JerseyBoundaryTools {
    * mean a lower garment map to the pant template; every other unknown label
    * (e.g. "sportswear", "football", a model-written "basketball jersey") maps
    * to the upper-garment template, which was the behaviour while only one
-   * template existed. A suit is a set of pieces and never one template.
+   * template existed. A multi-piece product (suit) is never one template:
+   * resolve it with resolveProductDefinition() and design piece by piece.
    */
   resolveProductType(productType: string): string {
     const normalized = (productType || '').trim().toLowerCase();
     const supported = this.boundaryService.getSupportedProductTypes();
 
-    if (this.isSuitProductType(normalized)) {
+    if (isMultiPieceProduct(normalized)) {
       throw new BadRequestException(
-        `Product type "${normalized}" is a top-and-pants set, not a single template. Design each piece with resolveSuitPieces().`,
+        `Product type "${normalized}" is a set of garment pieces, not a single template. Design it piece by piece.`,
       );
     }
     if (supported.includes(normalized)) return normalized;
@@ -62,24 +63,6 @@ export class JerseyBoundaryTools {
     throw new BadRequestException(
       `Unsupported productType "${normalized}". Supported templates: ${supported.join(', ')}.`,
     );
-  }
-
-  isSuitProductType(productType: string): boolean {
-    return Boolean(SUIT_TEMPLATE_SETS[(productType || '').trim().toLowerCase()]);
-  }
-
-  /** Template key per piece of a suit, e.g. suit -> { jersey: basketball, pant: basketball-pant }. */
-  resolveSuitPieces(productType: string): { jersey: string; pant: string } {
-    const normalized = (productType || '').trim().toLowerCase();
-    const set = SUIT_TEMPLATE_SETS[normalized];
-    if (!set) throw new BadRequestException(`Product type "${normalized}" is not a suit.`);
-    const supported = this.boundaryService.getSupportedProductTypes();
-    for (const piece of [set.jersey, set.pant]) {
-      if (!supported.includes(piece)) {
-        throw new BadRequestException(`Suit "${normalized}" needs template "${piece}", which is not configured.`);
-      }
-    }
-    return { ...set };
   }
 
   /**

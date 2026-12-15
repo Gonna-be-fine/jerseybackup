@@ -1,19 +1,19 @@
+import { BadRequestException } from '@nestjs/common';
 import { BoundaryService } from '../../boundary/boundary.service';
 import { PlacementValidator } from '../../boundary/placement-validator.service';
 import { SvgBoundaryParser } from '../../boundary/svg-boundary.parser';
 import { JerseyBoundaryTools } from '../../ai/tools/jersey-boundary.tools';
 import { buildGraphicPolygons, GraphicSpecSchema, seamXAt } from '../graphics/garment-graphics';
 import { GarmentGraphicsService } from '../graphics/garment-graphics.service';
-import type { DesignAgentRunOptions, JerseyDesignAgent } from '../jersey-design-agent.service';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
-import { SuitDesignDocumentSchema } from './suit-design-document.schema';
-import { SuitDesignService } from './suit-design.service';
+import { GarmentSetDocumentSchema } from './garment-set-document.schema';
+import { GarmentSetService } from './garment-set.service';
 
 const boundary = new BoundaryService(new SvgBoundaryParser(), new PlacementValidator());
 const boundaryTools = new JerseyBoundaryTools(boundary);
 const state = new JerseyDesignStateService(boundaryTools);
 const graphics = new GarmentGraphicsService(boundary);
-const suit = new SuitDesignService(state, graphics, boundary, boundaryTools);
+const garmentSet = new GarmentSetService(state, graphics, boundary, boundaryTools);
 
 async function buildJersey() {
   let doc = await state.createEmptyDocumentV2('basketball');
@@ -39,6 +39,8 @@ describe('basketball pant template', () => {
     const context = await boundary.getBoundary('basketball-pant');
     expect(context.viewBox).toEqual({ x: 0, y: 0, width: 4818, height: 4818 });
     expect(context.garmentRegions.map((r) => r.id).sort()).toEqual(['LEFT_PANT', 'RIGHT_PANT']);
+    expect(context.textPaths).toEqual([]);
+    expect(context.imageSlots).toEqual([]);
   });
 
   it('builds mirrored leg graphics inside both legs', async () => {
@@ -63,7 +65,6 @@ describe('basketball pant template', () => {
     expect(stripes).toHaveLength(2);
     for (const p of stripes) {
       expect(p.points.length).toBeLessThanOrEqual(32);
-      // Every stripe hugs the seam (within its own width + gap).
       for (const pt of p.points.filter((q) => q.y > 0.1 && q.y < 0.95)) expect(Math.abs(pt.x - seamXAt(left, pt.y))).toBeLessThan(0.03);
     }
     const panel = buildGraphicPolygons(GraphicSpecSchema.parse({ id: 'p', primitive: 'seam-panel', regionId: 'LEFT_PANT', color: '#F2C200', width: 0.12, secondaryColor: '#FFFFFF', panelShape: 'flare' }), left);
@@ -75,69 +76,105 @@ describe('basketball pant template', () => {
     const left = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
     const bands = buildGraphicPolygons(GraphicSpecSchema.parse({ id: 'w', primitive: 'waistband', regionId: 'LEFT_PANT', color: '#F2C200', count: 2, height: 0.04 }), left);
     expect(bands).toHaveLength(2);
-    // The waist sits at the top of the piece; the bands never reach mid-leg.
     bands.forEach((p) => p.points.forEach((pt) => expect(pt.y).toBeLessThan(0.45)));
 
     const front = await graphics.getRegionShape('basketball', 'FRONT_BODY');
     expect(() => buildGraphicPolygons(GraphicSpecSchema.parse({ id: 's', primitive: 'seam-stripes', regionId: 'FRONT_BODY', color: '#FFFFFF' }), front)).toThrow(/no outer side seam/);
     await expect(graphics.render('basketball', GraphicSpecSchema.parse({ id: 's', primitive: 'seam-panel', regionId: 'FRONT_BODY', color: '#FFFFFF' }))).rejects.toThrow(/not allowed/);
   });
+
+  it('crosses the seam with leg-sash / leg-chevron and runs seam-symbols down it', async () => {
+    const left = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
+    const spec = (raw: Record<string, unknown>) => GraphicSpecSchema.parse({ id: 'g', regionId: 'LEFT_PANT', color: '#F2C200', ...raw });
+
+    const sash = buildGraphicPolygons(spec({ primitive: 'leg-sash', y: 0.55, angle: 30, secondaryColor: '#FFFFFF' }), left);
+    expect(sash.map((p) => p.role)).toEqual(['leg-sash', 'leg-sash-piping', 'leg-sash-piping']);
+    // The band runs across both halves of the unfolded leg (left and right of the seam).
+    const xs = sash[0].points.map((p) => p.x);
+    expect(Math.min(...xs)).toBeLessThan(0.1);
+    expect(Math.max(...xs)).toBeGreaterThan(0.9);
+
+    const chevron = buildGraphicPolygons(spec({ primitive: 'leg-chevron', y: 0.7, count: 2 }), left);
+    expect(chevron).toHaveLength(2);
+    // The apex (the lowest point of a downward V) sits on the seam.
+    const apex = chevron[0].points.reduce((a, b) => (b.y > a.y ? b : a));
+    expect(Math.abs(apex.x - seamXAt(left, 0.7))).toBeLessThan(0.02);
+
+    const symbols = buildGraphicPolygons(spec({ primitive: 'seam-symbols', symbol: 'star', count: 5 }), left);
+    expect(symbols).toHaveLength(5);
+    for (const p of symbols) {
+      const cx = p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+      const cy = p.points.reduce((s, q) => s + q.y, 0) / p.points.length;
+      expect(Math.abs(cx - seamXAt(left, cy))).toBeLessThan(0.03);
+    }
+
+    // Mirrored on the right leg, rendered on both legs.
+    const rendered = await graphics.render('basketball-pant', spec({ primitive: 'leg-sash', angle: 30, counterpart: 'mirror' }));
+    expect(rendered.regions).toEqual(['LEFT_PANT', 'RIGHT_PANT']);
+  });
 });
 
-describe('SuitDesignService', () => {
-  it('resolves suit pieces', () => {
-    expect(suit.isSuitProductType('suit')).toBe(true);
-    expect(suit.isSuitProductType('basketball')).toBe(false);
-    expect(suit.resolveSuitPieces('suit')).toEqual({ jersey: 'basketball', pant: 'basketball-pant' });
+describe('GarmentSetService', () => {
+  it('resolves products and their pieces (single garments are one-piece sets)', () => {
+    expect(garmentSet.resolveProduct('suit').pieces.map((p) => [p.id, p.template])).toEqual([['jersey', 'basketball'], ['pant', 'basketball-pant']]);
+    expect(garmentSet.resolveProduct('basketball').id).toBe('basketball-jersey');
+    expect(garmentSet.resolveProduct('jersey').id).toBe('basketball-jersey');
+    expect(garmentSet.resolveProduct('shorts').id).toBe('basketball-pant');
+    expect(garmentSet.resolveProduct('篮球短裤').id).toBe('basketball-pant');
+    // Unknown labels keep the historical jersey behaviour.
+    expect(garmentSet.resolveProduct('sportswear').id).toBe('basketball-jersey');
+    expect(garmentSet.resolveProduct(undefined).id).toBe('basketball-jersey');
   });
 
-  it('derives a valid pant document from a finished jersey and composes the suit', async () => {
+  it('selects target pieces in product order and rejects unknown ones', () => {
+    const suit = garmentSet.resolveProduct('basketball-suit');
+    expect(garmentSet.resolveTargetPieces(suit).map((p) => p.id)).toEqual(['jersey', 'pant']);
+    expect(garmentSet.resolveTargetPieces(suit, ['pant', 'jersey']).map((p) => p.id)).toEqual(['jersey', 'pant']);
+    expect(garmentSet.resolveTargetPieces(suit, ['pant']).map((p) => p.id)).toEqual(['pant']);
+    expect(() => garmentSet.resolveTargetPieces(garmentSet.resolveProduct('basketball-pant'), ['jersey'])).toThrow(BadRequestException);
+    expect(garmentSet.incomingLink(suit, 'pant')?.from).toBe('jersey');
+    expect(garmentSet.incomingLink(suit, 'jersey')).toBeUndefined();
+  });
+
+  it('only trusts current documents that match the piece template', async () => {
+    const suit = garmentSet.resolveProduct('basketball-suit');
     const jersey = await buildJersey();
-    const pant = await suit.buildLinkedPant(jersey, 'basketball-pant', 'test');
+    const documents = garmentSet.readCurrentDocuments(suit, { jersey, pant: jersey, other: jersey, broken: { nope: 1 } });
+    expect(Object.keys(documents)).toEqual(['jersey']);
+  });
+
+  it('derives a valid pant baseline from a finished jersey and composes the set', async () => {
+    const suit = garmentSet.resolveProduct('basketball-suit');
+    const jersey = await buildJersey();
+    const pant = await garmentSet.buildLinkedBaseline(jersey, garmentSet.incomingLink(suit, 'pant')!, 'basketball-pant', 'test');
 
     expect(pant.document.template.productType).toBe('basketball-pant');
     expect(pant.document.template.sourceFile).toBe('basketball-pant-pure.svg');
-    expect(pant.source).toBe('rules');
     expect(pant.document.layers.colorControls).toEqual({ LEFT_PANT: '#0B1F4D', RIGHT_PANT: '#0B1F4D' });
     // Collar/sleeve trim (gold) becomes a seam stripe because the jersey has no side element.
     expect(pant.document.layers.graphics.map((g) => g.primitive).sort()).toEqual(['gradient-fade', 'hem-band', 'seam-stripes']);
     expect(pant.document.layers.graphics.find((g) => g.primitive === 'seam-stripes')?.color).toBe('#E8B430');
-    const overlayRegions = new Set(pant.document.layers.overlays.map((o) => o.regionId));
-    expect(overlayRegions).toEqual(new Set(['LEFT_PANT', 'RIGHT_PANT']));
+    expect(new Set(pant.document.layers.overlays.map((o) => o.regionId))).toEqual(new Set(['LEFT_PANT', 'RIGHT_PANT']));
     expect(pant.skipped.map((s) => s.primitive)).toContain('sash');
     expect(pant.ruleReport.passed).toBe(true);
-    expect(pant.document.metadata.explanation).toContain('裤子按上衣设计自动联动');
+    expect(pant.document.metadata.explanation).toContain('按上衣设计自动联动');
+    expect(garmentSet.describeLinkedResult(pant.document)).toContain('裤侧条（取上衣镶边色）');
 
-    const suitDocument = suit.composeSuit('suit', jersey, pant);
-    expect(SuitDesignDocumentSchema.safeParse(suitDocument).success).toBe(true);
-    expect(suitDocument.pieces.jersey.template.productType).toBe('basketball');
-    expect(suitDocument.link.source).toBe('rules');
-    expect(suitDocument.renderHints.keepOnTopRegionIds.pant).toEqual([]);
+    const set = garmentSet.composeSet(suit, { jersey, pant: pant.document }, {
+      jersey: { source: 'agent', mapped: [], skipped: [] },
+      pant: { source: 'rules', from: 'jersey', mapped: pant.mapped, skipped: pant.skipped },
+    });
+    expect(GarmentSetDocumentSchema.safeParse(set).success).toBe(true);
+    expect(set.productType).toBe('basketball-suit');
+    expect(Object.keys(set.pieces)).toEqual(['jersey', 'pant']);
+    expect(set.links).toEqual([{ from: 'jersey', to: 'pant', rule: 'jersey-to-pant' }]);
+    expect(set.renderHints.keepOnTopRegionIds).toEqual({ jersey: [], pant: [] });
   });
 
-  it('restyles the pant with the Agent, starting from the rules baseline', async () => {
-    const jersey = await buildJersey();
-    const baseline = await suit.buildLinkedPant(jersey, 'basketball-pant', 'test');
-    const generateDesignDocument = jest.fn(async (_system: string, _user: string, productType: string, _v1: unknown, _ids: string[], _trace: string, options: DesignAgentRunOptions) => {
-      // Simulate the Agent: replace the seam stripe by a seam panel on the baseline document.
-      let doc = state.cloneDocumentV2(options.initialDocumentV2!);
-      doc = state.removeLayerV2(doc, 'pant-seam-trim');
-      const spec = GraphicSpecSchema.parse({ id: 'insert', primitive: 'seam-panel', regionId: 'LEFT_PANT', color: '#E8B430', width: 0.1, counterpart: 'mirror' });
-      doc = state.upsertGraphicV2(doc, spec, (await graphics.render(productType, spec)).overlays);
-      return { text: '侧边改为金色拼片。', toolResults: [], generatedAssets: [], designDocument: {}, designDocumentV2: doc, designRuleReport: { score: 100, passed: true, issues: [] } };
-    });
-    const withAgent = new SuitDesignService(state, graphics, boundary, boundaryTools, { generateDesignDocument } as unknown as JerseyDesignAgent);
-
-    const pant = await withAgent.designPantWithAgent(jersey, baseline, '海军蓝金色套装', 'test');
-    const [, , productType, , regionIds, , options] = generateDesignDocument.mock.calls[0];
-    expect(productType).toBe('basketball-pant');
-    expect(regionIds).toEqual(expect.arrayContaining(['LEFT_PANT', 'RIGHT_PANT']));
-    expect(options.initialDocumentV2?.layers.graphics.length).toBe(baseline.document.layers.graphics.length);
-    expect(options.excludeToolNames).toEqual(expect.arrayContaining(['add_text', 'add_decal', 'set_visual_design_system']));
-    expect(pant.source).toBe('agent');
-    expect(pant.document.layers.graphics.map((g) => g.primitive).sort()).toEqual(['gradient-fade', 'hem-band', 'seam-panel']);
-    expect(pant.document.visualDesignSystem).toEqual(jersey.visualDesignSystem);
-    expect(pant.document.metadata.explanation).toBe('侧边改为金色拼片。');
-    expect(pant.mapped).toContain('侧片 → 裤侧拼片');
+  it('summarizes a piece for the other pieces prompts', async () => {
+    const summary = garmentSet.describeDocument(await buildJersey());
+    expect(summary).toContain('FRONT_BODY');
+    expect(summary).toContain('[sash] sash on FRONT_BODY');
+    expect(garmentSet.hasImageArtwork(await buildJersey())).toBe(false);
   });
 });

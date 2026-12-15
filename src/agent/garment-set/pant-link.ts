@@ -46,6 +46,8 @@ const UPPER_BODY_REGIONS = ['FRONT_BODY', 'BACK_BODY'];
 const TRIM_SOURCE_REGIONS = ['COLLAR', 'LEFT_SLEEVE', 'RIGHT_SLEEVE'];
 /** Jersey side elements: they map to seam graphics on the legs. */
 const SIDE_PRIMITIVES: GraphicPrimitive[] = ['side-panel', 'side-stripes'];
+/** Jersey primitives with a leg counterpart (side elements included). */
+const LEG_COUNTERPARTS: GraphicPrimitive[] = [...SIDE_PRIMITIVES, 'chevron', 'side-symbols'];
 /** Below this RGB distance a trim color would disappear on the leg base color. */
 const MIN_TRIM_DISTANCE = 60;
 
@@ -60,6 +62,9 @@ const PRIMITIVE_LABELS: Partial<Record<GraphicPrimitive, string>> = {
   'seam-stripes': '侧边条 → 裤侧条',
   waistband: '腰头',
   'symbol-row': '一排图案',
+  'leg-chevron': '人字纹 → 裤腿V形纹',
+  'seam-symbols': '侧边符号 → 裤侧符号',
+  'leg-sash': '裤腿斜带',
 };
 
 export function describePantGraphic(spec: Pick<GraphicSpec, 'primitive'> & { id?: string }): string {
@@ -156,7 +161,7 @@ function isSkip(value: GraphicSpec | PantLinkSkip): value is PantLinkSkip {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** Jersey side-panel / side-stripes -> leg seam-panel / seam-stripes fields. */
+/** Jersey side-panel / side-stripes / chevron / side-symbols -> their leg counterpart fields. */
 function seamFields(spec: GraphicSpec): Record<string, unknown> | null {
   if (spec.primitive === 'side-panel') {
     return {
@@ -183,12 +188,34 @@ function seamFields(spec: GraphicSpec): Record<string, unknown> | null {
       colors: spec.colors,
     };
   }
+  if (spec.primitive === 'chevron') {
+    return {
+      primitive: 'leg-chevron',
+      direction: spec.direction,
+      angle: spec.angle === undefined ? undefined : Math.abs(spec.angle),
+      width: spec.width === undefined ? undefined : clamp(spec.width, 0.02, 0.08),
+      count: spec.count,
+      gap: spec.gap,
+      secondaryColor: spec.secondaryColor,
+    };
+  }
+  if (spec.primitive === 'side-symbols') {
+    return {
+      primitive: 'seam-symbols',
+      symbol: spec.symbol,
+      count: spec.count,
+      width: spec.width === undefined ? undefined : clamp(spec.width, 0.03, 0.1),
+      angle: spec.angle,
+      colors: spec.colors,
+      secondaryColor: spec.secondaryColor,
+    };
+  }
   return null;
 }
 
 function translateGraphic(spec: GraphicSpec, options: PantLinkOptions): GraphicSpec | PantLinkSkip {
   const skip = (reason: string): PantLinkSkip => ({ id: spec.id, primitive: spec.primitive, reason });
-  const seam = SIDE_PRIMITIVES.includes(spec.primitive) ? seamFields(spec) : null;
+  const seam = LEG_COUNTERPARTS.includes(spec.primitive) ? seamFields(spec) : null;
   const primitive = (seam?.primitive as GraphicPrimitive | undefined) || spec.primitive;
   if (!options.allowedPrimitives.includes(primitive)) {
     return skip('依赖肩部、腋下或胸部等上衣部位，裤子模板不适用');
@@ -250,7 +277,7 @@ export function planPantFromJersey(jersey: JerseyDesignDocumentV2, options: Pant
   }
 
   // No jersey side element: a thin seam stripe in the jersey trim color keeps the set connected.
-  const hasSeamGraphic = graphics.some((g) => g.primitive === 'seam-stripes' || g.primitive === 'seam-panel');
+  const hasSeamGraphic = graphics.some((g) => g.primitive === 'seam-stripes' || g.primitive === 'seam-panel' || g.primitive === 'seam-symbols');
   if (!hasSeamGraphic && trim && options.allowedPrimitives.includes('seam-stripes')) {
     const parsed = GraphicSpecSchema.safeParse({
       id: 'pant-seam-trim',
@@ -280,7 +307,7 @@ export function planPantFromJersey(jersey: JerseyDesignDocumentV2, options: Pant
     skipped.push({ id: Array.from(freeOverlays).slice(0, 5).join(','), reason: `${freeOverlays.size} 个手绘/图片图层只属于上衣，未同步到裤子` });
   }
   if ((jersey.layers.texts || []).length || (jersey.layers.decals || []).length) {
-    skipped.push({ id: 'texts-decals', reason: '裤子模板暂无文字和队徽位，文字与队徽只保留在上衣' });
+    skipped.push({ id: 'texts-decals', reason: '上衣的文字与队徽不自动带到裤子；需要时可单独让 AI 在裤子上添加' });
   }
 
   return { colorControls, graphics, patterns, mapped, skipped };
