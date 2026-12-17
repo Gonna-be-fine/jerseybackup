@@ -520,7 +520,9 @@ describe('garment graphics (basketball template)', () => {
     const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
     const dots = buildGraphicPolygons(spec({ primitive: 'halftone', dotShape: 'hexagon', solidEdge: 'left', sides: 'both', extent: 0.3, columns: 16 }), shape);
     expect(dots.length).toBeGreaterThan(40);
-    expect(dots.every((p) => p.points.length <= 6)).toBe(true);
+    // Hexagons (a few clipped at the panel box gain a corner).
+    expect(dots.every((p) => p.points.length <= 8)).toBe(true);
+    expect(dots.filter((p) => p.points.length === 6).length).toBeGreaterThan(dots.length * 0.9);
     const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
     expect(dots.some((p) => cx(p) < 0.15)).toBe(true);
     expect(dots.some((p) => cx(p) > 0.85)).toBe(true);

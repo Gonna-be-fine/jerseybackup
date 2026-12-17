@@ -66,6 +66,11 @@ const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
   'color-split',
   'side-stripes',
   'symbol-row',
+  'stripe-fade',
+  'wave-lines',
+  'scale-pattern',
+  'sunburst',
+  'ornament-band',
 ];
 
 const BODY_PAIRS = {
@@ -95,6 +100,9 @@ export const PANT_LEG_PRIMITIVES: GraphicPrimitive[] = [
   'geometric-mosaic',
   'color-split',
   'symbol-row',
+  'stripe-fade',
+  'wave-lines',
+  'scale-pattern',
 ];
 
 export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile> = {

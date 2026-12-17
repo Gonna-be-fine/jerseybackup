@@ -33,6 +33,12 @@ export const GRAPHIC_PRIMITIVES = [
   'color-split',
   'side-stripes',
   'symbol-row',
+  // Surface textures and ornaments (samples/1216).
+  'stripe-fade',
+  'wave-lines',
+  'scale-pattern',
+  'sunburst',
+  'ornament-band',
   // Lower-garment primitives: they need a template seam line (pant profiles).
   'seam-stripes',
   'seam-panel',
@@ -47,7 +53,10 @@ export type GraphicPrimitive = (typeof GRAPHIC_PRIMITIVES)[number];
 export const SEAM_PRIMITIVES: GraphicPrimitive[] = ['seam-stripes', 'seam-panel', 'leg-sash', 'leg-chevron', 'seam-symbols'];
 
 /** Surface textures: they may sit under typography and are judged by contrast only. */
-export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone', 'geometric-mosaic'];
+export const TEXTURE_PRIMITIVES: GraphicPrimitive[] = ['pinstripes', 'gradient-fade', 'halftone', 'geometric-mosaic', 'stripe-fade', 'wave-lines', 'scale-pattern', 'sunburst'];
+
+/** Primitives drawn directly as one SVG layer (strokes / circles, no polygons). */
+export const SVG_PRIMITIVES: GraphicPrimitive[] = ['gradient-fade', 'wave-lines', 'scale-pattern'];
 
 /** Halftone dots are one overlay each; keep a single graphic reasonable. */
 export const MAX_HALFTONE_DOTS = 900;
@@ -75,6 +84,12 @@ export type GraphicSymbol = (typeof GRAPHIC_SYMBOLS)[number];
 /** Edge profiles for dividing lines (color-split, shoulder-yoke, chest-band). */
 export const EDGE_SHAPES = ['flat', 'arc', 'v', 'wave', 'zigzag', 'torn', 'spikes'] as const;
 export type EdgeShape = (typeof EDGE_SHAPES)[number];
+
+/** Repeating units of an ornament-band (tribal / aztec / folk borders). */
+export const ORNAMENT_MOTIFS = ['diamond-chain', 'zigzag', 'triangles', 'stepped', 'greek-key', 'arrows'] as const;
+export type OrnamentMotif = (typeof ORNAMENT_MOTIFS)[number];
+
+export const HALFTONE_SHAPES = ['circle', 'diamond', 'square', 'hexagon', 'star', 'triangle', 'cross', 'checker'] as const;
 
 const HexColor = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 
@@ -141,9 +156,10 @@ export const GraphicSpecSchema = z.object({
     .describe('gradient-fade: multi-color gradient stops, listed from solidEdge outward (overrides color). geometric-mosaic: tile colors. side-panel: colors blended from the top of the panel to the hem. color-split: thin stripes following the dividing edge, from the edge outward. chest-band: one color per stacked stripe. side-stripes: line colors from the seam inward. side-symbols / symbol-row: symbol fills, cycled.'),
   hold: z.number().min(0).max(0.9).optional()
     .describe('gradient-fade: fraction of the extent that stays fully solid before the fade starts (default 0; 0.5 = solid block with a soft edge).'),
-  columns: z.number().int().min(3).max(24).optional().describe('halftone dots per row (default 9; 12-16 for an all-over print). columns x rows <= 900.'),
+  columns: z.number().int().min(3).max(48).optional().describe('halftone dots per row (default 9; 12-16 for an all-over print). columns x rows <= 900.'),
   rows: z.number().int().min(2).max(48).optional().describe('halftone rows (default: a tight lattice over the extent).'),
-  dotShape: z.enum(['circle', 'diamond', 'square', 'hexagon']).optional().describe('halftone motif shape (default circle; hexagon = honeycomb dots).'),
+  dotShape: z.enum(HALFTONE_SHAPES).optional()
+    .describe('halftone motif shape (default circle; hexagon = honeycomb dots; star / triangle / cross = small repeated motifs; checker = touching squares on alternate cells, a checkerboard that breaks up away from solidEdge).'),
   minDotScale: z.number().min(0.05).max(1).optional()
     .describe('halftone size of the smallest dots relative to the largest (default 0.15; 1 = uniform repeat).'),
   edgeWidth: z.number().min(0.004).max(0.05).optional()
@@ -160,7 +176,7 @@ export const GraphicSpecSchema = z.object({
   overlap: z.number().min(0).max(0.8).optional()
     .describe('geometric-mosaic: how much neighbouring tiles overlap (0 = edge to edge, 0.25 default, 0.5 heavy layering).'),
   sizeJitter: z.number().min(0).max(0.6).optional()
-    .describe('geometric-mosaic: random size variation between tiles (0 = uniform, default 0.25).'),
+    .describe('geometric-mosaic: random size variation between tiles (0 = uniform, default 0.25). halftone: dissolve, motifs randomly drop out and vary in size, more away from solidEdge (0.3-0.6 = pixelated / disintegrating look, default 0). wave-lines contour: how irregular the lines are (default 0.35).'),
   minOpacity: z.number().min(0.05).max(1).optional()
     .describe('geometric-mosaic: lowest tile opacity; tiles vary between this and 1 (1 = opaque, default 0.35 = translucent layers).'),
   seed: z.number().int().min(0).max(99999).optional()
@@ -173,6 +189,21 @@ export const GraphicSpecSchema = z.object({
     .describe('side-panel: ornaments per side (default: as many as fit).'),
   ornamentSize: z.number().min(0.2).max(0.95).optional()
     .describe('side-panel: ornament diameter relative to the panel width (default 0.6).'),
+  // stripe-fade / wave-lines / scale-pattern / sunburst / ornament-band
+  orientation: z.enum(['across', 'along']).optional()
+    .describe('stripe-fade: across (default) = lines parallel to solidEdge that get thinner away from it (horizontal fade stripes when solidEdge is bottom); along = lines running away from solidEdge that taper to a point (speed lines).'),
+  frequency: z.number().min(0.5).max(12).optional()
+    .describe('wave-lines: number of wave crests across the panel (default 2.5).'),
+  lineStyle: z.enum(['wave', 'contour', 'zigzag']).optional()
+    .describe('wave-lines: wave = smooth parallel waves (op-art), contour = irregular nested topographic lines, zigzag = sharp parallel zigzags (default wave).'),
+  motif: z.enum(ORNAMENT_MOTIFS).optional()
+    .describe('ornament-band: repeating unit (default diamond-chain). stepped = aztec stepped pyramids, greek-key = meander, arrows = stacked chevrons.'),
+  layout: z.enum(['side-bands', 'rows']).optional()
+    .describe('ornament-band: side-bands (default) = a vertical border along each side seam; rows = horizontal ornament rows across the body from solidEdge over extent (all-over tribal print).'),
+  yStart: z.number().min(0).max(1).optional()
+    .describe('halftone: motifs only below this height (fraction of region height), e.g. 0.7 = a checkerboard / dot field that exists only on the lower part of the side seams.'),
+  yEnd: z.number().min(0).max(1).optional()
+    .describe('halftone: motifs only above this height (fraction of region height).'),
 });
 
 export type GraphicSpec = z.infer<typeof GraphicSpecSchema>;
@@ -1101,14 +1132,19 @@ function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] 
       ...buildHalftone({ ...half, solidEdge: 'right', angle: spec.angle === undefined ? undefined : -spec.angle }, shape),
     ];
   }
-  const columns = spec.columns ?? 9;
   const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, clampAngle(spec.angle));
   const length = (spec.extent ?? 0.45) * full;
-  const colStep = across / columns;
+  // `columns` always means motifs across the panel WIDTH: a field rising
+  // from a side seam runs along the (much taller) panel height, and taking
+  // columns along that axis made every dot huge.
+  const sideways = spec.solidEdge === 'left' || spec.solidEdge === 'right';
+  const colStep = (sideways ? shape.width : across) / (spec.columns ?? 9);
+  const columns = Math.max(1, Math.round(across / colStep));
   const dotShape = spec.dotShape || 'circle';
+  const checker = dotShape === 'checker';
   // Diamonds tile as a 45-degree lattice: staggered rows half a column apart,
   // so neighbouring diamonds almost touch edge to edge (classic sublimated print).
-  const latticeStep = dotShape === 'diamond' ? colStep / 2 : colStep;
+  const latticeStep = dotShape === 'diamond' ? colStep / 2 : checker ? colStep * 0.98 : colStep;
   const rows = spec.rows ?? Math.max(2, Math.min(48, Math.round(length / latticeStep)));
   if (columns * rows > MAX_HALFTONE_DOTS) {
     throw new Error(`halftone columns x rows = ${columns * rows} exceeds ${MAX_HALFTONE_DOTS}; reduce columns or rows.`);
@@ -1118,30 +1154,57 @@ function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] 
     ? spec.dotSize * shape.width
     : dotShape === 'diamond'
       ? Math.min(colStep, rowStep * 2) * 0.72
-      : Math.min(rowStep, colStep) * 0.9;
+      : checker ? Math.min(rowStep, colStep) * 1.25 : Math.min(rowStep, colStep) * 0.9;
   const minScale = spec.minDotScale ?? 0.2;
+  // Dissolve: motifs drop out (and vary in size) more and more away from solidEdge.
+  const jitter = spec.sizeJitter ?? 0;
+  const rand = seededRandom(spec.seed ?? hashString(`${spec.id}-dots`));
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
   const polygons: GraphicPolygon[] = [];
   for (let r = 0; r < rows; r += 1) {
     // Eased: motifs stay large near the solid edge, then shrink faster.
     const t = rows > 1 ? Math.pow(r / (rows - 1), 1.15) : 0;
     const diameter = maxDiameter * (1 - (1 - minScale) * t);
     if (diameter < shape.width * 0.003) continue;
-    const stagger = r % 2 ? colStep / 2 : 0;
+    const stagger = checker ? 0 : r % 2 ? colStep / 2 : 0;
     // One extra column so the staggered rows still reach both side seams.
     for (let c = -1; c <= columns; c += 1) {
+      if (checker && (r + c + 2) % 2) continue;
+      let scale = 1;
+      if (jitter > 0) {
+        const roll = rand();
+        const size = rand();
+        if (roll < jitter * (0.25 + 1.5 * t)) continue;
+        scale = 1 - jitter * 0.6 * size;
+      }
       const offset = -across / 2 + colStep * (c + 0.5) + stagger;
       if (offset < -across / 2 - colStep || offset > across / 2 + colStep) continue;
       const centre = add(add(origin, mul(axis, rowStep * (r + 0.5))), mul(perp, offset));
-      const half = diameter / 2;
+      if (spec.yStart !== undefined && centre.y < spec.yStart * shape.height) continue;
+      if (spec.yEnd !== undefined && centre.y > spec.yEnd * shape.height) continue;
+      const half = (diameter * scale) / 2;
       let points: V[];
-      if (dotShape === 'diamond') {
+      if (dotShape === 'star' || dotShape === 'triangle') {
+        points = dotShape === 'star'
+          ? symbolPoints('star', centre.x, centre.y, half * 2.2, half * 2.2, 0)
+          : [{ x: centre.x, y: centre.y - half }, { x: centre.x + half, y: centre.y + half * 0.8 }, { x: centre.x - half, y: centre.y + half * 0.8 }];
+      } else if (dotShape === 'cross') {
+        const a = half;
+        const b = half * 0.34;
+        points = [
+          { x: centre.x - b, y: centre.y - a }, { x: centre.x + b, y: centre.y - a }, { x: centre.x + b, y: centre.y - b },
+          { x: centre.x + a, y: centre.y - b }, { x: centre.x + a, y: centre.y + b }, { x: centre.x + b, y: centre.y + b },
+          { x: centre.x + b, y: centre.y + a }, { x: centre.x - b, y: centre.y + a }, { x: centre.x - b, y: centre.y + b },
+          { x: centre.x - a, y: centre.y + b }, { x: centre.x - a, y: centre.y - b }, { x: centre.x - b, y: centre.y - b },
+        ];
+      } else if (dotShape === 'diamond') {
         points = [
           { x: centre.x, y: centre.y - half },
           { x: centre.x + half, y: centre.y },
           { x: centre.x, y: centre.y + half },
           { x: centre.x - half, y: centre.y },
         ];
-      } else if (dotShape === 'square') {
+      } else if (dotShape === 'square' || checker) {
         const s = half * 0.8;
         points = [
           { x: centre.x - s, y: centre.y - s },
@@ -1163,7 +1226,314 @@ function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] 
           points.push({ x: centre.x + Math.cos(a) * half, y: centre.y + Math.sin(a) * half });
         }
       }
-      polygons.push({ points: points.map((p) => fromPx(shape, p)), fill: spec.color, role: 'dot' });
+      polygons.push({ points: points.map((p) => fromPx(shape, p)), fill: palette[(r + c + 2) % palette.length], role: 'dot' });
+    }
+  }
+  return polygons;
+}
+
+// ---------------------------------------------------------------------------
+// Surface textures and ornaments (samples/1216)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fading stripes. across (default): `count` lines parallel to solidEdge, the
+ * thickest at the edge and thinner (minDotScale) toward `extent` - the
+ * classic horizontal "fade stripes" rising from the hem. along: lines that
+ * start at solidEdge and taper to a point at `extent` (speed lines, a
+ * pinstripe field fading out). width = thickest line (fraction of region
+ * width), angle tilts the field, colors are cycled per line.
+ */
+function buildStripeFade(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, clampAngle(spec.angle));
+  const length = (spec.extent ?? 0.5) * full;
+  const count = Math.max(2, Math.min(40, spec.count ?? 10));
+  const minScale = spec.minDotScale ?? 0.15;
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const polygons: GraphicPolygon[] = [];
+  if (spec.orientation === 'along') {
+    const half = ((spec.width ?? 0.014) * shape.width) / 2;
+    const pitch = (across * 0.98) / count;
+    for (let i = 0; i < count; i += 1) {
+      const offset = -across * 0.49 + pitch * (i + 0.5);
+      const base = add(add(origin, mul(axis, -0.05 * full)), mul(perp, offset));
+      const tip = add(add(origin, mul(axis, length)), mul(perp, offset));
+      polygons.push({ points: band(base, tip, half, Math.max(0.2, half * minScale)).map((p) => fromPx(shape, p)), fill: palette[i % palette.length], role: 'stripe' });
+    }
+    return polygons;
+  }
+  const pitch = length / count;
+  const maxThick = Math.min(pitch * 0.92, spec.width !== undefined ? spec.width * shape.width : pitch * 0.62);
+  for (let i = 0; i < count; i += 1) {
+    const t = count > 1 ? i / (count - 1) : 0;
+    const thick = maxThick * (1 - (1 - minScale) * t);
+    // The first line hugs the edge itself.
+    // The first line hugs the edge and extends past it (the region clip trims it).
+    const centre = add(origin, mul(axis, i === 0 ? thick / 2 - 0.025 * full : pitch * i + thick / 2));
+    const half = (i === 0 ? thick + 0.05 * full : thick) / 2;
+    const c = centre;
+    polygons.push({ points: band(sub(c, mul(perp, across)), add(c, mul(perp, across)), half, half).map((p) => fromPx(shape, p)), fill: palette[i % palette.length], role: 'stripe' });
+  }
+  return polygons;
+}
+
+/** Triangle wave in -1..1 with period 1. */
+const triangleWave = (u: number) => 1 - 4 * Math.abs(u - Math.floor(u + 0.5));
+
+/**
+ * Many parallel wavy lines as SVG strokes: op-art waves (wave), sharp
+ * zigzags (zigzag) or irregular nested topographic lines (contour). Lines run
+ * parallel to solidEdge over `extent`, `count` lines, `frequency` crests
+ * across, `amplitude` = wave depth (fraction of region height), width =
+ * stroke (fraction of region width), minDotScale < 1 thins the lines away
+ * from solidEdge, sizeJitter = contour irregularity, colors cycled.
+ */
+function buildWaveLinesSvg(spec: GraphicSpec, shape: RegionShape): string {
+  const w = Math.max(1, Math.round(shape.width));
+  const h = Math.max(1, Math.round(shape.height));
+  const { origin, axis, perp, full, across } = edgeFrame(shape, spec.solidEdge, clampAngle(spec.angle));
+  const extent = spec.extent ?? 1;
+  const length = extent * full;
+  const count = Math.max(2, Math.min(60, spec.count ?? 16));
+  const pitch = length / count;
+  const freq = spec.frequency ?? 2.5;
+  const style = spec.lineStyle || 'wave';
+  const amp = Math.min((spec.amplitude ?? 0.035) * shape.height, pitch * (style === 'contour' ? 2.5 : 4));
+  const stroke = Math.max(0.6, (spec.width ?? 0.006) * shape.width);
+  const minScale = spec.minDotScale ?? 1;
+  const irregular = spec.sizeJitter ?? 0.35;
+  const rand = seededRandom(spec.seed ?? hashString(`${spec.id}-waves`));
+  const phases = [rand() * 6.28, rand() * 6.28, rand() * 6.28];
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const steps = 72;
+  const paths: string[] = [];
+  for (let i = 0; i < count + 2; i += 1) {
+    const t = Math.min(1, i / Math.max(1, count - 1));
+    const sw = stroke * (1 - (1 - minScale) * t);
+    if (sw < 0.3) continue;
+    const d = pitch * (i - 0.5);
+    const pts: string[] = [];
+    for (let k = 0; k <= steps; k += 1) {
+      const u = -0.6 + (1.2 * k) / steps;
+      let off: number;
+      if (style === 'zigzag') off = amp * triangleWave(freq * u);
+      else if (style === 'contour') {
+        // Two drifting sines + a slow per-line modulation: lines stay nested but never parallel.
+        const drift = i * 0.22 * irregular;
+        off = amp * (0.65 * Math.sin(2 * Math.PI * freq * u + phases[0] + drift)
+          + 0.35 * irregular * 2 * Math.sin(2 * Math.PI * freq * 2.3 * u + phases[1] - drift * 1.7))
+          * (0.75 + 0.25 * Math.sin(i * 0.5 + phases[2]));
+      } else off = amp * Math.sin(2 * Math.PI * freq * u);
+      const p = add(add(origin, mul(axis, d + off)), mul(perp, u * across));
+      pts.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+    }
+    const opacity = extent < 1 && minScale >= 1 ? Math.max(0.15, 1 - 0.85 * t) : 1;
+    paths.push(`<polyline points="${pts.join(' ')}" stroke="${palette[i % palette.length]}" stroke-width="${sw.toFixed(2)}"${opacity < 0.999 ? ` stroke-opacity="${opacity.toFixed(3)}"` : ''}/>`);
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${svgFrameRect(w, h)}<g fill="none" stroke-linejoin="round" stroke-linecap="round">${paths.join('')}</g></svg>`;
+}
+
+/**
+ * Fish-scale / seigaiha waves: rows of concentric circles, each lower row
+ * overlapping the one above so only the upper fans show. color = ring color,
+ * secondaryColor = the gaps between rings (use the body base color), count =
+ * rings per scale (default 3), columns = scales across (default 8),
+ * solidEdge/extent = the part of the panel covered (scalloped top edge).
+ */
+function buildScalePatternSvg(spec: GraphicSpec, shape: RegionShape): string {
+  const w = Math.max(1, Math.round(shape.width));
+  const h = Math.max(1, Math.round(shape.height));
+  const columns = Math.max(3, Math.min(24, spec.columns ?? 8));
+  const rings = Math.max(1, Math.min(5, spec.count ?? 3));
+  const r = shape.width / columns / 2 * 1.02;
+  const rowStep = r * 0.5;
+  const gap = spec.secondaryColor || '#FFFFFF';
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const extent = spec.extent ?? 1;
+  const edge = spec.solidEdge || 'bottom';
+  const inside = (x: number, y: number) => {
+    const d = edge === 'top' ? y / shape.height : edge === 'bottom' ? 1 - y / shape.height : edge === 'left' ? x / shape.width : 1 - x / shape.width;
+    return d <= extent + 0.002;
+  };
+  // One group per ring color, reused with <use>: a full panel stays small.
+  const defs: string[] = [];
+  const groups = new Map<string, string>();
+  const scale = (color: string) => {
+    const known = groups.get(color);
+    if (known) return known;
+    const id = `s${groups.size}`;
+    const discs: string[] = [];
+    for (let k = 0; k < rings * 2 - 1; k += 1) {
+      discs.push(`<circle r="${(r * (1 - k / (rings * 2 - 0.4))).toFixed(1)}" fill="${k % 2 ? gap : color}"/>`);
+    }
+    defs.push(`<g id="${id}">${discs.join('')}</g>`);
+    groups.set(color, id);
+    return id;
+  };
+  const rows = Math.ceil(shape.height / rowStep) + 2;
+  const uses: string[] = [];
+  // Top to bottom: every lower row covers the bottom half of the row above.
+  for (let row = 0; row < rows; row += 1) {
+    const cy = (row - 0.5) * rowStep;
+    const stagger = row % 2 ? r : 0;
+    for (let c = -1; c <= columns; c += 1) {
+      const cx = c * 2 * r + stagger;
+      if (!inside(cx, cy)) continue;
+      uses.push(`<use href="#${scale(palette[(row + c + 1) % palette.length])}" x="${cx.toFixed(1)}" y="${cy.toFixed(1)}"/>`);
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><defs>${defs.join('')}</defs>${svgFrameRect(w, h)}${uses.join('')}</svg>`;
+}
+
+/**
+ * Radial rays (sunburst) fanning out from a focus anchor (`from`, default
+ * center-hem) toward the panel centre. count rays, width = filled part of
+ * each ray slot (0.1-0.9, default 0.5), length = reach (fraction of region
+ * height), extent = fan spread (1 = half circle; default 0.55 from a corner),
+ * sides both = two mirrored fans from left-hem and right-hem. colors cycled.
+ */
+function buildSunburst(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const W = shape.width;
+  const H = shape.height;
+  const foci: GraphicAnchor[] = spec.sides === 'both' ? ['left-hem', 'right-hem'] : [spec.from || (spec.sides === 'right' ? 'right-hem' : spec.sides === 'left' ? 'left-hem' : 'center-hem')];
+  const count = Math.max(3, Math.min(40, spec.count ?? 12));
+  const duty = Math.max(0.1, Math.min(0.9, spec.width ?? 0.5));
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const polygons: GraphicPolygon[] = [];
+  for (const anchorName of foci) {
+    const focus = toPx(shape, shape.anchors[anchorName]);
+    const corner = Math.abs(focus.x - W / 2) > W * 0.2;
+    // A corner fan opens upward and slightly inward, so two mirrored fans do
+    // not cross; a centred focus fans toward the panel centre.
+    const inward = focus.x < W / 2 ? 1 : -1;
+    const target = corner ? { x: focus.x + inward * 0.2 * W, y: focus.y - 0.8 * H } : { x: 0.5 * W, y: 0.45 * H };
+    const spread = Math.PI * Math.max(0.1, Math.min(1, spec.extent ?? (corner ? 0.3 : 1)));
+    const dir = Math.atan2(target.y - focus.y, target.x - focus.x);
+    // A corner fan stops before the centre line (the mirrored fan owns the other half).
+    const innermost = Math.abs(Math.cos(dir + inward * spread / 2));
+    const reachLimit = corner ? (0.46 * W) / Math.max(0.05, innermost) : Infinity;
+    const reach = Math.min(reachLimit, (spec.length ?? (corner ? 0.5 : 0.7)) * H);
+    const slot = spread / count;
+    for (let i = 0; i < count; i += 1) {
+      const a0 = dir - spread / 2 + slot * i + (slot * (1 - duty)) / 2;
+      const a1 = a0 + slot * duty;
+      // Start slightly behind the focus so the rays meet cleanly at the hem.
+      const back = add(focus, mul({ x: Math.cos((a0 + a1) / 2), y: Math.sin((a0 + a1) / 2) }, -W * 0.01));
+      polygons.push({
+        points: [back, add(focus, mul({ x: Math.cos(a0), y: Math.sin(a0) }, reach)), add(focus, mul({ x: Math.cos(a1), y: Math.sin(a1) }, reach))].map((p) => fromPx(shape, p)),
+        fill: palette[i % palette.length],
+        role: 'ray',
+      });
+    }
+  }
+  return polygons;
+}
+
+/** One ornament unit in a box (px), motif drawn in `color`, holes in `hole`. */
+function ornamentUnit(motif: OrnamentMotif, cx: number, cy: number, w: number, h: number, color: string, hole: string | undefined, vertical: boolean, flip = false): Array<{ points: V[]; fill: string }> {
+  const hw = w / 2;
+  const hh = h / 2;
+  // flip mirrors the unit left/right (the right-hand side band).
+  const P = (x: number, y: number): V => ({ x: cx + (flip ? -x : x) * hw, y: cy + y * hh });
+  // Unit coordinates are written for a horizontal band; a vertical band swaps the axes.
+  const Q = (x: number, y: number): V => (vertical ? P(y, x) : P(x, y));
+  switch (motif) {
+    case 'zigzag': {
+      // One tooth of a continuous zigzag line (units touch along the band).
+      const t = 0.32;
+      return [{ fill: color, points: vertical
+        ? [P(-1, -1), P(1, 0), P(-1, 1), P(-1, 1 - t * 2), P(1 - t * 2.4, 0), P(-1, -1 + t * 2)]
+        : [P(-1, 1), P(0, -1), P(1, 1), P(1 - t * 2, 1), P(0, -1 + t * 2.4), P(-1 + t * 2, 1)] }];
+    }
+    case 'triangles':
+      return vertical
+        ? [{ fill: color, points: [P(-1, -1), P(0.1, 0), P(-1, 1)] }, { fill: color, points: [P(1, -1), P(-0.1, 0), P(1, 1)] }]
+        : [{ fill: color, points: [P(-1, 1), P(0, -0.1), P(1, 1)] }, { fill: color, points: [P(-1, -1), P(0, 0.1), P(1, -1)] }];
+    case 'stepped': {
+      // Aztec stepped pyramid (3 steps), base on the band edge.
+      const s = [[-1, 1], [-1, 0.33], [-0.66, 0.33], [-0.66, -0.33], [-0.33, -0.33], [-0.33, -1], [0.33, -1], [0.33, -0.33], [0.66, -0.33], [0.66, 0.33], [1, 0.33], [1, 1]];
+      const out = [{ fill: color, points: s.map(([x, y]) => Q(x, y)) }];
+      if (hole) out.push({ fill: hole, points: [Q(0, -0.45), Q(0.22, 0.1), Q(0, 0.65), Q(-0.22, 0.1)] });
+      return out;
+    }
+    case 'greek-key': {
+      const k = [[-1, 1], [-1, -1], [1, -1], [1, 0.5], [-0.4, 0.5], [-0.4, -0.4], [0.4, -0.4], [0.4, 0], [0, 0], [0, 0.1], [0.65, 0.1], [0.65, -0.65], [-0.65, -0.65], [-0.65, 0.75], [1, 0.75], [1, 1]];
+      return [{ fill: color, points: k.map(([x, y]) => Q(x, y)) }];
+    }
+    case 'arrows':
+      return [{ fill: color, points: (vertical ? CHEVRON_SHAPE : CHEVRON_SHAPE.map((p) => ({ x: p.y, y: p.x }))).map((p) => P(p.x * 2, p.y * 2)) }];
+    default: {
+      const out = [{ fill: color, points: [P(0, -1), P(1, 0), P(0, 1), P(-1, 0)] }];
+      if (hole) {
+        out.push({ fill: hole, points: [P(0, -0.55), P(0.55, 0), P(0, 0.55), P(-0.55, 0)] });
+        out.push({ fill: color, points: [P(0, -0.22), P(0.22, 0), P(0, 0.22), P(-0.22, 0)] });
+      }
+      return out;
+    }
+  }
+}
+
+/**
+ * Tribal / aztec / folk ornament: repeating geometric units in bands.
+ * side-bands (default): a vertical border following each side seam from
+ * startAt (default armpit) to the hem, width = band width (fraction of region
+ * width, default 0.09). rows: horizontal ornament rows across the panel from
+ * solidEdge over extent, rows alternate the motif with zigzag / triangle rows
+ * unless colors say otherwise. color = motif, secondaryColor = band
+ * background (omit for motifs straight on the body), colors = motif colors
+ * cycled per unit / row, tileAspect = unit height / width.
+ */
+function buildOrnamentBand(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] {
+  const W = shape.width;
+  const H = shape.height;
+  const motif = spec.motif || 'diamond-chain';
+  const palette = spec.colors?.length ? spec.colors : [spec.color];
+  const background = spec.secondaryColor;
+  const hole = background || (palette.length > 1 ? palette[1] : undefined);
+  const polygons: GraphicPolygon[] = [];
+  const push = (parts: Array<{ points: V[]; fill: string }>, role: string) => {
+    for (const part of parts) polygons.push({ points: part.points.map((p) => fromPx(shape, p)), fill: part.fill, role });
+  };
+  if (spec.layout === 'rows') {
+    const rowH = (spec.height ?? 0.06) * H;
+    const extent = spec.extent ?? 1;
+    const fromTop = spec.solidEdge === 'top';
+    const total = extent * H;
+    const rows = Math.max(1, Math.min(30, Math.floor(total / (rowH * 1.25))));
+    const sequence: OrnamentMotif[] = [motif, motif === 'zigzag' ? 'triangles' : 'zigzag', motif, 'triangles'];
+    for (let r = 0; r < rows; r += 1) {
+      const cy = fromTop ? rowH * 1.25 * (r + 0.5) : H - rowH * 1.25 * (r + 0.5);
+      const unitMotif = sequence[r % sequence.length];
+      const unitW = rowH * (spec.tileAspect ? 1 / spec.tileAspect : unitMotif === 'zigzag' ? 0.9 : 1.3);
+      const color = palette[r % palette.length];
+      if (background) polygons.push({ points: band({ x: -W * 0.1, y: cy }, { x: W * 1.1, y: cy }, rowH * 0.62, rowH * 0.62).map((p) => fromPx(shape, p)), fill: background, role: 'band' });
+      const n = Math.ceil(W / unitW) + 2;
+      for (let i = -1; i < n; i += 1) push(ornamentUnit(unitMotif, (i + 0.5) * unitW, cy, unitW * 0.96, rowH, color, background || palette[(r + 1) % palette.length], false), 'ornament');
+    }
+    return polygons;
+  }
+  const bandW = (spec.width ?? 0.09) * W;
+  const unitH = bandW * (spec.tileAspect ?? (motif === 'zigzag' ? 0.8 : 1.15));
+  const y0 = (spec.startAt === 'waist' ? shape.anchors['left-waist'].y : spec.startAt === 'chest' ? shape.anchors['left-chest'].y : shape.armpitY) * H;
+  const y1 = shape.hemY * H + unitH;
+  const sides = spec.sides === 'left' ? ['left'] : spec.sides === 'right' ? ['right'] : ['left', 'right'];
+  for (const side of sides) {
+    const sign = side === 'left' ? 1 : -1;
+    const seam = (y: number) => {
+      const e = edgesAt(shape, Math.min(shape.hemY - 0.002, Math.max(y / H, shape.armpitY + 0.004)));
+      return (side === 'left' ? e.left : e.right) * W;
+    };
+    if (background) {
+      // Background strip as stacked quads so it follows the seam curve.
+      for (let y = y0; y < y1; y += unitH) {
+        const a = seam(y) + sign * bandW / 2;
+        const b = seam(y + unitH) + sign * bandW / 2;
+        polygons.push({ points: band({ x: a, y: y - 1 }, { x: b, y: y + unitH + 1 }, bandW * 0.62, bandW * 0.62).map((p) => fromPx(shape, p)), fill: background, role: 'band' });
+      }
+    }
+    let i = 0;
+    for (let y = y0 + unitH / 2; y < y1; y += unitH, i += 1) {
+      push(ornamentUnit(motif, seam(y) + sign * bandW * 0.55, y, bandW * 0.82, unitH * 0.96, palette[i % palette.length], hole, true, side === 'right'), 'ornament');
     }
   }
   return polygons;
@@ -1206,6 +1576,14 @@ function buildChestBand(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[]
 }
 
 const clampAngle = (deg: number | undefined, max = 40) => Math.max(-max, Math.min(max, deg ?? 0));
+
+/**
+ * Invisible full-size rect. The frontend groups a loaded SVG by the bounds of
+ * its contents, not by the viewBox, and then fits that group into the panel:
+ * a layer covering only the hem or the side seams would be stretched and
+ * centred. This rect pins the group bounds to the whole region.
+ */
+export const svgFrameRect = (w: number, h: number) => `<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff" fill-opacity="0"/>`;
 
 /** Smooth gradient as one SVG layer (linearGradient in region pixels). */
 function buildGradientSvg(spec: GraphicSpec, shape: RegionShape): string {
@@ -2070,6 +2448,11 @@ const DEFAULT_Z: Record<GraphicPrimitive, number> = {
   'color-split': 0,
   'side-stripes': 3,
   'symbol-row': 4,
+  'stripe-fade': 1,
+  'wave-lines': 1,
+  'scale-pattern': 1,
+  sunburst: 1,
+  'ornament-band': 3,
   'seam-panel': 2,
   'seam-stripes': 3,
   waistband: 3,
@@ -2094,6 +2477,12 @@ const BUILDERS: Record<GraphicPrimitive, (spec: GraphicSpec, shape: RegionShape)
   'color-split': buildColorSplit,
   'side-stripes': buildSideStripes,
   'symbol-row': buildSymbolRow,
+  'stripe-fade': buildStripeFade,
+  // Drawn as SVG strokes / circles; no polygons (textures, judged by contrast).
+  'wave-lines': () => [],
+  'scale-pattern': () => [],
+  sunburst: buildSunburst,
+  'ornament-band': buildOrnamentBand,
   'seam-stripes': buildSeamStripes,
   'seam-panel': buildSeamPanel,
   waistband: buildWaistband,
@@ -2112,13 +2501,13 @@ export function buildGraphicPolygons(spec: GraphicSpec, shape: RegionShape): Gra
 }
 
 /** Primitives that always ship as one SVG layer (hundreds of motifs). */
-const ALWAYS_PACKED: GraphicPrimitive[] = ['halftone', 'geometric-mosaic'];
+const ALWAYS_PACKED: GraphicPrimitive[] = ['halftone', 'geometric-mosaic', 'ornament-band'];
 /**
  * Primitives packed into one SVG layer once they produce many polygons: the
  * document caps overlays at 200 (a medallion side panel on front + back was
  * 140 loose polygons).
  */
-const PACKED_WHEN_LARGE: GraphicPrimitive[] = ['color-split', 'symbol-row', 'side-panel', 'side-symbols', 'side-stripes', 'shoulder-yoke', 'chest-band', 'seam-panel', 'seam-stripes', 'seam-symbols'];
+const PACKED_WHEN_LARGE: GraphicPrimitive[] = ['color-split', 'symbol-row', 'side-panel', 'side-symbols', 'side-stripes', 'shoulder-yoke', 'chest-band', 'seam-panel', 'seam-stripes', 'seam-symbols', 'stripe-fade', 'sunburst'];
 const MAX_LOOSE_POLYGONS = 12;
 /** Sliced primitives whose slices overlap: translucent ones must be one layer. */
 const SLICED: GraphicPrimitive[] = ['color-split', 'shoulder-yoke', 'chest-band', 'seam-panel'];
@@ -2135,7 +2524,7 @@ function svgLayerOverlay(spec: GraphicSpec, shape: RegionShape, polygons: Graphi
       const alpha = p.opacity ?? 1;
       return `<polygon points="${pts(p)}" fill="${p.fill}"${alpha < 0.999 ? ` fill-opacity="${alpha.toFixed(3)}"` : ''}/>`;
     }).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${body}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${svgFrameRect(w, h)}${body}</svg>`;
   return {
     id: `${spec.id}-${suffix}1`,
     groupId: spec.id,
@@ -2155,8 +2544,10 @@ export function buildGraphicOverlays(spec: GraphicSpec, shape: RegionShape, suff
   const polygons = buildGraphicPolygons(spec, shape);
   const opacity = Math.round((spec.opacity ?? 1) * 1000) / 1000;
 
-  if (spec.primitive === 'gradient-fade') {
-    const svg = buildGradientSvg(spec, shape);
+  if (SVG_PRIMITIVES.includes(spec.primitive)) {
+    const svg = spec.primitive === 'gradient-fade' ? buildGradientSvg(spec, shape)
+      : spec.primitive === 'wave-lines' ? buildWaveLinesSvg(spec, shape)
+        : buildScalePatternSvg(spec, shape);
     return [{
       id: `${spec.id}-${suffix}1`,
       groupId: spec.id,
@@ -2256,6 +2647,7 @@ function pointInPolygon(x: number, y: number, polygon: Point[]): boolean {
   }
   return inside;
 }
+
 
 
 

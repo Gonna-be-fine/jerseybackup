@@ -47,7 +47,9 @@ const STRIPE_WIDTH: Record<string, number> = { thin: 0.008, medium: 0.014, wide:
 const PANEL_WIDTH: Record<string, number> = { thin: 0.06, medium: 0.1, wide: 0.16 };
 const START_Y: Record<string, number> = { waist: 0, hip: 0.18, 'mid-thigh': 0.4 };
 const PANEL_SHAPES = ['straight', 'flare', 'bow', 'crescent', 'hourglass'];
-const TEXTURE_TYPES = ['gradient-fade', 'halftone', 'pinstripes', 'color-split', 'geometric-mosaic', 'symbol-row'];
+const TEXTURE_TYPES = ['gradient-fade', 'halftone', 'pinstripes', 'color-split', 'geometric-mosaic', 'symbol-row', 'stripe-fade', 'wave-lines', 'scale-pattern'];
+/** Textures compiled with the jersey compiler's hint rules. */
+const COMPILED_TEXTURES = ['pinstripes', 'geometric-mosaic', 'halftone', 'stripe-fade', 'wave-lines', 'scale-pattern'];
 const SASH_TYPES = ['leg-sash', 'sash'];
 const CHEVRON_TYPES = ['leg-chevron', 'chevron'];
 const SYMBOL_TYPES = ['seam-symbols', 'side-symbols', 'symbols'];
@@ -370,11 +372,11 @@ export function compileShortsReference(
       continue;
     }
     const common = { id: 'ref-' + type, primitive: type, color: colors[0] };
-    const label = ({ 'gradient-fade': '渐变', halftone: '网点', pinstripes: '竖纹', 'color-split': '拼色', 'geometric-mosaic': '几何拼块', 'symbol-row': '一排图案' } as Record<string, string>)[type];
-    if (type === 'pinstripes' || type === 'geometric-mosaic' || type === 'halftone') {
+    const label = ({ 'gradient-fade': '渐变', halftone: '网点', pinstripes: '竖纹', 'color-split': '拼色', 'geometric-mosaic': '几何拼块', 'symbol-row': '一排图案', 'stripe-fade': '渐变条纹', 'wave-lines': '波浪线纹', 'scale-pattern': '鱼鳞波纹' } as Record<string, string>)[type];
+    if (COMPILED_TEXTURES.includes(type)) {
       const texture = compileShortsTexture(element, type, colors, hints);
       if (texture) {
-        push(texture, type === 'pinstripes' && texture.angle ? '斜纹' : label);
+        push(texture, texture.primitive === 'pinstripes' && texture.angle ? '斜纹' : texture.primitive === 'stripe-fade' ? '渐变条纹' : label);
         continue;
       }
     }
