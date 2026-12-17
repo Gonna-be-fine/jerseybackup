@@ -15,7 +15,51 @@ const REASONING_EFFORT =
   process.env.ZHIPU_REASONING_EFFORT?.trim() || 'low';
 
 /**
- * Zhipu's OpenAI-compatible Chat Completions endpoint.
+ * Text model backend for every agent / router / chat call.
+ *   LLM_PROVIDER=zhipu (default): ZHIPUAI_API_KEY + ZHIPU_MODEL + ZHIPU_BASE_URL.
+ *   LLM_PROVIDER=nvidia: NVIDIA NIM (OpenAI-compatible), by default
+ *     https://integrate.api.nvidia.com/v1 with z-ai/glm-5.3-flash.
+ *     Key: NVIDIA_API_KEY (or LLM_API_KEY); LLM_BASE_URL / LLM_MODEL override.
+ *   LLM_PROVIDER=cloudbase: Tencent CloudBase AI (OpenAI-compatible), base URL
+ *     https://<CLOUDBASE_ENV_ID>.api.tcloudbasegateway.com/v1/ai/cloudbase,
+ *     key CLOUDBASE_API_KEY, default model hy3 (LLM_MODEL overrides; the model
+ *     must be enabled in the console: AI -> text models).
+ *   LLM_PROVIDER=openai-compatible: any other endpoint, LLM_API_KEY +
+ *     LLM_BASE_URL + LLM_MODEL required.
+ */
+export interface ChatModelBackend {
+  provider: string;
+  apiKey?: string;
+  baseURL: string;
+  model?: string;
+}
+
+export function resolveChatModelBackend(modelOverride?: string): ChatModelBackend {
+  const provider = (process.env.LLM_PROVIDER || 'zhipu').trim().toLowerCase();
+  if (provider === 'zhipu') {
+    return {
+      provider,
+      apiKey: process.env.ZHIPUAI_API_KEY?.trim(),
+      baseURL: process.env.ZHIPU_BASE_URL?.trim() || 'https://open.bigmodel.cn/api/paas/v4',
+      model: modelOverride?.trim() || process.env.ZHIPU_MODEL?.trim(),
+    };
+  }
+  const nvidia = provider === 'nvidia';
+  const cloudbase = provider === 'cloudbase';
+  const envId = process.env.CLOUDBASE_ENV_ID?.trim();
+  return {
+    provider,
+    apiKey: (process.env.LLM_API_KEY || (nvidia ? process.env.NVIDIA_API_KEY : cloudbase ? process.env.CLOUDBASE_API_KEY : '') || '').trim() || undefined,
+    baseURL: (process.env.LLM_BASE_URL?.trim()
+      || (nvidia ? 'https://integrate.api.nvidia.com/v1' : cloudbase && envId ? `https://${envId}.api.tcloudbasegateway.com/v1/ai/cloudbase` : '')).replace(/\/$/, ''),
+    // Per-call overrides name Zhipu models (e.g. ZHIPU_ROUTER_MODEL): one model here.
+    model: process.env.LLM_MODEL?.trim() || (nvidia ? 'z-ai/glm-5.3-flash' : cloudbase ? 'hy3' : undefined),
+  };
+}
+
+/**
+ * OpenAI-compatible Chat Completions endpoint (Zhipu by default, see
+ * resolveChatModelBackend).
  *
  * We intentionally use ChatOpenAI instead of the old ChatZhipuAI community
  * integration: the latter is in the sunset package and does not expose the
@@ -94,23 +138,24 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
     modelOverride?: string,
     additionalModelKwargs: Record<string, unknown> = {},
   ) {
-    const apiKey = process.env.ZHIPUAI_API_KEY?.trim();
+    const backend = resolveChatModelBackend(modelOverride);
+    const { apiKey, model } = backend;
     if (!apiKey) {
       throw new ServiceUnavailableException(
-        'ZHIPUAI_API_KEY is not configured.',
+        backend.provider === 'zhipu' ? 'ZHIPUAI_API_KEY is not configured.' : `LLM_API_KEY${backend.provider === 'nvidia' ? ' (or NVIDIA_API_KEY)' : backend.provider === 'cloudbase' ? ' (or CLOUDBASE_API_KEY)' : ''} is not configured.`,
       );
     }
-
-    const model = modelOverride?.trim() || process.env.ZHIPU_MODEL?.trim();
-    if (!model) {
+    if (!model || !backend.baseURL) {
       throw new ServiceUnavailableException(
-        'ZHIPU_MODEL is not configured. Set it to a model enabled for your Zhipu account.',
+        backend.provider === 'zhipu'
+          ? 'ZHIPU_MODEL is not configured. Set it to a model enabled for your Zhipu account.'
+          : 'LLM_BASE_URL and LLM_MODEL must be configured for LLM_PROVIDER=' + backend.provider + '.',
       );
     }
 
     // GLM-5.3 family cannot disable thinking; use its supported low reasoning
     // effort to leave more of the output budget for the actual SVG.
-    const isGlm53Family = /glm[-.]?5[.-]3/i.test(model);
+    const isGlm53Family = backend.provider === 'zhipu' && /glm[-.]?5[.-]3/i.test(model);
     const modelKwargs = isGlm53Family
       ? { reasoning_effort: REASONING_EFFORT }
       : undefined;
@@ -127,9 +172,7 @@ export class ZhipuChatModelProvider implements OnModuleDestroy {
         ? { modelKwargs: { ...(modelKwargs ?? {}), ...additionalModelKwargs } }
         : {}),
       configuration: {
-        baseURL:
-          process.env.ZHIPU_BASE_URL?.trim() ||
-          'https://open.bigmodel.cn/api/paas/v4',
+        baseURL: backend.baseURL,
         fetch: this.fetchWithDispatcher,
         fetchOptions: {
           dispatcher: this.dispatcher,
