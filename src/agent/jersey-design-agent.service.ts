@@ -27,8 +27,25 @@ export interface DesignAgentRunOptions {
   maxModelRounds?: number;
   /** Tools the Agent must not see in this run (e.g. text/decal tools on a pant). */
   excludeToolNames?: string[];
+  /** When set, the Agent sees only these built-in tools (extraTools are always added). */
+  includeToolNames?: string[];
+  /** Request-scoped tools added to this run (e.g. ask_user in the chat edit flow). */
+  extraTools?: unknown[];
+  /** Adds get_design_summary and the update_* patch tools (conversational edits). */
+  enableEditTools?: boolean;
+  /** Layers the previous chat turn touched; shown in get_design_summary. */
+  focusLayerIds?: string[];
+  summaryOptions?: DesignSummaryOptions;
+  /**
+   * auto (default) = one extra Agent pass that fixes repairable rule issues.
+   * off = never: an edit must not "fix" the palette the customer just asked for.
+   */
+  ruleRepair?: 'auto' | 'off';
 }
 import { ZhipuChatModelProvider } from './providers/zhipu-chat-model.provider';
+import type { DesignSummaryOptions } from './edit/design-summary';
+import { reportProgress } from '../common/progress-context';
+import { describeToolCall, pieceLabelOfTemplate } from './progress-labels';
 import { JerseyConceptPlanSchema } from './schemas/jersey-concept.schema';
 import { JerseyDesignBlueprintSchema } from './schemas/jersey-design-blueprint.schema';
 import type { JerseyDesignBlueprint } from './schemas/jersey-design-blueprint.schema';
@@ -73,6 +90,27 @@ export class JerseyDesignAgent {
       ...(args as Record<string, unknown>),
     };
     const changedFields: string[] = [];
+
+    if (toolName === 'ask_user' && Array.isArray(normalized.options)) {
+      // The model sometimes sends options as {id, title} objects.
+      normalized.options = normalized.options.map((option) => {
+        if (!option || typeof option !== 'object') return option;
+        const record = option as Record<string, unknown>;
+        const label = [record.title, record.label, record.text, record.name, record.value].find((item) => typeof item === 'string');
+        return label ?? option;
+      });
+      return normalized;
+    }
+
+    if (/^update_(graphic|text|decal)$/.test(toolName) && typeof normalized.patch === 'string') {
+      // Zhipu sometimes serializes the patch object as a JSON string.
+      try {
+        normalized.patch = JSON.parse(normalized.patch);
+        return normalized;
+      } catch {
+        return args;
+      }
+    }
 
     if (toolName === 'set_visual_design_system') {
       const source = normalized.visualDesignSystem;
@@ -1058,6 +1096,8 @@ export class JerseyDesignAgent {
   }> {
     const agentStartedAt = Date.now();
     this.logger.log(`[AI Design][${traceId}] START Agent v2 document execution productType=${productType}`);
+    const progressPiece = pieceLabelOfTemplate(this.resolveProductType(productType));
+    reportProgress(`AI 开始处理${progressPiece}…`, 'agent');
     const initStartedAt = Date.now();
     // The v2 document is the Agent's working state. V1 is emitted only as a
     // compatibility projection for the existing API/frontend during migration.
@@ -1086,14 +1126,19 @@ export class JerseyDesignAgent {
       ruleContext: { boundary: ruleBoundary },
       textRegionIds: regionsWith('text'),
       decalRegionIds: regionsWith('decal'),
+      enableEditTools: options.enableEditTools,
+      focusLayerIds: options.focusLayerIds,
+      summaryOptions: options.summaryOptions,
     };
     const excluded = new Set(options.excludeToolNames || []);
+    const included = options.includeToolNames ? new Set(options.includeToolNames) : null;
     const tools = [
       // The server owns the template: the Agent cannot open another garment.
       ...this.boundaryTools.getLangChainTools(this.resolveProductType(productType)),
       ...this.designTools.getLangChainTools(),
       ...this.designStateTools.getLangChainToolsV2(context),
-    ].filter((item) => !excluded.has(item.name));
+    ].filter((item) => !excluded.has(item.name) && (!included || included.has(item.name)));
+    tools.push(...((options.extraTools || []) as typeof tools));
     const toolsByName = new Map<string, any>(tools.map((item) => [item.name, item] as [string, any]));
     const modelWithTools = this.modelProvider.createChatModel().bindTools(tools);
 
@@ -1116,6 +1161,7 @@ export class JerseyDesignAgent {
       }
       const startedAt = Date.now();
       this.logger.log(`[AI Design][${traceId}] START Agent v2 model round=${modelRound}`);
+      if (modelRound === 1) reportProgress(`AI 正在构思${progressPiece}…`, 'agent');
       try {
         const response = await modelWithTools.invoke(state.messages);
         const aiResponse = response as AIMessage;
@@ -1187,6 +1233,11 @@ export class JerseyDesignAgent {
         this.logger.log(`[AI Design][${traceId}] START v2 tool=${call.name} call=${index + 1}/${calls.length}`);
         try {
           const normalizedArgs = this.normalizeV2ToolArgs(call.name, call.args);
+          const layerId = (normalizedArgs as { id?: string; layerId?: string } | undefined)?.id
+            ?? (normalizedArgs as { layerId?: string } | undefined)?.layerId;
+          const existing = layerId ? currentDocument.layers.graphics.find((graphic) => graphic.id === layerId) : undefined;
+          const label = describeToolCall(call.name, normalizedArgs, existing);
+          if (label) reportProgress(`${progressPiece}：${label}`, 'agent');
           const result = await selectedTool.invoke(normalizedArgs);
           this.logger.log(`[AI Design][${traceId}] DONE v2 tool=${call.name} (${Date.now() - toolStartedAt}ms)`);
           results.push(new ToolMessage({
@@ -1240,7 +1291,8 @@ export class JerseyDesignAgent {
     const firstReport = validateDesignDocumentV2(currentDocument, ruleBoundary);
     const repairable = firstReport.issues.filter((issue) => REPAIRABLE_ISSUE_CODES.has(issue.code));
     this.logger.log(`[AI Design][${traceId}] design rules pass#1 score=${firstReport.score} issues=${firstReport.issues.length} repairable=${repairable.length}`);
-    if (repairable.length && !budgetExhausted) {
+    if (repairable.length && !budgetExhausted && options.ruleRepair !== 'off') {
+      reportProgress(`${progressPiece}：按设计规则修正细节…`, 'agent');
       maxModelRounds = modelRound + REPAIR_MODEL_ROUNDS;
       const repairPrompt = [
         'The deterministic design checker found these problems in the current design document:',
@@ -1267,7 +1319,7 @@ export class JerseyDesignAgent {
       throw new Error('Design document agent did not return a final AI message.');
     }
     const content = lastMessage.content;
-    const text = typeof content === 'string'
+    const rawText = typeof content === 'string'
       ? content.trim()
       : Array.isArray(content)
         ? content
@@ -1276,7 +1328,10 @@ export class JerseyDesignAgent {
             .join('')
             .trim()
         : '';
-    if (!text) throw new Error('Design document agent returned an empty final response.');
+    // Some models finish the tool calls and then return no closing text. The
+    // document is already built and validated, so keep it with a plain summary.
+    const text = rawText || '已按参考图完成设计。';
+    if (!rawText) this.logger.warn(`[AI Design][${traceId}] model returned an empty final message; using the default summary.`);
 
     const toolResults = result.messages
       .filter((message) => message instanceof ToolMessage)

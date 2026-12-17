@@ -19,5 +19,6 @@ import { SvgPatternPipelineService } from './services/svg-pattern-pipeline.servi
   ],
   controllers: [AiController],
   providers: [AiService, SvgPatternPipelineService],
+  exports: [AiService],
 })
 export class AiModule {}

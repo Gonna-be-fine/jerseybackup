@@ -9,6 +9,7 @@ import { ResourcesModule } from './resources/resources.module';
 import { PointsModule } from './points/points.module';
 import { AiModule } from './ai/ai.module';
 import { BoundaryModule } from './boundary/boundary.module';
+import { ConversationModule } from './conversation/conversation.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { BoundaryModule } from './boundary/boundary.module';
     PointsModule,
     AiModule,
     BoundaryModule,
+    ConversationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

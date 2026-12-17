@@ -9,6 +9,7 @@ import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v
 import {
   JerseyDecalToolSchema,
   JerseyDesignOutputSchema,
+  JERSEY_LOGO_SLOT_IDS,
   JerseyTextToolSchema,
   RegionDecalToolSchema,
   RegionTextToolSchema,
@@ -23,7 +24,43 @@ import {
 import { GarmentGraphicsService } from '../graphics/garment-graphics.service';
 import { GRAPHIC_ANCHORS, GraphicSpecSchema } from '../graphics/garment-graphics';
 import { getTemplateGraphicsProfile } from '../graphics/template-profiles';
+import { summarizeDesignDocument, type DesignSummaryOptions } from '../edit/design-summary';
 
+/**
+ * Model patches arrive loosely typed (Zhipu sometimes serializes the object or
+ * numbers as strings). Returns only the fields to change; id is never patchable;
+ * null means "unset this optional field".
+ */
+function parseLayerPatch(patch: unknown): Record<string, unknown> {
+  let value = patch;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new Error('patch must be a JSON object containing only the fields to change.');
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('patch must be an object containing only the fields to change.');
+  }
+  const out: Record<string, unknown> = {};
+  const colorKey = /(color|fill|stroke)$/i;
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'id') continue;
+    if (item === null) out[key] = undefined;
+    else if (typeof item === 'string' && colorKey.test(key)) out[key] = /^[0-9a-fA-F]{6}$/.test(item) ? `#${item}` : item;
+    else if (typeof item === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(item.trim()) && !/text|prompt|idea|role|keyword|id$/i.test(key)) out[key] = Number(item);
+    else out[key] = item;
+  }
+  if (!Object.keys(out).length) throw new Error('patch is empty: pass only the fields to change.');
+  return out;
+}
+
+function mergeLayer<T extends object>(existing: T, changes: Record<string, unknown>, id: string): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...existing, ...changes, id };
+  for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key];
+  return merged;
+}
 
 export interface JerseyDesignToolContextV2 {
   getDocument(): JerseyDesignDocumentV2;
@@ -37,6 +74,14 @@ export interface JerseyDesignToolContextV2 {
   /** Regions that accept free text / decals (allowedOperations text / decal). */
   textRegionIds?: string[];
   decalRegionIds?: string[];
+  /**
+   * Conversational edits: adds get_design_summary and the patch tools
+   * update_graphic / update_text / update_decal. Off for full designs.
+   */
+  enableEditTools?: boolean;
+  /** Layers the previous chat turn touched (shown in get_design_summary). */
+  focusLayerIds?: string[];
+  summaryOptions?: DesignSummaryOptions;
 }
 
 export interface JerseyDesignToolContext {
@@ -534,14 +579,19 @@ export class JerseyDesignStateTools {
           'gradient-fade = smooth gradient from solidEdge (bottom/top/left/right) over extent 0.2-1: one color fading to transparent, or pass colors (2-5 hex, from solidEdge outward) for a multi-color blend; hold 0-0.9 keeps the start solid before fading (a color block with a soft edge).',
           'side-symbols = a column of motifs along the side seams: symbol star|bolt|triangle|chevron|diamond|slash|circle (triangle = sawtooth teeth whose base sits on the seam, width = tooth depth 0.05-0.12, count 6-12 touching teeth, angle tilts the tips, colors cycle for multi-color shards; slash = diagonal hatching bars), count 1-16, width = symbol size 0.04-0.25, x = distance from the seam (0.07 on the seam; small x with a big star gives a partial star cut by the seam), y/length = column centre and span, sides both = mirrored pair, secondaryColor = outline; one bolt with length 0.6+ = a tall jagged bolt down the flank.',
           'slash-strokes = 1-5 parallel pointed claw/slash marks: x/y group centre, angle 10-80 (positive rises to the right), length 0.15-0.5, width 0.015-0.05, sides left/right/both (both = mirrored pair).',
-          'halftone = dots (dotShape circle|diamond|square|hexagon = honeycomb) that shrink away from solidEdge; solidEdge left + sides both = dots strongest along both side seams, columns x rows <= 60 (default 9 x 5), extent 0.2-0.5; use a tone close to the base or opacity 0.4-0.7 so it stays a texture.',
+          'halftone = dots (dotShape circle|diamond|square|hexagon = honeycomb|star|triangle|cross|checker = checkerboard squares) that shrink away from solidEdge; solidEdge left + sides both = dots strongest along both side seams, columns x rows <= 60 (default 9 x 5), extent 0.2-0.5, sizeJitter 0.3-0.6 = dissolving / pixelated (motifs drop out away from the edge), colors cycle; use a tone close to the base or opacity 0.4-0.7 so it stays a texture.',
           'geometric-mosaic = all-over field of larger geometric tiles: tileShape diamond|triangle|hexagon|shard, columns 4-12 (tiles across), tileAspect (1.6 = tall argyle diamonds), overlap 0-0.6, sizeJitter 0-0.5, colors 2-5 tone-on-tone hex, minOpacity 0.2-1 (lower = translucent layering), solidEdge + extent = where the tiles are strongest and how far they reach; seed changes the random layout.',
+          'stripe-fade = horizontal fade stripes: count 6-20 lines parallel to solidEdge (default bottom) over extent 0.3-0.7, thickest at the edge (width 0.01-0.04) and thinner away (minDotScale 0.1-0.3; 1 = even horizontal stripes); orientation along = speed lines that start at solidEdge and taper to points; colors alternate per line; angle tilts.',
+          'wave-lines = many parallel wavy lines (lineStyle wave = op-art, contour = irregular topographic lines, zigzag): count 10-40 lines over extent from solidEdge (1 = all-over), frequency 1-6 crests across, amplitude 0.01-0.06, width 0.003-0.012 stroke, minDotScale < 1 thins them away from solidEdge; a tone close to the base keeps it a texture.',
+          'scale-pattern = fish-scale / seigaiha (Japanese wave) pattern: color = rings, secondaryColor = gaps (usually the base color), count 2-4 rings, columns 5-12 scales across, solidEdge + extent = rising from the hem with a scalloped top edge (omit for all-over).',
+          'sunburst = straight radial rays: from = focus anchor (center-hem default, center-neck, left-hem, right-hem) or sides both = two fans from the lower corners; count 6-24 rays, width 0.2-0.8 = filled part of each ray, length 0.3-0.8 reach, extent 0.2-1 fan spread, colors alternate.',
+          'ornament-band = geometric tribal / aztec / folk ornament: motif diamond-chain|zigzag|triangles|stepped (aztec pyramids)|greek-key|arrows; layout side-bands (default) = a border down each side seam (width 0.05-0.14, sides, startAt) or rows = horizontal ornament rows over the body (height 0.03-0.08 per row, solidEdge + extent); color = motif, secondaryColor = band background, colors cycle motif colors.',
           'side-panel ornaments: ornament circle|medallion|star|diamond|bar|chevron|slash adds a column of small motifs inside the panel (bar = ladder of short dashes, chevron = stacked V arrows, slash = diagonal hatching), ornamentColor, ornamentCount 1-16, ornamentSize 0.2-0.95 of the panel width. side-panel colors (2-5 hex) blends the panel from top to hem.',
           ...(lowerGarment
             ? ['Shorts / pant templates only (leg regions such as LEFT_PANT, with an outer side seam down the middle of each unfolded leg): seam-stripes = 1-6 thin lines centred on the leg seam (count, width 0.006-0.03 per line, gap, colors cycle, y = start height, 0 = from the waistband, taper, cut angled = pointed top); seam-panel = wide side insert centred on the seam (width 0.05-0.25, panelShape straight|flare|bow|crescent|hourglass, taper, curve, cut angled, colors 2-5 blend top -> hem, secondaryColor + accentLines 1-2 = piping on both edges); waistband = 1-3 bands following the waist edge (height, count, gap, colors); hem-band on a leg = leg cuffs; leg-sash = one straight diagonal band crossing the leg through the side seam (y = where it crosses the seam, default 0.55, angle 10-60, width 0.05-0.2, secondaryColor = piping on both edges); leg-chevron = 1-3 V bands with the apex on the side seam (y, direction down|up, angle 8-40, width, gap, secondaryColor = accent V); seam-symbols = a column of symbols down the side seam (symbol star|bolt|triangle|chevron|diamond|slash|circle, count 1-16, width = size 0.03-0.1, y / length = column centre and span, angle, colors cycle, secondaryColor = outline). The jersey side-seam primitives (side-panel, side-stripes, side-symbols) do not exist on legs.']
             : []),
           'Combine sparingly: one focal graphic plus at most one texture (pinstripes/gradient-fade/halftone) usually looks best.',
-          'Customer wording -> primitive: 弧形斜带/弧线/弧形条纹/弯曲斜带 -> sash with curve; 斜带/斜线/斜向分割 -> sash; 竖纹/细条纹 -> pinstripes; 侧边/侧片/侧身拼色 -> side-panel; 下摆条/下摆边 -> hem-band; V形纹/人字纹 -> chevron; 肩部拼色/肩部拼接/肩部色块 -> shoulder-yoke (not just recoloring the straps); 渐变/渐隐/淡出/彩色渐变/多色渐变 -> gradient-fade (colors for multi-color); 爪痕/斜划/撕裂线 -> slash-strokes; 侧边星星/闪电/侧边锯齿/三角齿/侧边箭头/侧边斜纹 -> side-symbols (star/bolt/triangle/chevron/slash); 上下拼色/撞色分割/半身拼色/左右拼色/波浪分割/锯齿分割/撕裂分割/火焰/尖刺/放射拉丝 -> color-split; 侧边细线/侧边多条线/侧边滚条/赛车条纹 -> side-stripes; 一排星星/一排菱形/星星横排 -> symbol-row; 胸前多条细横纹 -> chest-band count; 笔刷横条/撕裂横条 -> chest-band edgeShape torn; 六边形网点/蜂窝点 -> halftone hexagon; 网点/波点/点阵渐变 -> halftone; 菱格/菱形拼块/三角拼块/六边形/碎片几何/叠加半透明几何 -> geometric-mosaic; 侧片里的圆形花纹/纹章/图腾 -> side-panel ornament.'
+          'Customer wording -> primitive: 弧形斜带/弧线/弧形条纹/弯曲斜带 -> sash with curve; 斜带/斜线/斜向分割 -> sash; 竖纹/细条纹 -> pinstripes; 侧边/侧片/侧身拼色 -> side-panel; 下摆条/下摆边 -> hem-band; V形纹/人字纹 -> chevron; 肩部拼色/肩部拼接/肩部色块 -> shoulder-yoke (not just recoloring the straps); 渐变/渐隐/淡出/彩色渐变/多色渐变 -> gradient-fade (colors for multi-color); 爪痕/斜划/撕裂线 -> slash-strokes; 侧边星星/闪电/侧边锯齿/三角齿/侧边箭头/侧边斜纹 -> side-symbols (star/bolt/triangle/chevron/slash); 上下拼色/撞色分割/半身拼色/左右拼色/波浪分割/锯齿分割/撕裂分割/火焰/尖刺/放射拉丝 -> color-split; 侧边细线/侧边多条线/侧边滚条/赛车条纹 -> side-stripes; 一排星星/一排菱形/星星横排 -> symbol-row; 胸前多条细横纹 -> chest-band count; 笔刷横条/撕裂横条 -> chest-band edgeShape torn; 六边形网点/蜂窝点 -> halftone hexagon; 网点/波点/点阵渐变 -> halftone; 棋盘格/格子渐变 -> halftone checker; 星星满印/星点 -> halftone star; 像素/像素化/碎点消散 -> halftone square + sizeJitter; 菱格/菱形拼块/三角拼块/六边形/碎片几何/叠加半透明几何 -> geometric-mosaic; 横条纹/渐变横条/横向渐变线 -> stripe-fade; 速度线/拉丝线 -> stripe-fade along; 波浪线/波纹线/等高线/欧普波纹 -> wave-lines; 鱼鳞纹/青海波/日式波浪 -> scale-pattern; 放射线/太阳光线/光芒 -> sunburst; 民族风/部落/阿兹特克/图腾花边/回纹/菱形链/几何花边 -> ornament-band; 侧片里的圆形花纹/纹章/图腾 -> side-panel ornament.'
             + (lowerGarment ? ' 裤子：裤侧条/侧边滚条/裤边条 -> seam-stripes; 裤侧拼片/侧边拼色/侧插片 -> seam-panel; 腰头/裤腰 -> waistband; 裤脚边/裤口边 -> hem-band; 裤腿斜带/斜向色带 -> leg-sash; 裤腿V形纹/人字纹 -> leg-chevron; 侧边星星/闪电/三角齿/一列符号 -> seam-symbols.' : '')
             + ' 迷彩/大理石/花纹/笔刷等复杂印花 -> generate_panel_overlay (image generation) when that tool is available. Custom shapes not covered by a primitive (e.g. one single diamond) -> add_panel_overlay.',
           'Only describe effects in your final explanation that you actually built with these parameters.',
@@ -555,7 +605,136 @@ export class JerseyDesignStateTools {
     // Without an image provider the Agent must build everything from vectors.
     if (!this.imageGeneration.isEnabled()) tools.splice(tools.indexOf(generatePanelOverlay), 1);
     if (context.productType) tools.splice(3, 0, addGraphic as any);
+    if (context.enableEditTools) tools.push(...(this.getEditTools(context, regionPlacement) as any[]));
     return tools;
+  }
+
+  /**
+   * Patch tools for small conversational edits: the model names a layer id and
+   * only the fields to change; the backend merges, validates and (for
+   * graphics) recomputes geometry. Nothing else in the document is touched.
+   */
+  private getEditTools(context: JerseyDesignToolContextV2, regionPlacement: boolean) {
+    const textRegionIds = context.textRegionIds || [];
+    const decalRegionIds = context.decalRegionIds || [];
+    const patchSchema = z.record(z.string(), z.any()).describe('Only the fields to change, e.g. {"count": 13}. null unsets an optional field.');
+    const idsOf = (items: Array<{ id?: string }>) => items.map((item) => item.id).filter(Boolean).join(', ') || 'none';
+
+    const getSummary = tool(
+      async () => summarizeDesignDocument(context.getDocument(), {
+        ...context.summaryOptions,
+        focusLayerIds: context.focusLayerIds,
+      }),
+      {
+        name: 'get_design_summary',
+        description: 'Read the current design as one line per layer with its exact id (colors, graphics, overlays, patterns, texts, logos, free logo slots, focus layers). Use it instead of the full JSON document.',
+        schema: z.object({}),
+      },
+    );
+
+    const updateGraphic = tool(
+      async ({ id, patch }) => {
+        if (!context.productType) throw new Error('update_graphic is unavailable: template product type unknown.');
+        const document = context.getDocument();
+        const existing = document.layers.graphics.find((item) => item.id === id);
+        if (!existing) throw new Error(`No graphic "${id}". Existing graphics: ${idsOf(document.layers.graphics)}. Use add_graphic to create a new one.`);
+        const changes = parseLayerPatch(patch);
+        const spec = GraphicSpecSchema.parse(mergeLayer(existing, changes, id));
+        if (!context.allowedPhysicalRegionIds.includes(spec.regionId)) {
+          throw new Error(`Unknown physical garment region "${spec.regionId}".`);
+        }
+        const rendered = await this.graphics.render(context.productType, spec);
+        context.setDocument(this.state.upsertGraphicV2(document, spec, rendered.overlays));
+        return JSON.stringify({ updated: true, graphicId: id, changed: Object.keys(changes), overlayCount: rendered.overlays.length, notes: rendered.notes });
+      },
+      {
+        name: 'update_graphic',
+        description: [
+          'Change some parameters of an EXISTING parametric graphic (created by add_graphic) and keep all its other parameters.',
+          'patch = only the fields to change, using add_graphic parameter names: {"count": 13} denser pinstripes, {"color": "#C0C0C0"} silver sash, {"width": 0.1} thinner band, {"counterpart": "none"} front only.',
+          'Geometry (and the counterpart panel) is recomputed from the template. Prefer this over re-sending a full add_graphic call.',
+        ].join(' '),
+        schema: z.object({ id: z.string().min(1).max(40), patch: patchSchema }),
+      },
+    );
+
+    const updateText = tool(
+      async ({ id, patch }) => {
+        const document = context.getDocument();
+        const existing = document.layers.texts.find((item) => item.id === id);
+        if (!existing) throw new Error(`No text "${id}". Existing texts: ${idsOf(document.layers.texts)}.`);
+        const changes = parseLayerPatch(patch);
+        const merged = mergeLayer(existing, changes, id) as JerseyDesignDocumentV2['layers']['texts'][number];
+        if (regionPlacement) {
+          if (!merged.targetRegion || !textRegionIds.includes(merged.targetRegion)) {
+            throw new Error(`Region "${merged.targetRegion}" does not accept text. Use one of: ${textRegionIds.join(', ') || 'none'}.`);
+          }
+          merged.targetPathId = 'CUSTOM';
+        } else {
+          const expectedRegion = ['PLAYER_NAME', 'NUMBER_BACK'].includes(merged.targetPathId) ? 'BACK_BODY' : 'FRONT_BODY';
+          if (merged.targetRegion && merged.targetRegion !== expectedRegion) {
+            throw new Error(`Text anchor ${merged.targetPathId} must use ${expectedRegion} coordinates.`);
+          }
+          merged.targetRegion = expectedRegion;
+        }
+        context.setDocument(this.state.upsertTextV2(document, merged));
+        return JSON.stringify({ updated: true, layerId: id, changed: Object.keys(changes) });
+      },
+      {
+        name: 'update_text',
+        description: 'Change some fields of an EXISTING text layer by id and keep the rest: e.g. {"text": "NETS"}, {"fill": "#FFFFFF"}, {"fontSize": 48}, {"y": 0.35}. To delete a text use remove_design_layer.',
+        schema: z.object({ id: z.string().min(1).max(40), patch: patchSchema }),
+      },
+    );
+
+    const updateDecal = tool(
+      async ({ id, patch }) => {
+        const document = context.getDocument();
+        const existing = document.layers.decals.find((item) => item.id === id);
+        if (!existing) throw new Error(`No logo/decal "${id}". Existing decals: ${idsOf(document.layers.decals)}. Use add_decal to create one.`);
+        const changes = parseLayerPatch(patch);
+        const artworkChanged = 'imagenPrompt' in changes || 'designIdea' in changes;
+        const placementChanged = ['targetSlotId', 'targetRegion', 'x', 'y'].some((key) => key in changes);
+        const merged = mergeLayer(existing, changes, id) as JerseyDesignDocumentV2['layers']['decals'][number];
+        if (placementChanged) {
+          // A dragged canvas position no longer applies: recompute from the new slot/region.
+          delete merged.leftRatio;
+          delete merged.topRatio;
+        }
+        if (artworkChanged) {
+          // The old image no longer matches: the backend generates a new one.
+          delete merged.assetUrl;
+          delete merged.mimeType;
+          delete merged.status;
+          delete merged.generationError;
+        }
+        if (regionPlacement) {
+          if (!merged.targetRegion || !decalRegionIds.includes(merged.targetRegion)) {
+            throw new Error(`Region "${merged.targetRegion}" does not accept decals. Use one of: ${decalRegionIds.join(', ') || 'none'}.`);
+          }
+        } else if (!merged.targetSlotId || !(JERSEY_LOGO_SLOT_IDS as readonly string[]).includes(merged.targetSlotId)) {
+          throw new Error(`Unknown logo slot "${merged.targetSlotId}". Use one of: ${JERSEY_LOGO_SLOT_IDS.join(', ')}.`);
+        }
+        context.setDocument(this.state.upsertDecalV2(document, merged));
+        return JSON.stringify({
+          updated: true,
+          decalId: id,
+          changed: Object.keys(changes),
+          ...(artworkChanged ? { note: 'New artwork: the backend generates the image after you finish.' } : {}),
+        });
+      },
+      {
+        name: 'update_decal',
+        description: [
+          'Change some fields of an EXISTING logo/decal by id and keep the rest.',
+          'Move/resize: {"targetSlotId": "LOGO_TOP_LEFT"} or {"x": 0.3, "y": 0.8} / {"scale": 0.35}.',
+          'Replace its artwork ("换个图标"): {"designIdea": "...", "imagenPrompt": "..."} (English prompt); the backend generates the new image afterwards and keeps the position.',
+        ].join(' '),
+        schema: z.object({ id: z.string().min(1).max(40), patch: patchSchema }),
+      },
+    );
+
+    return [getSummary, updateGraphic, updateText, updateDecal];
   }
 
 }

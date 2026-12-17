@@ -7,7 +7,7 @@ import { GeminiImageProvider } from './providers/gemini-image.provider';
 import { ZhipuImageProvider } from './providers/zhipu-image.provider';
 import { parseDataUrl, type ImageEditRequest, type ImageInpaintRequest } from './image-edit.types';
 import { compositeOutsideMask } from './image-compose';
-
+import { reportProgress } from '../common/progress-context';
 export { compositeOutsideMask } from './image-compose';
 
 @Injectable()
@@ -135,6 +135,7 @@ export class ImageGenerationService {
   }
 
   async generateImage(prompt: string, aspectRatio: string): Promise<string> {
+    reportProgress('正在生成图片…（通常 5-30 秒）', 'image');
     const traceId = randomUUID().slice(0, 8);
     const startedAt = Date.now();
     const provider = this.getProvider();
