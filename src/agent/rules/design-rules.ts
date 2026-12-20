@@ -1,5 +1,5 @@
 import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v2.schema';
-import { TEXTURE_PRIMITIVES } from '../graphics/garment-graphics';
+import { GRAPHIC_PRIMITIVES, TEXTURE_PRIMITIVES } from '../graphics/garment-graphics';
 
 /**
  * Deterministic design rules for the V2 jersey document.
@@ -309,6 +309,40 @@ export function formatDesignRuleIssues(report: DesignRuleReport): string {
     .join('\n');
 }
 
+const GRAPHIC_PRIMITIVE_SET = new Set<string>(GRAPHIC_PRIMITIVES as readonly string[]);
+
+/**
+ * Catches the exact gap found in production: the Agent's own closing
+ * explanation names a graphic primitive — tagged "(primitive-name)" per the
+ * prompt's instruction, e.g. "黑色斜带 (sash)" — that was never actually
+ * created with add_graphic. Counting layers would falsely flag a genuinely
+ * plain design; this only fires when the Agent's own words make a claim the
+ * document doesn't back up. A design that names nothing extra is untouched.
+ */
+export function checkExplanationGraphicClaims(
+  explanationText: string,
+  document: JerseyDesignDocumentV2,
+): DesignRuleIssue[] {
+  if (!explanationText) return [];
+  const claimed = new Set<string>();
+  const pattern = /\(([a-z][a-z-]*)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(explanationText))) {
+    const candidate = match[1].toLowerCase();
+    if (GRAPHIC_PRIMITIVE_SET.has(candidate)) claimed.add(candidate);
+  }
+  if (!claimed.size) return [];
+  const actual = new Set<string>((document.layers.graphics || []).map((g) => g.primitive as string));
+  return Array.from(claimed)
+    .filter((primitive) => !actual.has(primitive))
+    .map((primitive) => ({
+      code: 'EXPLANATION_GRAPHIC_MISSING',
+      severity: 'warning' as const,
+      message: `The closing explanation names a "${primitive}" graphic in parentheses, but no add_graphic call with that primitive exists in the document.`,
+      suggestion: `Call add_graphic with primitive "${primitive}" now to match what you described, or remove that sentence from the explanation if you changed your mind.`,
+    }));
+}
+
 /** Issues worth spending one extra model repair pass on. */
 export const REPAIRABLE_ISSUE_CODES = new Set([
   'PALETTE_TOO_MANY_HUES',
@@ -316,4 +350,5 @@ export const REPAIRABLE_ISSUE_CODES = new Set([
   'FRONT_BACK_DISCONNECTED',
   'BASE_COLOR_MISSING',
   'REGION_CLUTTERED',
+  'EXPLANATION_GRAPHIC_MISSING',
 ]);

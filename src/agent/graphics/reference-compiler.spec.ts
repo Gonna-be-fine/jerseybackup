@@ -257,4 +257,37 @@ describe('reference compiler', () => {
     const both = compileReferenceAnalysis({ backVisible: true, front: { baseColor: '#111111', elements: [half] }, back: { baseColor: '#111111', elements: [half] } });
     expect(both.graphics[0].counterpart).toBe('same');
   });
+
+  // The vision prompt tells the model to put a whole-panel print only in the
+  // dedicated `artwork` field, never duplicated into `elements`. A model that
+  // obeys that (as opposed to an older/looser output that also lists it as a
+  // complex-artwork element) used to leave planReferenceArtwork nothing to
+  // find, silently dropping the print (reference-269: the back's maple-leaf
+  // never got planned while the front's sunflower happened to still be
+  // duplicated into elements that run).
+  it('picks up a complex-artwork print from the dedicated artwork field, not just elements', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: true,
+      front: {
+        baseColor: '#0A1828',
+        elements: [{ type: 'side-panel', color: '#1E6B54', description: 'side panel', hints: {} }],
+        artwork: { present: true, description: 'Sunflower graphic on the right chest', printKind: 'placement', colors: ['#F9BC13', '#4B2E05'], bbox: [0.28, 0.74, 0.34, 0.82] },
+      },
+      back: {
+        baseColor: '#0A1828',
+        elements: [{ type: 'halftone', color: '#FFFFFF', description: 'splatter dots', hints: {} }],
+        artwork: { present: true, description: 'Abstract colorful maple leaf emblem', printKind: 'placement', colors: ['#E63946', '#1D3557'] },
+      },
+    });
+    const front = compiled.unresolved.find((u) => u.side === 'front' && u.type === 'complex-artwork');
+    expect(front).toMatchObject({ description: 'Sunflower graphic on the right chest', color: '#F9BC13' });
+    expect(front?.hints).toMatchObject({ printKind: 'placement', bbox: [0.28, 0.74, 0.34, 0.82] });
+    const back = compiled.unresolved.find((u) => u.side === 'back' && u.type === 'complex-artwork');
+    expect(back).toMatchObject({ description: 'Abstract colorful maple leaf emblem', color: '#E63946' });
+    // Already duplicated into elements (older/looser model output): no second, duplicate entry.
+    const dup = compileReferenceAnalysis({
+      front: { baseColor: '#000', elements: [{ type: 'complex-artwork', color: '#111', description: 'x', hints: {} }], artwork: { present: true, description: 'x' } },
+    });
+    expect(dup.unresolved.filter((u) => u.type === 'complex-artwork')).toHaveLength(1);
+  });
 });

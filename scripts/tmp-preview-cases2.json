@@ -1,0 +1,17 @@
+[
+  { "name": "h2-checker-bottom-sides", "base": "#F5D033", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "sp", "primitive": "side-panel", "color": "#121212", "width": 0.035, "sides": "both" },
+    { "id": "ck", "primitive": "halftone", "dotShape": "checker", "color": "#121212", "solidEdge": "left", "sides": "both", "extent": 0.13, "columns": 30, "minDotScale": 0.55, "yStart": 0.66, "sizeJitter": 0.25 } ] },
+  { "name": "h5-sawtooth-yoke-stars", "base": "#1B2746", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "yk", "primitive": "shoulder-yoke", "color": "#C42127", "depth": 0.2, "edgeShape": "v", "curve": 0.05 },
+    { "id": "st", "primitive": "halftone", "dotShape": "star", "color": "#FFFFFF", "solidEdge": "top", "extent": 0.2, "columns": 9, "minDotScale": 1, "zIndex": 3 },
+    { "id": "sw", "primitive": "side-symbols", "symbol": "triangle", "color": "#C42127", "colors": ["#C42127", "#1B2746", "#F6A61F", "#1B2746"], "count": 14, "width": 0.07, "y": 0.62, "length": 0.62, "sides": "both" } ] },
+  { "name": "h6-wide-panels-honeycomb", "base": "#F5D033", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "hc", "primitive": "halftone", "dotShape": "hexagon", "color": "#E3BD21", "solidEdge": "top", "extent": 1, "columns": 22, "minDotScale": 1 },
+    { "id": "yk", "primitive": "shoulder-yoke", "color": "#0E1C38", "depth": 0.12, "edgeShape": "flat" },
+    { "id": "sp", "primitive": "side-panel", "color": "#0E1C38", "width": 0.13, "sides": "both", "secondaryColor": "#FFFFFF", "edgeWidth": 0.01 },
+    { "id": "cb", "primitive": "chest-band", "color": "#0E1C38", "y": 0.36, "height": 0.07, "curve": 0 } ] },
+  { "name": "h7-diagonal-arc-split-stars", "base": "#1E7B3A", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "cs", "primitive": "color-split", "color": "#FFFFFF", "solidEdge": "bottom", "y": 0.55, "edgeShape": "arc", "curve": 0.08, "angle": -14, "colors": ["#1E7B3A", "#FFFFFF"], "edgeWidth": 0.02 },
+    { "id": "s1", "primitive": "symbol-row", "symbol": "star", "color": "#1E7B3A", "secondaryColor": "#111111", "count": 2, "width": 0.3, "y": 0.78, "xStart": 0.3, "xEnd": 0.7 } ] }
+]

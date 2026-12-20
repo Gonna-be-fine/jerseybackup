@@ -162,6 +162,8 @@ export const GraphicSpecSchema = z.object({
     .describe('halftone motif shape (default circle; hexagon = honeycomb dots; star / triangle / cross = small repeated motifs; checker = touching squares on alternate cells, a checkerboard that breaks up away from solidEdge).'),
   minDotScale: z.number().min(0.05).max(1).optional()
     .describe('halftone size of the smallest dots relative to the largest (default 0.15; 1 = uniform repeat).'),
+  boundaryCurve: z.number().min(-0.3).max(0.3).optional()
+    .describe('halftone with solidEdge top: bend the far boundary like a shoulder-yoke arc edge (same meaning as the yoke curve: >0 the middle reaches lower, <0 the body arches up in the middle). extent is the deepest point. Used to keep a texture inside a curved yoke.'),
   edgeWidth: z.number().min(0.004).max(0.05).optional()
     .describe('side-panel: thickness of the inner edge piping in secondaryColor (default 0.012). color-split: thickness of each edge stripe (default 0.014).'),
   panelShape: z.enum(['straight', 'bow', 'flare', 'crescent', 'hourglass']).optional()
@@ -189,6 +191,10 @@ export const GraphicSpecSchema = z.object({
     .describe('side-panel: ornaments per side (default: as many as fit).'),
   ornamentSize: z.number().min(0.2).max(0.95).optional()
     .describe('side-panel: ornament diameter relative to the panel width (default 0.6).'),
+  bandCount: z.number().int().min(2).max(48).optional()
+    .describe('side-panel: split the panel into this many stacked bars whose fills cycle through colors in order (barber / regimental bars, e.g. red-yellow-navy repeating down the seam) instead of blending them. colors defaults to [color, secondaryColor].'),
+  bandAngle: z.number().min(-45).max(45).optional()
+    .describe('side-panel with bandCount: slant of the bars in degrees (0 = horizontal, positive = the inner end sits lower; the right side is mirrored).'),
   // stripe-fade / wave-lines / scale-pattern / sunburst / ornament-band
   orientation: z.enum(['across', 'along']).optional()
     .describe('stripe-fade: across (default) = lines parallel to solidEdge that get thinner away from it (horizontal fade stripes when solidEdge is bottom); along = lines running away from solidEdge that taper to a point (speed lines).'),
@@ -680,6 +686,13 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
   // Optional piping along the inner edge (e.g. white panel with a red edge).
   const edgeLines = spec.accentLines ?? (spec.secondaryColor ? 1 : 0);
   const edgeThickness = spec.edgeWidth ?? 0.012;
+  // Banded panel: stacked bars cycling through the colors (no blending, no piping by default).
+  const bandColors = spec.bandCount
+    ? (spec.colors && spec.colors.length >= 2 ? spec.colors : [spec.color, spec.secondaryColor || '#FFFFFF'])
+    : undefined;
+  const bandFill = (k: number) => bandColors![k % bandColors!.length];
+  // Inner end of a bar drops by tan(angle) * panel width (region units, y is a fraction of height).
+  const bandTilt = (y: number) => (spec.bandAngle ? Math.tan((spec.bandAngle * Math.PI) / 180) * widthAt(y) * (shape.width / shape.height) : 0);
 
   const innerEdge = (side: 'left' | 'right', extra: number): Point[] => {
     const sign = side === 'left' ? 1 : -1;
@@ -705,7 +718,26 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
       outer.push({ x: (side === 'left' ? e.left : e.right) - sign * 0.05, y });
     }
     const panels: GraphicPolygon[] = [];
-    if (spec.colors && spec.colors.length >= 2) {
+    if (bandColors) {
+      const top = Math.min(y0, innerStartY);
+      const n = spec.bandCount!;
+      // One extra bar above and below so slanted bars still reach the armhole and the hem (the region clip trims them).
+      const pitch = (1.02 - top) / n;
+      for (let k = -1; k <= n; k += 1) {
+        const ya = top + pitch * k;
+        const yb = ya + pitch + 0.001;
+        const at = (y: number) => {
+          const e = seamAt(Math.max(top, Math.min(1.02, y)));
+          const seam = side === 'left' ? e.left : e.right;
+          const iy = Math.max(top, Math.min(1.02, y + bandTilt(y)));
+          const ie = seamAt(Math.max(iy, innerStartY));
+          return { o: { x: seam - sign * 0.05, y }, i: { x: (side === 'left' ? ie.left : ie.right) + sign * widthAt(Math.max(iy, innerStartY)), y: y + bandTilt(y) } };
+        };
+        const a = at(ya);
+        const b = at(yb);
+        panels.push({ points: [a.o, b.o, b.i, a.i], fill: bandFill(k + 1), role: `${side}-panel-band` });
+      }
+    } else if (spec.colors && spec.colors.length >= 2) {
       // Multi-color panel: stacked slices blending the colors top -> hem.
       const slices = 18;
       const top = Math.min(y0, innerStartY);
@@ -757,7 +789,7 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
     };
     const top = Math.min(y0, innerStartY);
     const multi = Boolean(spec.colors && spec.colors.length >= 2);
-    const slices = multi ? 18 : 8;
+    const slices = bandColors ? spec.bandCount! : multi ? 18 : 8;
     const breaks = [...profile.map((p) => innerStartY + p.t * span), ...ys];
     const innerLine = (ya: number, yb: number, extra: number): Point[] =>
       [ya, ...breaks.filter((y) => y > ya + 1e-6 && y < yb - 1e-6).sort((a, b) => a - b), yb].map((y) => ({ x: innerX(y, extra), y }));
@@ -767,7 +799,7 @@ function buildSidePanels(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[
       const yb = top + ((1.02 - top) * (k + 1)) / slices + 0.002;
       out.push({
         points: [{ x: seamX(ya) - sign * 0.05, y: ya }, { x: seamX(yb) - sign * 0.05, y: yb }, ...innerLine(ya, yb, 0).reverse()],
-        fill: multi ? blendStops(spec.colors!, (k + 0.5) / slices) : spec.color,
+        fill: bandColors ? bandFill(k) : multi ? blendStops(spec.colors!, (k + 0.5) / slices) : spec.color,
         role: `${side}-panel`,
       });
     }
@@ -1182,6 +1214,14 @@ function buildHalftone(spec: GraphicSpec, shape: RegionShape): GraphicPolygon[] 
       const centre = add(add(origin, mul(axis, rowStep * (r + 0.5))), mul(perp, offset));
       if (spec.yStart !== undefined && centre.y < spec.yStart * shape.height) continue;
       if (spec.yEnd !== undefined && centre.y > spec.yEnd * shape.height) continue;
+      if (spec.boundaryCurve !== undefined && spec.solidEdge === 'top') {
+        // Same edge formula as buildShoulderYoke: depth + curve * (1 - t^2), t = -1..1 across the panel.
+        const tx = (centre.x / shape.width - 0.5) / 0.55;
+        const c = spec.boundaryCurve;
+        const limit = ((spec.extent ?? 0.45) - Math.max(0, c) + c * (1 - tx * tx)) * shape.height;
+        // The whole motif stays inside the curved edge, not just its centre.
+        if (centre.y + diameter * 0.45 > limit) continue;
+      }
       const half = (diameter * scale) / 2;
       let points: V[];
       if (dotShape === 'star' || dotShape === 'triangle') {

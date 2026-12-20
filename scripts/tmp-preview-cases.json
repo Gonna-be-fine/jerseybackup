@@ -1,0 +1,29 @@
+[
+  { "name": "a-stripe-fade-across", "base": "#1b2040", "regions": ["FRONT_BODY", "BACK_BODY"], "specs": [
+    { "id": "sf", "primitive": "stripe-fade", "color": "#2f6fe0", "solidEdge": "bottom", "extent": 0.55, "count": 14, "minDotScale": 0.12 } ] },
+  { "name": "b-stripe-fade-along", "base": "#e8601c", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "sa", "primitive": "stripe-fade", "color": "#b8400a", "orientation": "along", "solidEdge": "bottom", "extent": 0.8, "count": 12, "width": 0.012 } ] },
+  { "name": "c-wave-lines", "base": "#4a0f14", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "wl", "primitive": "wave-lines", "color": "#8a1c22", "solidEdge": "bottom", "extent": 0.75, "count": 26, "frequency": 3, "amplitude": 0.03, "width": 0.008 } ] },
+  { "name": "d-contour", "base": "#e8601c", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "ct", "primitive": "wave-lines", "lineStyle": "contour", "color": "#c94d10", "solidEdge": "bottom", "extent": 0.5, "count": 14, "frequency": 1.5, "amplitude": 0.05, "width": 0.006 } ] },
+  { "name": "e-scale", "base": "#2b1f4a", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "sc", "primitive": "scale-pattern", "color": "#3b2d63", "secondaryColor": "#2b1f4a", "columns": 9, "count": 3 } ] },
+  { "name": "f-scale-bottom", "base": "#16b5b0", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "sc2", "primitive": "scale-pattern", "color": "#f26b1d", "secondaryColor": "#ffb070", "solidEdge": "bottom", "extent": 0.35, "columns": 7, "count": 3 } ] },
+  { "name": "g-sunburst", "base": "#f2c230", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "sb", "primitive": "sunburst", "color": "#ffffff", "sides": "both", "count": 10, "length": 0.45, "width": 0.45 } ] },
+  { "name": "h-ornament-sides", "base": "#1e5b3a", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "ob", "primitive": "ornament-band", "color": "#c9a45a", "motif": "diamond-chain", "secondaryColor": "#1e5b3a", "width": 0.08 } ] },
+  { "name": "i-ornament-rows", "base": "#c89a72", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "orw", "primitive": "ornament-band", "layout": "rows", "color": "#7a4a2a", "colors": ["#7a4a2a", "#3a2416"], "motif": "stepped", "height": 0.05 } ] },
+  { "name": "j-ornament-motifs", "base": "#222222", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "o1", "primitive": "ornament-band", "color": "#e0b040", "motif": "zigzag", "sides": "left", "width": 0.09 },
+    { "id": "o2", "primitive": "ornament-band", "color": "#e04040", "motif": "greek-key", "sides": "right", "width": 0.09 },
+    { "id": "o3", "primitive": "ornament-band", "color": "#40a0e0", "motif": "triangles", "layout": "rows", "extent": 0.15, "height": 0.05 } ] },
+  { "name": "k-halftone-new", "base": "#f5e400", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "ck", "primitive": "halftone", "dotShape": "checker", "color": "#111111", "solidEdge": "left", "sides": "both", "extent": 0.3, "columns": 18, "minDotScale": 0.3 } ] },
+  { "name": "l-halftone-stars-dissolve", "base": "#14306e", "regions": ["FRONT_BODY"], "specs": [
+    { "id": "st", "primitive": "halftone", "dotShape": "star", "color": "#ffffff", "solidEdge": "top", "extent": 0.35, "columns": 12, "minDotScale": 0.6 },
+    { "id": "px", "primitive": "halftone", "dotShape": "square", "color": "#ffffff", "solidEdge": "left", "sides": "both", "extent": 0.25, "columns": 20, "minDotScale": 0.5, "sizeJitter": 0.5 } ] }
+]

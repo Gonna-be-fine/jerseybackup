@@ -8,6 +8,9 @@
 		},
 		{
 			"path": "../aijersey_admin"
+		},
+		{
+			"path": "../../jersey_demo/webgl-clothing-customizer-new"
 		}
 	],
 	"settings": {}

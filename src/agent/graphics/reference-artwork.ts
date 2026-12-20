@@ -91,10 +91,11 @@ export function buildExtractPrompt(input: { description?: string; baseColor?: st
   return [
     GARMENT_PRINT_PROMPT,
     descriptionPrompt(input.description || '').trim(),
-    'Blurry smudged areas are places where the collar, trims, side panels, lettering or background were removed: continue the pattern through them.',
+    'Blurry smudged areas are places where the collar, trims, side panels or background were removed: continue the pattern through them, never leave them as flat empty areas.',
     input.occluded ? 'The bottom of the panel was hidden in the photo: continue the print down to the bottom edge.' : '',
     input.baseColor ? `Background and dominant color: ${input.baseColor}, covering most of the canvas.` : '',
     motif.length ? `The motifs use only ${motif.join(', ')}. Do not use any other color, and never make ${motif[0]} the background.` : '',
+    "Keep the photo's colors, brightness and contrast: a dark tone-on-tone print stays dark and tone-on-tone, and highlight colors cover no more of the canvas than in the photo.",
     'The result must look like a clean vector-style print file: flat solid colors with crisp edges, no photographic shading, no fabric folds, no highlights, no gradients that come from lighting.',
     'Remove every letter, word, number and logo (team name, player name, numbers, brand marks) and continue the pattern where they were.',
   ].filter(Boolean).join(' ');
@@ -287,10 +288,14 @@ const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band'
  * every structural graphic that is redrawn as a vector on top (side panels,
  * stripes, slash marks...), so the image never contains a second copy of them.
  */
-export function inpaintMaskBoxes(view: Record<string, any> | undefined): NormalizedBox[] {
+export function inpaintMaskBoxes(view: Record<string, any> | undefined, options: { includeText?: boolean } = {}): NormalizedBox[] {
   if (!view) return [];
   const garment = toBox(view.garmentBox);
-  const text = (Array.isArray(view.textBoxes) ? view.textBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
+  // Extraction leaves lettering to the image model: a big smoothed box
+  // around a name + number came back as a flat block.
+  const text = options.includeText === false
+    ? []
+    : (Array.isArray(view.textBoxes) ? view.textBoxes : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
   const occluders = (Array.isArray(view.occluders) ? view.occluders : []).map((b: unknown) => toBox(b)).filter(Boolean) as NormalizedBox[];
   // Side panels are masked by their measured width; a box drawn around a
   // left+right pair (or the whole body) would mask everything, so skip it.

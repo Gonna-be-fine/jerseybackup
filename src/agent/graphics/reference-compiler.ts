@@ -203,6 +203,12 @@ const num = (value: unknown, min: number, max: number) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
 };
 
+/** A side panel described as stacked bars cycling colors (barber / regimental), not a fade. */
+export function looksBanded(element: AnyRecord): boolean {
+  const text = `${element?.description || ''}`.toLowerCase();
+  return /(alternat|barber|regimental|candy|stacked (color |colou?red )?(bars|stripes|blocks|chevron)|repeating (bars|stripes)|交替|间隔|循环)/.test(text);
+}
+
 /** Repeated small motifs that the vision model sometimes labels custom-shape. */
 function looksLikeRepeatedMotif(element: AnyRecord): string | null {
   const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
@@ -278,6 +284,14 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       const panelColors = hexList(hints.colors, 5);
       raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, curvedFlank ? SIDE_PANEL_WIDTH.narrow : SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
       if (panelColors.length >= 2) raw.colors = panelColors;
+      // Stacked bars cycling colors (barber / regimental) instead of one color fading into the next.
+      const bandHint = num(hints.bands ?? hints.bandCount, 2, 48);
+      const bandWords = looksBanded(element);
+      if (panelColors.length >= 2 && (bandHint !== undefined || bandWords)) {
+        raw.bandCount = Math.round(bandHint ?? 18);
+        const tilt = num(hints.bandAngle, -45, 45) ?? (/(slant|diagonal|angled|斜)/.test(text) ? 15 : undefined);
+        if (tilt) raw.bandAngle = tilt;
+      }
       const shapeHint = String(hints.shape || hints.panelShape || '').toLowerCase();
       const panelShape = ['straight', 'bow', 'flare', 'crescent', 'hourglass'].includes(shapeHint)
         ? shapeHint
@@ -310,7 +324,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
           : /(chevron|arrow|箭头)/.test(text) && inColumn ? 'chevron'
           : /(dash|ladder|bar|短横|横条)/.test(text) && inColumn ? 'bar'
           : /(dot|circle|圆点)/.test(text) && inColumn ? 'circle' : undefined;
-      if (ornament) {
+      if (ornament && !raw.bandCount) {
         raw.ornament = ornament;
         const ornamentColor = normalizeHexColor(hints.ornamentColor);
         if (ornamentColor) raw.ornamentColor = ornamentColor;
@@ -389,7 +403,16 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       }
       // Default to a shallow yoke: a full block down to the armpit is rare and
       // covers most of the print when it is wrong.
-      raw.depth = pick(YOKE_DEPTH, hints.depth, YOKE_DEPTH['upper-chest']);
+      // A number (measured from the photo) is used as is; words map to the usual depths.
+      raw.depth = num(hints.depth, 0.05, 0.7) ?? pick(YOKE_DEPTH, hints.depth, YOKE_DEPTH['upper-chest']);
+      // Arc direction: the builder sags the middle by default (U); "up" = the body arches up into the yoke (∩).
+      if (raw.edgeShape === 'arc' || raw.edgeShape === 'v') {
+        const curve = num(hints.curve, -0.3, 0.3);
+        const up = String(hints.bulge || '').toLowerCase() === 'up'
+          || /(arch(ed|es|ing)? up|bulg\w* up|inverted (u|arc)|拱起|上拱|向上拱)/.test(text);
+        if (curve !== undefined) raw.curve = curve;
+        else if (up) raw.curve = -0.07;
+      }
       break;
     }
     case 'gradient-fade': {
@@ -463,15 +486,22 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
     case 'symbol-row': {
       const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
       const spread = ROW_SPREAD[String(hints.spread || '').toLowerCase()];
+      const width = pick(SYMBOL_SIZE, hints.size, SYMBOL_SIZE.small);
+      // The element box is a measurement (where the outer symbols sit); spread / position are coarse
+      // words. The box wins: stars flanking a number must not be pushed out to the side seams.
+      const half = Math.min(0.2, width / 2);
+      const boxRow = rel && rel.x1 - rel.x0 >= 0.05
+        ? { xStart: Math.min(0.5, rel.x0 + half), xEnd: Math.max(0.5, rel.x1 - half) }
+        : undefined;
       raw = {
         ...base,
         primitive: 'symbol-row',
         symbol: symbolFrom(hints.symbol, desc),
         count: num(hints.count, 1, 16) ?? 5,
-        width: pick(SYMBOL_SIZE, hints.size, SYMBOL_SIZE.small),
-        y: num(hints.y, 0.05, 0.95) ?? ROW_Y[String(hints.position || '').toLowerCase()] ?? (rel ? (rel.y0 + rel.y1) / 2 : ROW_Y.chest),
-        xStart: spread ? spread[0] : rel ? Math.min(0.45, rel.x0 + 0.03) : ROW_SPREAD.medium[0],
-        xEnd: spread ? spread[1] : rel ? Math.max(0.55, rel.x1 - 0.03) : ROW_SPREAD.medium[1],
+        width,
+        y: num(hints.y, 0.05, 0.95) ?? (rel ? Math.min(0.95, Math.max(0.05, (rel.y0 + rel.y1) / 2)) : ROW_Y[String(hints.position || '').toLowerCase()] ?? ROW_Y.chest),
+        xStart: boxRow ? boxRow.xStart : spread ? spread[0] : ROW_SPREAD.medium[0],
+        xEnd: boxRow ? boxRow.xEnd : spread ? spread[1] : ROW_SPREAD.medium[1],
       };
       const symbolColors = hexList(hints.colors);
       if (symbolColors.length >= 2) raw.colors = symbolColors;
@@ -696,6 +726,10 @@ export function compileTextureElement(element: AnyRecord, id: string, regionId: 
 function sameMotif(a: GraphicSpec, b: GraphicSpec) {
   // A two-sided panel on one view and a one-sided panel on the other are different graphics.
   if (a.sides !== undefined && b.sides !== undefined && (a.sides === 'both') !== (b.sides === 'both')) return false;
+  // Textures held inside a yoke follow that view's yoke edge: different edges -> separate graphics.
+  if (a.boundaryCurve !== undefined || b.boundaryCurve !== undefined || a.zIndex !== b.zIndex) {
+    if ((a.boundaryCurve ?? 0) !== (b.boundaryCurve ?? 0) || Math.abs((a.extent ?? 0) - (b.extent ?? 0)) > 0.02) return false;
+  }
   return a.primitive === b.primitive && a.color === b.color;
 }
 
@@ -770,6 +804,25 @@ export function normalizeSideElements(elements: AnyRecord[], view: AnyRecord): A
   return out;
 }
 
+/** Share of `inner`'s area that lies inside `outer`. */
+function insideRatio(inner: { x: number; y: number; width: number; height: number }, outer: { x: number; y: number; width: number; height: number }): number {
+  const w = Math.max(0, Math.min(inner.x + inner.width, outer.x + outer.width) - Math.max(inner.x, outer.x));
+  const h = Math.max(0, Math.min(inner.y + inner.height, outer.y + outer.height) - Math.max(inner.y, outer.y));
+  return (w * h) / Math.max(1e-6, inner.width * inner.height);
+}
+
+/**
+ * Whether a texture element is printed inside the shoulder yoke. The boxes decide when both are
+ * known (the description wording varies by model: "upper chest panel", "on the yoke"...); without
+ * boxes the description, and finally a top-anchored texture ending near the yoke's lower edge.
+ */
+function textureInYoke(element: AnyRecord, spec: GraphicSpec, yokeBox: ReturnType<typeof toBox>, yokeDepth: number): boolean {
+  const box = toBox(element?.bbox ?? element?.hints?.bbox);
+  if (box && yokeBox) return insideRatio(box, yokeBox) >= 0.6;
+  if (/(yoke|shoulder|肩)/i.test(String(element?.description || ''))) return true;
+  return !box && spec.solidEdge === 'top' && (spec.extent ?? 1) <= yokeDepth + 0.12;
+}
+
 export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference {
   const front: AnyRecord = analysis?.front || {};
   const backVisible = analysis?.backVisible !== false && Array.isArray(analysis?.back?.elements);
@@ -804,15 +857,44 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
         hints: element?.hints && typeof element.hints === 'object' ? element.hints : undefined,
       });
     });
-    // A dot / tile texture described as sitting ON the shoulder yoke stays inside it.
-    const yoke = specs.find((s) => s.primitive === 'shoulder-yoke');
+    // The vision prompt tells the model to put a whole-panel print ONLY in
+    // the dedicated `artwork` field, never duplicated into `elements` (shorts
+    // already read `artwork` directly in compileShortsReference; the jersey
+    // side only scanned `elements`, so a model that correctly obeys the
+    // instruction left nothing here for planReferenceArtwork to find and the
+    // print was silently dropped). Add it from `artwork` when the model did
+    // not also list it as a complex-artwork element (avoid a duplicate job).
+    const art = (view.artwork && typeof view.artwork === 'object' ? view.artwork : undefined) as AnyRecord | undefined;
+    if (art?.present === true && !unresolved.some((u) => u.side === side && u.type === 'complex-artwork')) {
+      unresolved.push({
+        side,
+        type: 'complex-artwork',
+        color: normalizeHexColor(Array.isArray(art.colors) ? art.colors[0] : art.color),
+        description: String(art.description || 'printed artwork'),
+        hints: {
+          printKind: art.printKind,
+          colors: art.colors,
+          bbox: art.bbox,
+          wholePrint: true,
+        },
+      });
+    }
+    // A dot / tile texture sitting ON the shoulder yoke stays inside it and above it.
+    const specOf = (index: number) => specs.find((s) => s.id === `ref-${side}-${index + 1}`);
+    const yokeIndex = elements.findIndex((_, index) => specOf(index)?.primitive === 'shoulder-yoke');
+    const yoke = yokeIndex >= 0 ? specOf(yokeIndex) : undefined;
     if (yoke) {
+      const yokeBox = toBox(elements[yokeIndex]?.bbox ?? elements[yokeIndex]?.hints?.bbox);
       elements.forEach((element, index) => {
-        const spec = specs.find((s) => s.id === `ref-${side}-${index + 1}`);
+        const spec = specOf(index);
         if (!spec || !['halftone', 'geometric-mosaic'].includes(spec.primitive)) return;
-        if (!/(yoke|shoulder|肩)/i.test(String(element?.description || ''))) return;
+        if (!textureInYoke(element, spec, yokeBox, yoke.depth ?? 0.22)) return;
         spec.solidEdge = 'top';
-        spec.extent = Math.min(1, (yoke.depth ?? 0.22) + 0.03);
+        // Follow a curved (arc) yoke edge so the texture neither leaves the yoke nor stops short of it.
+        const arc = yoke.edgeShape === undefined || yoke.edgeShape === 'arc' ? (yoke.curve ?? 0.08) : 0;
+        // A curved boundary keeps whole motifs inside the edge; a flat one keeps the old small overlap.
+        spec.extent = Math.min(1, (yoke.depth ?? 0.22) + (arc ? 0.01 : 0.03) + Math.max(0, arc));
+        if (arc) spec.boundaryCurve = arc;
         spec.zIndex = 3;
         spec.sides = undefined;
       });

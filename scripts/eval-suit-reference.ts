@@ -79,7 +79,7 @@ const matrixAttr = (m: { a: number; b: number; c: number; d: number; e: number; 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /** Render a V2 piece document (base colors + overlays, clipped to their regions). */
-async function renderDocument(doc: any): Promise<string> {
+export async function renderDocument(doc: any): Promise<string> {
   const ctx = await boundary.getBoundary(doc.template.productType);
   const regions = new Map(ctx.garmentRegions.map((r) => [r.id, r]));
   const vb = ctx.viewBox;
@@ -216,4 +216,4 @@ async function main() {
   console.log(`done: ${summary.filter((s) => !s.error).length}/${summary.length} ok -> ${path.join(outRoot, 'summary.json')}`);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

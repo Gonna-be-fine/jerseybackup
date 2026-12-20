@@ -183,7 +183,8 @@ describe('reference compiler: samples/1216 element types', () => {
       { type: 'halftone', color: '#FFFFFF', description: 'white star pattern on the shoulder yoke', hints: { motif: 'star', coverage: 'full' } },
     ] } }).graphics;
     expect(inYoke[1]).toMatchObject({ primitive: 'halftone', dotShape: 'star', solidEdge: 'top', zIndex: 3 });
-    expect(inYoke[1].extent).toBeCloseTo(0.25, 3);
+    expect(inYoke[1].extent).toBeCloseTo(0.31, 3); // depth 0.22 + 0.01 + default arc sag 0.08
+    expect(inYoke[1].boundaryCurve).toBeCloseTo(0.08, 3);
     const gs = compile([
       { type: 'custom-shape', color: '#FFFFFF', description: 'white radial rays fanning from the lower right corner' },
       { type: 'custom-shape', color: '#3B2D63', description: 'seigaiha fish scale pattern all over' },

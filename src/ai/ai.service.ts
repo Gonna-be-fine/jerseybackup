@@ -36,7 +36,7 @@ import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.servi
 import type { GraphicSpec } from '../agent/graphics/garment-graphics';
 import { prepareExtractInput, prepareInpaintInputs } from '../agent/graphics/reference-prep';
 import { GarmentSetService } from '../agent/garment-set/garment-set.service';
-import { repairJsonBrackets } from '../common/json-repair';
+import { repairJsonBrackets, repairJsonUnquotedKeys } from '../common/json-repair';
 import { buildShortsRealizationPrompt, compileShortsReference, inheritJerseyGraphics, reuseJerseyArtwork } from '../agent/garment-set/shorts-reference';
 import { compileJerseyLettering, compileShortsLettering, describeTextCalls, readLettering } from '../agent/graphics/reference-lettering';
 import { toClientError } from './ai-client-error';
@@ -769,7 +769,7 @@ export class AiService {
       'artwork (one per side, REQUIRED): decide whether that side contains ARTWORK, i.e. something that cannot be drawn with the geometric types above: an illustration, mascot or animal, a photographic or painted texture, camouflage, marble, floral / damask / paisley / baroque ornament, brush strokes, grunge or another free-form composition. Gradients, dots/halftone, stripes and pinstripes, horizontal fade stripes, wavy / contour lines, fish-scale waves, straight radial rays, faint tone-on-tone lines, diamonds/triangles/tiles, panels, bands, sashes and chevrons, two-tone body splits (even with wavy, zigzag, torn or spiky/streak edges), sawtooth teeth, rows of stars and GEOMETRIC tribal / aztec borders made of repeated diamonds, zigzags, triangles or steps (ornament-band) are NOT artwork: always list them as elements with the closest type, even if the match is imperfect. Exception, these ARE artwork: curvy or figurative ethnic / folk ornament (batik, paisley, floral or animal motifs, songket brocade), camouflage-like fields of irregular multi-colored shards, brush / claw / grunge textures, and dots or tiles that appear only INSIDE other shapes.',
       'artwork = {"present": false} when there is none; otherwise {"present": true, "description": "what it looks like and where it sits on the panel", "printKind": "repeat"|"placement", "colors": [hex], "bbox": [x0,y0,x1,y1] (0-1 of the WHOLE image, around the artwork on this side)}. Never list artwork as an element (do not use complex-artwork in elements). Logos, crests, lettering and numbers are never artwork.',
       'Give a bbox [x0,y0,x1,y1] (0-1 of the WHOLE image) and a "color" hex for EVERY element.',
-      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem, center-hem (viewer perspective), width narrow|medium|wide, curve none|slight|medium|strong (how much the band bends between from and to), bulge down|up (down = the arc sags toward the hem, up = it bulges toward the shoulders), accentLines 0|1|2 (thin lines following the band); pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, edge straight|wave|zigzag|flame|brush (profile of the INNER edge of the panel: zigzag = sawtooth teeth, flame = flame tongues / spikes shooting into the body, brush = ragged paint-brush or torn strokes), amplitude small|medium|large (how far those teeth / flames reach into the body), count (number of teeth / flames per side), shape straight|bow|flare|crescent|hourglass (inner edge: bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist; a curved stripe or swoosh running down the flank is a narrow side-panel with that shape), pipingCount 0|1|2 (thin lines following the inner edge), colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar|chevron|slash (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder, chevron = stacked V arrows, slash = diagonal hatching bars), ornamentColor (hex), ornamentCount (per side); side-stripes -> count (lines per side), thickness thin|medium|thick, colors (hex list from the seam inward), sides left|right|both, startAt armpit|chest|waist; geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched, count (stacked stripes, 1-5), colors (one hex per stripe, top to bottom), edge straight|wave|zigzag|torn; color-split -> solidColorSide top|bottom|left|right (the side of the dividing edge where THIS element color sits), position (0-1 of the body height for top/bottom, of the width for left/right: where the dividing edge sits), edge straight|angled|arc|v|wave|zigzag|torn|spikes, angle (degrees, for angled; positive rises to the right), amplitude small|medium|large (how deep the waves/teeth/bulge are), count (waves across, zigzag teeth or spikes), spikeLength short|medium|long, stripeColors (hex list of thin stripes running along the dividing edge, from the edge outward, if any); hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v|wave|zigzag|torn, depth shoulder|upper-chest|chest|armpit (where its lower edge sits); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt|triangle|chevron|diamond|slash|circle, count (per side), size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined), colors (hex list when the symbols alternate colors); symbol-row -> symbol star|diamond|circle|chevron|triangle|slash|bolt, count, size small|medium|large, position upper-chest|chest|mid|lower, spread narrow|medium|wide, colors, outlineColor; slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
+      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem, center-hem (viewer perspective), width narrow|medium|wide, curve none|slight|medium|strong (how much the band bends between from and to), bulge down|up (down = the arc sags toward the hem, up = it bulges toward the shoulders), accentLines 0|1|2 (thin lines following the band); pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, edge straight|wave|zigzag|flame|brush (profile of the INNER edge of the panel: zigzag = sawtooth teeth, flame = flame tongues / spikes shooting into the body, brush = ragged paint-brush or torn strokes), amplitude small|medium|large (how far those teeth / flames reach into the body), count (number of teeth / flames per side), shape straight|bow|flare|crescent|hourglass (inner edge: bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist; a curved stripe or swoosh running down the flank is a narrow side-panel with that shape), pipingCount 0|1|2 (thin lines following the inner edge), colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color; for a banded panel the repeating bar colors in order), bands (only when the panel is made of many short color bars stacked down the seam that repeat, e.g. red / yellow / navy barber bars: count every single bar down ONE side from armpit to hem, each color stripe counts as one bar, usually 15-40; such a column is a side-panel with bands, NOT side-symbols, side-stripes or a gradient), bandAngle (slant of those bars in degrees, 0 = horizontal), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar|chevron|slash (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder, chevron = stacked V arrows, slash = diagonal hatching bars), ornamentColor (hex), ornamentCount (per side); side-stripes -> count (lines per side), thickness thin|medium|thick, colors (hex list from the seam inward), sides left|right|both, startAt armpit|chest|waist; geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched, count (stacked stripes, 1-5), colors (one hex per stripe, top to bottom), edge straight|wave|zigzag|torn; color-split -> solidColorSide top|bottom|left|right (the side of the dividing edge where THIS element color sits), position (0-1 of the body height for top/bottom, of the width for left/right: where the dividing edge sits), edge straight|angled|arc|v|wave|zigzag|torn|spikes, angle (degrees, for angled; positive rises to the right), amplitude small|medium|large (how deep the waves/teeth/bulge are), count (waves across, zigzag teeth or spikes), spikeLength short|medium|long, stripeColors (hex list of thin stripes running along the dividing edge, from the edge outward, if any); hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v|wave|zigzag|torn, depth shoulder|upper-chest|chest|armpit (where its lower edge sits), bulge down|up (arc / v only: down = the lower edge sags toward the hem in the middle like a U; up = the body color arches UP into the yoke in the middle like an inverted U, so the yoke is shallower at the centre than at the sides); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt|triangle|chevron|diamond|slash|circle, count (per side), size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined), colors (hex list when the symbols alternate colors); symbol-row -> symbol star|diamond|circle|chevron|triangle|slash|bolt, count, size small|medium|large, position upper-chest|chest|mid|lower, spread narrow|medium|wide, colors, outlineColor; slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
       'halftone -> motif circle|diamond|square|hexagon|star|cross|checker, largestAt top|bottom|left|right|sides (where the motifs are BIGGEST; sides = along both side seams, shrinking toward the centre; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest), dissolve none|some|strong (motifs randomly missing / scattered pixels).',
       'stripe-fade -> orientation across|along (across = lines parallel to the hem or shoulders, along = speed lines running away from one edge), solidEdge top|bottom|left|right (where the lines are thickest / start), sizeChange shrinking|uniform (shrinking = lines get thinner away from solidEdge), coverage full|most|half|partial, count (lines), thickness thin|medium|thick (the thickest line), colors (when the lines alternate colors); wave-lines -> style wave|contour|zigzag, solidEdge top|bottom|left|right|none (edge where the lines are strongest; none = even all-over), coverage, count (lines), waves (crests across the body, 1-8), amplitude small|medium|large, thickness thin|medium|thick, colors; scale-pattern -> solidEdge top|bottom|none (edge the scales rise from; none = all-over), coverage, size large|medium|small (about 6 / 8 / 11 scales across), rings (2-4 concentric rings per scale), gapColor (hex between the rings); sunburst -> origin center-hem|left-hem|right-hem|both-corners|center-neck, count (rays per fan), rayWidth thin|medium|wide, length short|medium|long, colors; ornament-band -> layout side-bands|rows, motif diamond-chain|zigzag|triangles|stepped|greek-key|arrows, width narrow|medium|wide (side bands), rowHeight small|medium|large (rows), solidEdge top|bottom (rows: where they start), coverage (rows), sides left|right|both, startAt armpit|chest|waist, backgroundColor (hex of the band background, if the border has its own background), colors (motif colors).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
@@ -1064,13 +1064,15 @@ export class AiService {
           const letterColors = Array.from(new Set(readLettering((visualAnalysis as Record<string, any>)?.[job.side])
             .flatMap((l) => [l.fill, l.stroke].filter((c): c is string => Boolean(c)))));
           if (strategy === 'extract') {
-            // The model redraws the whole canvas, so lettering is smoothed by
-            // its whole box: letter-colored pixels alone left ghost letters
-            // (gradient fills, outlines) for the model to copy.
-            const ex = await prepareExtractInput(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes });
+            // The model redraws the whole canvas and removes the lettering
+            // itself: only background, trims, vector side panels and objects
+            // lying on the jersey are smoothed away (a smoothed name + number
+            // box came back as a flat block on small models).
+            const extractBoxes = inpaintMaskBoxes((visualAnalysis as Record<string, any>)?.[job.side], { includeText: false });
+            const ex = await prepareExtractInput(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes: extractBoxes });
             const inputUrl = await this.persistConceptImage(ex.imageDataUrl, 'panel-overlays').catch(() => undefined);
             extracted.set(job.id, { ...ex, inputUrl });
-            this.logger.log(`[AI Design][${traceId}] extract input ${job.id}: ${ex.width}x${ex.height}, smoothed ${(ex.fabricMaskedRatio * 100).toFixed(0)}% of the fabric, ${sidePanels.length} side panel(s), ${textBoxes.length} masked box(es)`);
+            this.logger.log(`[AI Design][${traceId}] extract input ${job.id}: ${ex.width}x${ex.height}, smoothed ${(ex.fabricMaskedRatio * 100).toFixed(0)}% of the fabric, ${sidePanels.length} side panel(s), ${extractBoxes.length} masked box(es), lettering left to the model`);
             continue;
           }
           const inputs = await prepareInpaintInputs(referenceBuffer, { crop: job.crop, outline, visibleFraction: job.visibleFraction, sidePanels, textBoxes, letterColors });
@@ -2507,12 +2509,14 @@ export class AiService {
     const jerseyPrompt = [
       '# Role',
       'You are a senior sportswear designer editing a ' + graphicsProfile.garmentLabel + ' design document through tools. All changes happen via tool calls. Your final reply is only a concise Chinese explanation of the design: never output JSON, SVG or path data.',
+      'Critical: your final reply may only describe colors, graphics, trims and layers that you have ALREADY created in this conversation via a successful tool call (set_region_color, add_graphic, add_text, add_decal, add_pattern, add_panel_overlay, generate_panel_overlay). A plan is not a result. If you decide on an element, call its tool before writing about it — never describe something you intended to do, or still mean to do, as if it were already on the garment. Whenever a sentence names a graphic you built with add_graphic, tag it with the exact primitive in English parentheses right after, e.g. "黑色斜带 (sash)", "肩部拼块 (shoulder-yoke)" — only ever tag a primitive you actually called add_graphic with; this is checked automatically.',
       '',
       '# Workflow',
       '1. Call get_design_state and get_jersey_boundary to inspect the real template.',
       '2. Call set_visual_design_system ONCE before any other mutation: style direction, a purposeful palette with roles, 1-3 motifs (each with a front and back expression), front/back relationship and typography direction. It is the source of truth for every later layer; update it only if the direction materially changes.',
       '3. Build the garment: base colors -> 1-2 bold add_graphic elements (with counterpart for front/back continuity) -> repeat textures only if they add value -> typography -> at most one crest.',
       '4. Call check_design_rules, fix every ERROR and every WARNING that is not a deliberate choice, then finish.',
+      '5. Before sending your final reply, re-read every sentence you are about to write: for each color, band, panel, trim or motif it names, confirm you can point to the exact tool call that created it earlier in this conversation. Delete any sentence describing something you have not actually executed yet — call the tool for it first, or drop it from the explanation.',
       '',
       '# Design principles',
       '- Palette: follow the customer brief exactly when it names colors; otherwise choose a palette that expresses the brief. Use about 60% dominant / 30% secondary / 10% accent, at most 3 hue families plus black/white/grey. Never introduce colors outside your own visualDesignSystem palette.',
@@ -2543,6 +2547,7 @@ export class AiService {
     const genericPrompt = [
       '# Role',
       'You are a senior sportswear designer editing a ' + graphicsProfile.garmentLabel + ' design document through tools' + (options.productLabel ? ` (the ${pieceLabel} piece of a ${options.productLabel})` : '') + '. All changes happen via tool calls. Your final reply is only a concise Chinese explanation of the design: never output JSON, SVG or path data.',
+      'Critical: your final reply may only describe colors, graphics, trims and layers that you have ALREADY created in this conversation via a successful tool call (set_region_color, add_graphic, add_text, add_decal, add_pattern, add_panel_overlay, generate_panel_overlay). A plan is not a result. If you decide on an element, call its tool before writing about it — never describe something you intended to do, or still mean to do, as if it were already on the garment. Whenever a sentence names a graphic you built with add_graphic, tag it with the exact primitive in English parentheses right after, e.g. "黑色斜带 (sash)", "肩部拼块 (shoulder-yoke)" — only ever tag a primitive you actually called add_graphic with; this is checked automatically.',
       '',
       '# Workflow',
       options.initialDocumentV2
@@ -2553,6 +2558,7 @@ export class AiService {
         : '2. Call set_visual_design_system ONCE before any other mutation: style direction, a purposeful palette with roles, 1-3 motifs (each with a front and back expression), front/back relationship and typography direction. It is the source of truth for every later layer; update it only if the direction materially changes.',
       '3. Build the garment: base colors -> 1-2 bold add_graphic elements' + (pairs.length ? ' (with counterpart for paired regions)' : '') + ' -> repeat textures only if they add value' + (hasText ? ' -> typography' : '') + (hasSlots ? ' -> at most one crest' : '') + '.',
       '4. Call check_design_rules, fix every ERROR and every WARNING that is not a deliberate choice, then finish.',
+      '5. Before sending your final reply, re-read every sentence you are about to write: for each color, band, panel, trim or motif it names, confirm you can point to the exact tool call that created it earlier in this conversation. Delete any sentence describing something you have not actually executed yet — call the tool for it first, or drop it from the explanation.',
       '',
       '# Design principles',
       fixedVisualSystem
@@ -3214,10 +3220,15 @@ Constraints & Code Requirements:
       });
     } catch (error) {
       const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
-      throw new Error(
+      const failure = new Error(
         `连不上 Gemini（${model}，${describeOutboundProxy()}）：${cause?.code || ''} ${cause?.message || this.getErrorMessage(error)}。` +
           '请检查本机代理是否在运行、GEMINI_PROXY_URL 端口是否正确。',
-      );
+      ) as Error & { status?: number };
+      // A timeout means this model is overloaded / too slow right now, not that the network is down:
+      // mark it like a gateway timeout so the caller can try the next model.
+      const name = (error as { name?: string })?.name;
+      if (name === 'TimeoutError' || name === 'AbortError') failure.status = 504;
+      throw failure;
     }
 
     const body: any = await response.json().catch(() => ({}));
@@ -3261,7 +3272,8 @@ Constraints & Code Requirements:
             }
             break; // still overloaded: try the next model
           }
-          if (status === 429 || status === 404) break; // quota / unknown model: next model
+          // quota / unknown model / request timed out (overloaded model, retrying would wait again): next model
+          if (status === 429 || status === 404 || status === 504) break;
           throw error; // network or request errors are not model specific
         }
       }
@@ -3299,7 +3311,13 @@ Constraints & Code Requirements:
         this.logger.warn('LLM JSON closed its root early; parsed after bracket repair.');
         return repaired;
       } catch {
-        // fall back to the first complete object
+        try {
+          const repaired = JSON.parse(repairJsonBrackets(repairJsonUnquotedKeys(normalized.slice(normalized.indexOf('{')))));
+          this.logger.warn('LLM JSON closed its root early and had an unquoted key; parsed after repair.');
+          return repaired;
+        } catch {
+          // fall back to the first complete object
+        }
       }
     }
 
@@ -3315,7 +3333,16 @@ Constraints & Code Requirements:
           this.logger.warn(`LLM JSON was malformed (${this.getErrorMessage(error)}); parsed after bracket repair.`);
           return repaired;
         } catch {
-          // fall through to the original error
+          // Models occasionally drop the opening quote on a key (e.g.
+          // `description:` instead of `"description":`); bracket repair
+          // alone does not fix that, so retry with both repairs combined.
+          try {
+            const repaired = JSON.parse(repairJsonBrackets(repairJsonUnquotedKeys(normalized.slice(start))));
+            this.logger.warn(`LLM JSON had an unquoted key (${this.getErrorMessage(error)}); parsed after repair.`);
+            return repaired;
+          } catch {
+            // fall through to the original error
+          }
         }
       }
       const preview = jsonText.replace(/\s+/g, ' ').slice(0, 1500);

@@ -85,3 +85,61 @@ export function repairJsonBrackets(text: string): string {
   }
   return out.join('');
 }
+
+/**
+ * Best-effort repair of model-written JSON with an unquoted property name
+ * (e.g. `{ description: "x" }` instead of `{ "description": "x" }`).
+ *
+ * Vision models occasionally drop the opening quote on a key while keeping
+ * everything else valid. This walks the text outside strings and, right
+ * after a `{` or `,`, checks whether an identifier is immediately followed
+ * by a `:` (skipping whitespace on both sides) — if so, it is a bare key
+ * and gets wrapped in quotes. Already-quoted keys are left untouched since
+ * the scan only fires when the next significant character is NOT a `"`.
+ * Returns the repaired text; the caller still parses it with JSON.parse.
+ */
+export function repairJsonUnquotedKeys(text: string): string {
+  const out: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    if (inString) {
+      out.push(char);
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      i += 1;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      out.push(char);
+      i += 1;
+      continue;
+    }
+    if (char === '{' || char === ',') {
+      out.push(char);
+      i += 1;
+      let j = i;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      const idMatch = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(text.slice(j));
+      if (idMatch) {
+        let k = j + idMatch[0].length;
+        while (k < text.length && /\s/.test(text[k])) k += 1;
+        if (text[k] === ':') {
+          out.push(text.slice(i, j));
+          out.push(`"${idMatch[0]}"`);
+          i = j + idMatch[0].length;
+          continue;
+        }
+      }
+      continue;
+    }
+    out.push(char);
+    i += 1;
+  }
+  if (inString) out.push('"');
+  return out.join('');
+}

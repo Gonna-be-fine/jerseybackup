@@ -55,6 +55,7 @@ import {
   REPAIRABLE_ISSUE_CODES,
   formatDesignRuleIssues,
   validateDesignDocumentV2,
+  checkExplanationGraphicClaims,
   type DesignRuleBoundary,
   type DesignRuleReport,
 } from './rules/design-rules';
@@ -1286,11 +1287,30 @@ export class JerseyDesignAgent {
       messages: [new SystemMessage(systemPrompt), new HumanMessage(userPrompt)],
     }, { recursionLimit: MAX_MODEL_ROUNDS * 2 + 4 });
 
+    /** The model's closing explanation text, read the same way at every pass. */
+    const extractAiText = (messages: typeof result.messages): string => {
+      const last = messages[messages.length - 1];
+      if (!(last instanceof AIMessage)) return '';
+      const content = last.content;
+      return typeof content === 'string'
+        ? content.trim()
+        : Array.isArray(content)
+          ? content
+              .filter((part: any) => typeof part === 'object' && part !== null && 'text' in part)
+              .map((part: any) => part.text)
+              .join('')
+              .trim()
+          : '';
+    };
+
     // Deterministic quality gate: give the Agent exactly one chance to repair
-    // measurable surface-design problems (palette, balance, clutter).
+    // measurable surface-design problems (palette, balance, clutter), plus a
+    // specific check that the closing explanation doesn't name a graphic
+    // (tagged "(primitive-name)") that was never actually created.
     const firstReport = validateDesignDocumentV2(currentDocument, ruleBoundary);
-    const repairable = firstReport.issues.filter((issue) => REPAIRABLE_ISSUE_CODES.has(issue.code));
-    this.logger.log(`[AI Design][${traceId}] design rules pass#1 score=${firstReport.score} issues=${firstReport.issues.length} repairable=${repairable.length}`);
+    const explanationIssues = checkExplanationGraphicClaims(extractAiText(result.messages), currentDocument);
+    const repairable = [...firstReport.issues, ...explanationIssues].filter((issue) => REPAIRABLE_ISSUE_CODES.has(issue.code));
+    this.logger.log(`[AI Design][${traceId}] design rules pass#1 score=${firstReport.score} issues=${firstReport.issues.length} explanationIssues=${explanationIssues.length} repairable=${repairable.length}`);
     if (repairable.length && !budgetExhausted && options.ruleRepair !== 'off') {
       reportProgress(`${progressPiece}：按设计规则修正细节…`, 'agent');
       maxModelRounds = modelRound + REPAIR_MODEL_ROUNDS;
@@ -1313,6 +1333,10 @@ export class JerseyDesignAgent {
 
     const designRuleReport: DesignRuleReport = validateDesignDocumentV2(currentDocument, ruleBoundary);
     this.logger.log(`[AI Design][${traceId}] design rules final score=${designRuleReport.score} issues=${designRuleReport.issues.length}`);
+    const finalExplanationIssues = checkExplanationGraphicClaims(extractAiText(result.messages), currentDocument);
+    if (finalExplanationIssues.length) {
+      this.logger.warn(`[AI Design][${traceId}] explanation still names graphics missing from the document after the repair pass: ${finalExplanationIssues.map((i) => i.message).join(' | ')}`);
+    }
 
     const lastMessage = result.messages[result.messages.length - 1];
     if (!(lastMessage instanceof AIMessage)) {
