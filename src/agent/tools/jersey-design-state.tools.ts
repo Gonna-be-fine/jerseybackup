@@ -546,7 +546,7 @@ export class JerseyDesignStateTools {
         return JSON.stringify({
           removed: true,
           layerId,
-          removed,
+          removedCounts: removed,
           removedGroupedOverlayIds: groupedOverlays,
           scope: graphic ? 'graphic-and-its-own-overlays' : 'exact-layer-only',
         });
