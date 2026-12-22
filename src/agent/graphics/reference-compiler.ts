@@ -748,7 +748,7 @@ export function isLogoElement(e: AnyRecord): boolean {
   // A decorative motif does not become a logo just because it is described
   // relative to a nearby wordmark. Preserve independently drawable stars,
   // bolts, diamonds and shards; only suppress the actual brand/letterform.
-  const independentMotif = /(\\bstars?\\b|\\bbolts?\\b|lightning|diamonds?|triangles?|shards?|motifs?|ornaments?|\\bstar[- ]cluster\\b|星星?|闪电|菱形|三角形|碎片|装饰图形)/i.test(text);
+  const independentMotif = /(\bstars?\b|\bbolts?\b|lightning|diamonds?|triangles?|shards?|motifs?|ornaments?|\bstar[- ]cluster\b|星星?|闪电|菱形|三角形|碎片|装饰图形)/i.test(text);
   if (type === 'custom-shape' && independentMotif) return false;
   return (type === 'complex-artwork' || type === 'custom-shape') && LOGO_LIKE.test(text) && !/(pattern|texture|all-over|allover|repeat)/i.test(text);
 }
