@@ -285,4 +285,55 @@ describe('DesignChatService', () => {
     expect(store.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'failed' });
     expect(store.conversations[0].currentVersion).toBe(1);
   });
+
+  it('continues a failed reference task with the same image and cached visual analysis', async () => {
+    const { send, aiService, store } = makeChat('edit');
+    const checkpoint = {
+      visualAnalysis: { front: { baseColor: '#FFFFFF' } },
+      compiled: { graphics: [] },
+      shortsCompiled: { present: false },
+      referenceImageUrl: 'http://x/ref.png',
+    };
+    aiService.realizeReferenceImage
+      .mockImplementationOnce(async (_userId: number, dto: any, onAnalysisReady: any) => {
+        await onAnalysisReady(checkpoint);
+        throw new Error('设计 Agent 第一次执行失败');
+      })
+      .mockImplementationOnce(async (_userId: number, dto: any, onAnalysisReady: any) => {
+        expect(dto.imageDataUrl).toBeUndefined();
+        expect(dto.referenceImageUrl).toBe('http://x/ref.png');
+        expect(dto.visualAnalysis).toEqual(checkpoint.visualAnalysis);
+        expect(dto.compiledAnalysis).toEqual(checkpoint.compiled);
+        await onAnalysisReady(checkpoint);
+        return {
+          costPoints: 5,
+          pointsBalance: 95,
+          result: {
+            message: '完成',
+            design: {
+              explanation: '按原参考图继续完成。',
+              pieces: {
+                jersey: { designDocumentV2: await jerseyDoc('#FFFFFF') },
+                pant: { designDocumentV2: await pantDoc('#FFFFFF') },
+              },
+            },
+          },
+        };
+      });
+
+    const first = await send('请按这张参考图还原', { imageDataUrl: 'data:image/png;base64,AAAA' }).catch((error) => error);
+    expect(first).toBeInstanceOf(Error);
+    const taskAfterFailure = store.conversations[0].state.referenceTask;
+    expect(taskAfterFailure).toMatchObject({
+      referenceImageUrl: 'http://x/ref.png',
+      status: 'failed',
+      visualAnalysis: checkpoint.visualAnalysis,
+    });
+
+    const resumed = await send('继续', { conversationId: store.conversations[0].id });
+    expect(resumed.assistantMessage.status).toBe('done');
+    expect(resumed.changedPieces).toEqual(['jersey', 'pant']);
+    expect(store.conversations[0].state.referenceTask).toMatchObject({ status: 'completed', attempts: 2 });
+    expect(aiService.realizeReferenceImage).toHaveBeenCalledTimes(2);
+  });
 });
