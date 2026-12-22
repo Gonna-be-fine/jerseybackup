@@ -321,8 +321,13 @@ export class JerseyDesignStateService {
 
   removeLayerV2(document: JerseyDesignDocumentV2, layerId: string): JerseyDesignDocumentV2 {
     const next = this.cloneDocumentV2(document);
-    // A graphic id removes the spec and every overlay generated from it.
-    next.layers.overlays = next.layers.overlays.filter((item) => item.id !== layerId && item.groupId !== layerId);
+    // Child overlays are removed only when the exact ID belongs to a graphic.
+    // An overlay ID must never cascade into other layers that happen to share
+    // a groupId value.
+    const ownsGroupedOverlays = next.layers.graphics.some((item) => item.id === layerId);
+    next.layers.overlays = next.layers.overlays.filter(
+      (item) => item.id !== layerId && !(ownsGroupedOverlays && item.groupId === layerId),
+    );
     next.layers.graphics = next.layers.graphics.filter((item) => item.id !== layerId);
     next.layers.patterns = next.layers.patterns.filter((item) => item.id !== layerId);
     next.layers.decals = next.layers.decals.filter((item) => item.id !== layerId);
