@@ -1507,12 +1507,32 @@ export class AiService {
    * artwork) but not tied to a concept session, and it returns the
    * intermediate results so the reconstruction quality can be inspected.
    */
-  async realizeReferenceImage(userId: number, dto: AiRealizeImageDto) {
+  async realizeReferenceImage(
+    userId: number,
+    dto: AiRealizeImageDto,
+    onAnalysisReady?: (checkpoint: { visualAnalysis: unknown; compiled: unknown; shortsCompiled: unknown; referenceImageUrl: string }) => Promise<void>,
+  ) {
     const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dto.imageDataUrl || '');
-    if (!match) {
+    let image: { mimeType: string; data: string };
+    if (match) {
+      image = { mimeType: match[1], data: match[2] };
+    } else if (dto.referenceImageUrl) {
+      const parsedUrl = new URL(dto.referenceImageUrl);
+      const fileName = path.basename(parsedUrl.pathname);
+      if (!parsedUrl.pathname.includes('/ai-generated/references/') || !/^[a-zA-Z0-9-]+\.(png|jpg|webp)$/.test(fileName)) {
+        throw new BadRequestException('保存的参考图地址无效，请重新上传图片。');
+      }
+      const rootDir = path.resolve(process.env.RESOURCE_BASE_DIR || 'E:\\兼职\\svgs-download\\py');
+      const imagePath = path.resolve(rootDir, 'ai-generated', 'references', fileName);
+      if (!imagePath.startsWith(path.resolve(rootDir, 'ai-generated', 'references') + path.sep)) {
+        throw new BadRequestException('保存的参考图路径无效。');
+      }
+      const buffer = await fs.readFile(imagePath);
+      const extension = path.extname(fileName).toLowerCase();
+      image = { mimeType: extension === '.jpg' ? 'image/jpeg' : extension === '.webp' ? 'image/webp' : 'image/png', data: buffer.toString('base64') };
+    } else {
       throw new BadRequestException('请上传 PNG / JPG / WEBP 格式的参考图片。');
     }
-    const image = { mimeType: match[1], data: match[2] };
     // A product is a set of pieces: the jersey is rebuilt from the photo's
     // jersey exactly as before, the shorts from the photo's shorts (or, when
     // the photo shows none, derived from the jersey like /ai/design does).
@@ -1544,13 +1564,16 @@ export class AiService {
     let charged = false;
     this.imageGenerationService.beginDesignRequest();
     try {
-      const referenceImageUrl = await timed('persist reference image', () =>
-        this.persistConceptImage(dto.imageDataUrl, 'concepts'),
+      const referenceImageUrl = dto.referenceImageUrl || await timed('persist reference image', () =>
+        this.persistConceptImage(dto.imageDataUrl!, 'concepts'),
       );
-      const visualAnalysis = await timed('vision analysis', () => this.analyzeConceptImagePart(image));
-      const compiled = compileReferenceAnalysis(visualAnalysis);
-      const shortsAnalysis = visualAnalysis.shorts;
-      const shortsCompiled = compileShortsReference(shortsAnalysis);
+      const visualAnalysis = dto.visualAnalysis || await timed('vision analysis', () => this.analyzeConceptImagePart(image));
+      const compiled = dto.compiledAnalysis || compileReferenceAnalysis(visualAnalysis);
+      const shortsAnalysis = (visualAnalysis as any).shorts;
+      const shortsCompiled = dto.shortsCompiledAnalysis || compileShortsReference(shortsAnalysis);
+      if (onAnalysisReady) {
+        await onAnalysisReady({ visualAnalysis, compiled, shortsCompiled, referenceImageUrl });
+      }
 
       if (analysisOnly) {
         timings.total = Date.now() - startedAt;
