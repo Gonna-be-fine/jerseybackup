@@ -521,7 +521,23 @@ export class DesignChatService {
       primaryText: typeof context.primaryText === 'string' ? context.primaryText : undefined,
       availableColorParts: context.availableColorParts,
       currentColors: context.currentColors,
-    } as any);
+    } as any, async (checkpoint) => {
+      const task = conversation.state?.referenceTask;
+      if (!task) return;
+      conversation.state = {
+        ...(conversation.state || {}),
+        referenceTask: {
+          ...task,
+          referenceImageUrl: checkpoint.referenceImageUrl,
+          visualAnalysis: checkpoint.visualAnalysis,
+          compiled: checkpoint.compiled,
+          shortsCompiled: checkpoint.shortsCompiled,
+          status: 'running',
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      await this.store.saveConversation(conversation);
+    });
     const result = response.result as Record<string, any>;
     return this.fromDesignResult(product, docs, { ...response, result: result.design }, 'ai-realize', targets, result.message);
   }
