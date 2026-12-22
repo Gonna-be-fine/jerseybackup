@@ -14,8 +14,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * or a preview generated earlier) as an editable jersey design.
  */
 export class AiRealizeImageDto {
-  @ApiProperty({
-    description: '参考图片，data URL 格式（PNG / JPG / WEBP）。可以是商品平铺图，也可以是穿着照片。',
+  @ApiPropertyOptional({
+    description: '参考图片，data URL 格式（PNG / JPG / WEBP）；重试时可使用已保存的参考图地址。',
     example: 'data:image/png;base64,iVBORw0KGgo...',
   })
   @IsOptional()
