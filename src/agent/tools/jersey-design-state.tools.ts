@@ -506,13 +506,54 @@ export class JerseyDesignStateTools {
 
     const removeLayer = tool(
       async ({ layerId }) => {
-        const next = this.state.removeLayerV2(context.getDocument(), layerId);
+        const before = context.getDocument();
+        const graphic = before.layers.graphics.find((item) => item.id === layerId);
+        const directMatches = {
+          graphics: before.layers.graphics.filter((item) => item.id === layerId).length,
+          overlays: before.layers.overlays.filter((item) => item.id === layerId).length,
+          patterns: before.layers.patterns.filter((item) => item.id === layerId).length,
+          decals: before.layers.decals.filter((item) => item.id === layerId).length,
+          texts: before.layers.texts.filter((item) => item.id === layerId).length,
+        };
+        const groupedOverlays = graphic
+          ? before.layers.overlays.filter((item) => item.groupId === layerId).map((item) => item.id)
+          : [];
+        const directCount = Object.values(directMatches).reduce((sum, count) => sum + count, 0);
+        if (directCount === 0) {
+          const availableIds = [
+            ...before.layers.graphics.map((item) => item.id),
+            ...before.layers.overlays.map((item) => item.id),
+            ...before.layers.patterns.map((item) => item.id),
+            ...before.layers.decals.map((item) => item.id),
+            ...before.layers.texts.map((item) => item.id),
+          ];
+          throw new Error(`Layer "${layerId}" was not found. No design layer was removed. Available IDs: ${availableIds.join(', ') || '(none)'}.`);
+        }
+
+        const next = this.state.removeLayerV2(before, layerId);
+        const removed = {
+          graphics: before.layers.graphics.length - next.layers.graphics.length,
+          overlays: before.layers.overlays.length - next.layers.overlays.length,
+          patterns: before.layers.patterns.length - next.layers.patterns.length,
+          decals: before.layers.decals.length - next.layers.decals.length,
+          texts: before.layers.texts.length - next.layers.texts.length,
+        };
+        const removedCount = Object.values(removed).reduce((sum, count) => sum + count, 0);
+        if (removedCount === 0) {
+          throw new Error(`Layer "${layerId}" was found but the document did not change. No deletion was reported as successful.`);
+        }
         context.setDocument(next);
-        return JSON.stringify({ removed: true, layerId });
+        return JSON.stringify({
+          removed: true,
+          layerId,
+          removed,
+          removedGroupedOverlayIds: groupedOverlays,
+          scope: graphic ? 'graphic-and-its-own-overlays' : 'exact-layer-only',
+        });
       },
       {
         name: 'remove_design_layer',
-        description: 'Remove a layer by its exact stable ID. Read get_design_state first.',
+        description: 'Remove exactly one existing layer by its exact stable ID. Read get_design_state first. If the ID is not present, the tool fails and changes nothing. Deleting a graphic also deletes only overlays whose groupId equals that graphic ID; report the returned affected layer IDs and never assume unrelated layers were removed.',
         schema: z.object({ layerId: z.string().min(1).max(64) }),
       },
     );
