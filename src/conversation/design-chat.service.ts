@@ -211,7 +211,7 @@ export class DesignChatService {
 
       const previousReferenceTask = conversation.state?.referenceTask;
       const isContinueMessage = /^(继续|重试|接着来|接着做|恢复|继续还原|继续设计)[。！!\s]*$/i.test(dto.message.trim());
-      const isFollowUpToFailedRealization = lastAssistant?.intent === 'realize' && lastAssistant.status === 'failed';
+      const isFollowUpToFailedRealization = lastAssistant?.intent === 'realize' && lastAssistant.status === 'failed' && /(继续|重试|接着|恢复|换成|改成|重新|那个|正面|背面|有的|刚才|上次|效果|把.{0,20}|按图|参考图)/.test(dto.message);
       const resumeReferenceTask = !dto.imageDataUrl
         && Boolean(previousReferenceTask)
         && previousReferenceTask!.status !== 'completed'
