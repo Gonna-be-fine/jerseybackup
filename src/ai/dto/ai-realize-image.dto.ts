@@ -18,12 +18,19 @@ export class AiRealizeImageDto {
     description: '参考图片，data URL 格式（PNG / JPG / WEBP）。可以是商品平铺图，也可以是穿着照片。',
     example: 'data:image/png;base64,iVBORw0KGgo...',
   })
+  @IsOptional()
   @IsString()
   @MaxLength(20 * 1024 * 1024)
   @Matches(/^data:image\/(png|jpeg|webp);base64,/, {
     message: 'imageDataUrl 必须是 PNG / JPG / WEBP 的 data URL。',
   })
-  imageDataUrl: string;
+  imageDataUrl?: string;
+
+  /** Internal-only resume fields supplied by DesignChatService. */
+  referenceImageUrl?: string;
+  visualAnalysis?: unknown;
+  compiledAnalysis?: unknown;
+  shortsCompiledAnalysis?: unknown;
 
   @ApiPropertyOptional({
     description: '可选的补充说明，例如“参考快船队主场球衣”。只作为 Agent 的背景信息，不会覆盖图片内容。',
