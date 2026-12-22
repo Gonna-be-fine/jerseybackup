@@ -208,6 +208,12 @@ export class DesignChatService {
         .map((message) => ({ role: message.role, content: message.content }));
       const lastAssistant = [...(await this.store.listMessages(conversation.id, 6))].reverse().find((m) => m.role === 'assistant');
 
+      const previousReferenceTask = conversation.state?.referenceTask;
+      const resumeReferenceTask = !dto.imageDataUrl
+        && Boolean(previousReferenceTask)
+        && previousReferenceTask!.status !== 'completed'
+        && /^(继续|重试|接着来|接着做|恢复|继续还原|继续设计)[。！!\s]*$/i.test(dto.message.trim());
+
       let referenceImageUrl: string | undefined;
       if (dto.imageDataUrl) {
         try {
@@ -215,7 +221,38 @@ export class DesignChatService {
         } catch (error) {
           this.logger.warn(`[AI Chat] could not store reference image: ${error instanceof Error ? error.message : String(error)}`);
         }
+      } else if (resumeReferenceTask && previousReferenceTask) {
+        referenceImageUrl = previousReferenceTask.referenceImageUrl;
+        dto.referenceImageUrl = referenceImageUrl;
+        dto.referenceTaskPrompt = previousReferenceTask.prompt;
+        dto.referenceVisualAnalysis = previousReferenceTask.visualAnalysis;
+        dto.referenceCompiled = previousReferenceTask.compiled;
+        dto.referenceShortsCompiled = previousReferenceTask.shortsCompiled;
+        dto.designContext = (previousReferenceTask.designContext || dto.designContext) as Record<string, unknown> | undefined;
       }
+
+      if (referenceImageUrl) {
+        const existing = resumeReferenceTask ? previousReferenceTask : undefined;
+        conversation.state = {
+          ...(conversation.state || {}),
+          referenceTask: {
+            id: existing?.id || randomUUID(),
+            referenceImageUrl,
+            prompt: existing?.prompt || dto.message,
+            productType: existing?.productType || product.id,
+            pieces: existing?.pieces || (dto.pieceId ? [dto.pieceId] : product.pieces.map((piece) => piece.id)),
+            designContext: existing?.designContext || dto.designContext,
+            visualAnalysis: existing?.visualAnalysis,
+            compiled: existing?.compiled,
+            shortsCompiled: existing?.shortsCompiled,
+            status: 'running',
+            attempts: (existing?.attempts || 0) + 1,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+        await this.store.saveConversation(conversation);
+      }
+
       const userMessage = await this.store.addMessage({
         conversationId: conversation.id,
         role: 'user',
@@ -239,7 +276,7 @@ export class DesignChatService {
           summary: docs[piece.id] ? this.garmentSet.describeDocument(docs[piece.id]) : undefined,
         })),
         activePieceId: dto.pieceId,
-        hasImage: Boolean(dto.imageDataUrl),
+        hasImage: Boolean(referenceImageUrl),
         selectedConceptId: dto.selectedConceptId,
         lastAssistant: lastAssistant
           ? {
@@ -256,6 +293,11 @@ export class DesignChatService {
 
       try {
         const result = await this.dispatch(userId, conversation, product, docs, dto, decision, history, userMessage);
+        if (decision.intent === 'realize' && conversation.state?.referenceTask) {
+          conversation.state.referenceTask.status = 'completed';
+          conversation.state.referenceTask.updatedAt = new Date().toISOString();
+          await this.store.saveConversation(conversation);
+        }
         if (Object.keys(result.documents || {}).length) reportProgress('正在保存新版本…', 'save');
         const reply = await this.store.addMessage({
           conversationId: conversation.id,
@@ -269,6 +311,12 @@ export class DesignChatService {
         return { ...(await this.commit(conversation, product, reply, result, userMessage)), userMessage: view(userMessage) };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        if (decision.intent === 'realize' && conversation.state?.referenceTask) {
+          conversation.state.referenceTask.status = 'failed';
+          conversation.state.referenceTask.lastError = message.slice(0, 1000);
+          conversation.state.referenceTask.updatedAt = new Date().toISOString();
+          await this.store.saveConversation(conversation);
+        }
         await this.store.addMessage({
           conversationId: conversation.id,
           role: 'assistant',
@@ -454,13 +502,17 @@ export class DesignChatService {
   }
 
   private async realize(userId: number, product: ProductDefinition, docs: Docs, dto: AiChatDto, pieces: string[]): Promise<HandlerResult> {
-    if (!dto.imageDataUrl) throw new BadRequestException('请先上传一张参考图片。');
+    if (!dto.imageDataUrl && !dto.referenceImageUrl) throw new BadRequestException('请先上传一张参考图片，或从原还原任务继续。');
     const targets = this.targetsOf(product, pieces);
     const context = (dto.designContext || {}) as Record<string, any>;
-    reportProgress('正在看图，拆解参考图里的配色和图形…', 'realize');
+    reportProgress(dto.referenceVisualAnalysis ? '沿用上次的参考图分析，继续完成设计…' : '正在看图，拆解参考图里的配色和图形…', 'realize');
     const response = await this.aiService.realizeReferenceImage(userId, {
       imageDataUrl: dto.imageDataUrl,
-      prompt: dto.message,
+      referenceImageUrl: dto.referenceImageUrl,
+      visualAnalysis: dto.referenceVisualAnalysis,
+      compiledAnalysis: dto.referenceCompiled,
+      shortsCompiledAnalysis: dto.referenceShortsCompiled,
+      prompt: dto.referenceTaskPrompt || dto.message,
       productType: product.id,
       pieces: targets.length === product.pieces.length ? undefined : targets,
       currentDocuments: this.othersOf(docs, targets),
