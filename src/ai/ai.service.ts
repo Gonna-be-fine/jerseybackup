@@ -1567,10 +1567,10 @@ export class AiService {
       const referenceImageUrl = dto.referenceImageUrl || await timed('persist reference image', () =>
         this.persistConceptImage(dto.imageDataUrl!, 'concepts'),
       );
-      const visualAnalysis = dto.visualAnalysis || await timed('vision analysis', () => this.analyzeConceptImagePart(image));
+      const visualAnalysis: any = dto.visualAnalysis || await timed('vision analysis', () => this.analyzeConceptImagePart(image));
       const compiled = (dto.compiledAnalysis as ReturnType<typeof compileReferenceAnalysis> | undefined) || compileReferenceAnalysis(visualAnalysis as any);
       const shortsAnalysis = (visualAnalysis as any).shorts;
-      const shortsCompiled = (dto.shortsCompiledAnalysis as ReturnType<typeof compileShortsReference> | undefined) || compileShortsReference(shortsAnalysis);
+      const shortsCompiled: ReturnType<typeof compileShortsReference> = (dto.shortsCompiledAnalysis as ReturnType<typeof compileShortsReference> | undefined) || compileShortsReference(shortsAnalysis);
       if (onAnalysisReady) {
         await onAnalysisReady({ visualAnalysis, compiled, shortsCompiled, referenceImageUrl });
       }
