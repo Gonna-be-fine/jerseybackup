@@ -36,9 +36,26 @@ export class DesignConversation {
   @Column({ type: 'varchar', length: 20, default: 'active' })
   status: 'active' | 'archived';
 
-  /** Small conversational state: focus layers per piece ("再密一点"). */
+  /** Durable task state is separate from the chat transcript. */
   @Column({ type: 'json', nullable: true })
-  state: { focusByPiece?: Record<string, string[]> } | null;
+  state: {
+    focusByPiece?: Record<string, string[]>;
+    referenceTask?: {
+      id: string;
+      referenceImageUrl: string;
+      prompt: string;
+      productType: string;
+      pieces: string[];
+      designContext?: Record<string, unknown>;
+      visualAnalysis?: unknown;
+      compiled?: unknown;
+      shortsCompiled?: unknown;
+      status: 'running' | 'failed' | 'completed';
+      attempts: number;
+      lastError?: string;
+      updatedAt: string;
+    };
+  } | null;
 
   @CreateDateColumn()
   createdAt: Date;
