@@ -250,6 +250,36 @@ describe('reference compiler', () => {
     expect(dots).toMatchObject({ primitive: 'halftone', dotShape: 'hexagon', solidEdge: 'left', sides: 'both' });
   });
 
+  it('preserves each decorative star in a chest cluster around a wordmark', () => {
+    const stars = [
+      [0.18, 0.34, 0.24, 0.42],
+      [0.25, 0.29, 0.31, 0.37],
+      [0.34, 0.36, 0.40, 0.44],
+      [0.42, 0.30, 0.48, 0.38],
+      [0.51, 0.35, 0.57, 0.43],
+    ];
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        baseColor: '#142B65',
+        garmentBox: [0.1, 0.1, 0.9, 0.9],
+        elements: stars.map((bbox, index) => ({
+          type: 'custom-shape',
+          color: '#FFFFFF',
+          description: `Individual decorative five-pointed star ${index + 1} framing the central team wordmark`,
+          bbox,
+          hints: { symbol: 'star' },
+        })),
+      },
+    });
+
+    expect(compiled.graphics).toHaveLength(5);
+    expect(compiled.graphics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ primitive: 'symbol-row', symbol: 'star', count: 1, color: '#FFFFFF' }),
+    ]));
+    expect(compiled.unresolved).toHaveLength(0);
+  });
+
   it('mirrors a left/right half split onto the back unless the back says otherwise', () => {
     const half = { type: 'color-split', color: '#1E7B3A', description: 'left half green', hints: { solidColorSide: 'left', position: 0.5 } };
     const frontOnly = compileReferenceAnalysis({ backVisible: false, front: { baseColor: '#111111', elements: [half] } });
