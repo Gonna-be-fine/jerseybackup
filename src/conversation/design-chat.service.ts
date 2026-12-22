@@ -210,10 +210,12 @@ export class DesignChatService {
       const lastAssistant = [...(await this.store.listMessages(conversation.id, 6))].reverse().find((m) => m.role === 'assistant');
 
       const previousReferenceTask = conversation.state?.referenceTask;
+      const isContinueMessage = /^(继续|重试|接着来|接着做|恢复|继续还原|继续设计)[。！!\s]*$/i.test(dto.message.trim());
+      const isFollowUpToFailedRealization = lastAssistant?.intent === 'realize' && lastAssistant.status === 'failed';
       const resumeReferenceTask = !dto.imageDataUrl
         && Boolean(previousReferenceTask)
         && previousReferenceTask!.status !== 'completed'
-        && /^(继续|重试|接着来|接着做|恢复|继续还原|继续设计)[。！!\s]*$/i.test(dto.message.trim());
+        && (isContinueMessage || isFollowUpToFailedRealization);
 
       let referenceImageUrl: string | undefined;
       if (dto.imageDataUrl) {
@@ -225,7 +227,7 @@ export class DesignChatService {
       } else if (resumeReferenceTask && previousReferenceTask) {
         referenceImageUrl = previousReferenceTask.referenceImageUrl;
         dto.referenceImageUrl = referenceImageUrl;
-        dto.referenceTaskPrompt = previousReferenceTask.prompt;
+        dto.referenceTaskPrompt = isContinueMessage ? previousReferenceTask.prompt : `${previousReferenceTask.prompt}\n用户补充要求：${dto.message}`;
         dto.referenceVisualAnalysis = previousReferenceTask.visualAnalysis;
         dto.referenceCompiled = previousReferenceTask.compiled;
         dto.referenceShortsCompiled = previousReferenceTask.shortsCompiled;
