@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { GarmentSetService } from '../agent/garment-set/garment-set.service';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
