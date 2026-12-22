@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ai-update
+      - feature/reference-design-task-resume
   pull_request:
     branches:
       - ai-update
