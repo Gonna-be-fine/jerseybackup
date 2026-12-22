@@ -293,9 +293,13 @@ export class DesignEditService {
       const ruleReport = validateDesignDocumentV2(finalDocument, ruleBoundary);
       this.logger.log(`[AI Edit][${traceId}] DONE ${Date.now() - startedAt}ms changes=${JSON.stringify(changes)} images=${JSON.stringify(images.stats)} ruleScore=${ruleReport.score}`);
 
+      const reply = changes.length
+        ? this.composeReply(agentResult.text, images.notes)
+        : '我检查了当前设计文档，没有检测到实际变化，所以这次不能算完成。请明确指出要修改的图层或区域，我再按当前设计重新处理。';
+
       return {
         status: changes.length ? 'done' : 'unchanged',
-        reply: this.composeReply(agentResult.text, images.notes),
+        reply,
         productType: product.id,
         pieceId: piece.id,
         designDocumentV2: finalDocument,
