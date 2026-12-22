@@ -222,7 +222,8 @@ export class DesignChatService {
         try {
           referenceImageUrl = await persistGeneratedImage(dto.imageDataUrl, 'references');
         } catch (error) {
-          this.logger.warn(`[AI Chat] could not store reference image: ${error instanceof Error ? error.message : String(error)}`);
+          this.logger.error(`[AI Chat] could not store reference image: ${error instanceof Error ? error.message : String(error)}`);
+          throw new BadRequestException('参考图片保存失败，请重新上传后再试。');
         }
       } else if (resumeReferenceTask && previousReferenceTask) {
         referenceImageUrl = previousReferenceTask.referenceImageUrl;
@@ -235,13 +236,14 @@ export class DesignChatService {
       }
 
       if (referenceImageUrl) {
+        dto.referenceImageUrl = referenceImageUrl;
         const existing = resumeReferenceTask ? previousReferenceTask : undefined;
         conversation.state = {
           ...(conversation.state || {}),
           referenceTask: {
             id: existing?.id || randomUUID(),
             referenceImageUrl,
-            prompt: existing?.prompt || dto.message,
+            prompt: resumeReferenceTask && !isContinueMessage ? (dto.referenceTaskPrompt || existing?.prompt || dto.message) : (existing?.prompt || dto.message),
             productType: existing?.productType || product.id,
             pieces: existing?.pieces || (dto.pieceId ? [dto.pieceId] : product.pieces.map((piece) => piece.id)),
             designContext: existing?.designContext || dto.designContext,
