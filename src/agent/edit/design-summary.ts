@@ -161,11 +161,15 @@ export function summarizeDesignDocument(doc: Doc, options: DesignSummaryOptions 
     const params = GRAPHIC_PARAM_KEYS
       .filter((key) => record[key] !== undefined && record[key] !== null)
       .map((key) => `${key}=${Array.isArray(record[key]) ? (record[key] as unknown[]).join('/') : fmt(record[key])}`);
+    const childOverlays = doc.layers.overlays
+      .filter((overlay) => overlay.groupId === graphic.id)
+      .map((overlay) => `${overlay.id}:${overlay.type}@${overlay.regionId}`);
     return [
       `[${graphic.id}] ${graphic.primitive} ${region(graphic.regionId)} ${graphic.color}`,
       ...params,
       graphic.counterpart && graphic.counterpart !== 'none' ? `对侧=${graphic.counterpart}` : '',
       graphic.opacity !== undefined && graphic.opacity < 1 ? `opacity=${fmt(graphic.opacity)}` : '',
+      childOverlays.length ? `子图层=${childOverlays.join(', ')}` : '',
     ].filter(Boolean).join(' ');
   }));
 
