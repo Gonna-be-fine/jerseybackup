@@ -66,6 +66,13 @@ export class AiChatDto {
   @MaxLength(100)
   selectedConceptId?: string;
 
+  /** Internal resume context populated by DesignChatService; never supplied by clients. */
+  referenceImageUrl?: string;
+  referenceTaskPrompt?: string;
+  referenceVisualAnalysis?: unknown;
+  referenceCompiled?: unknown;
+  referenceShortsCompiled?: unknown;
+
   @ApiPropertyOptional({ description: '前端生成的消息 ID，重复提交返回同一结果', maxLength: 64 })
   @IsOptional()
   @IsString()
