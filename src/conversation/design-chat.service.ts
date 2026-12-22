@@ -415,7 +415,7 @@ export class DesignChatService {
       case 'select_concept':
         return this.selectConcept(userId, conversation, product, docs, dto, decision);
       case 'realize':
-        return this.realize(userId, product, docs, dto, decision.pieces);
+        return this.realize(userId, conversation, product, docs, dto, decision.pieces);
       case 'design':
         return this.design(userId, product, docs, dto, decision.pieces);
       case 'edit':
@@ -506,7 +506,7 @@ export class DesignChatService {
     return this.fromDesignResult(product, docs, response, 'ai-design', targets);
   }
 
-  private async realize(userId: number, product: ProductDefinition, docs: Docs, dto: AiChatDto, pieces: string[]): Promise<HandlerResult> {
+  private async realize(userId: number, conversation: DesignConversation, product: ProductDefinition, docs: Docs, dto: AiChatDto, pieces: string[]): Promise<HandlerResult> {
     if (!dto.imageDataUrl && !dto.referenceImageUrl) throw new BadRequestException('请先上传一张参考图片，或从原还原任务继续。');
     const targets = this.targetsOf(product, pieces);
     const context = (dto.designContext || {}) as Record<string, any>;
