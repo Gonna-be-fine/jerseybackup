@@ -282,6 +282,11 @@ export class DesignChatService {
         })),
         activePieceId: dto.pieceId,
         hasImage: Boolean(referenceImageUrl),
+        hasReference: Boolean(previousReferenceTask?.referenceImageUrl),
+        referencePrompt: previousReferenceTask?.prompt?.split('\n用户补充要求：')[0],
+        referenceSummary: previousReferenceTask?.visualAnalysis
+          ? JSON.stringify(previousReferenceTask.visualAnalysis).slice(0, 1500)
+          : undefined,
         selectedConceptId: dto.selectedConceptId,
         lastAssistant: lastAssistant
           ? {
@@ -294,7 +299,45 @@ export class DesignChatService {
         history,
       });
       this.logger.log(`[AI Chat][${conversation.id}] route=${decision.intent} pieces=${decision.pieces.join('+')} by=${decision.by}${decision.reason ? ` (${decision.reason})` : ''}`);
-      reportProgress(this.routeText(product, decision, dto), 'route');
+
+      // A follow-up on a reference image uploaded earlier: reuse the stored
+      // image and re-run the reference pipeline (fresh vision pass focused on
+      // the customer's new instruction) instead of generating new previews.
+      if (
+        decision.intent === 'realize'
+        && !dto.imageDataUrl
+        && !resumeReferenceTask
+        && previousReferenceTask?.referenceImageUrl
+      ) {
+        const basePrompt = previousReferenceTask.prompt.split('\n用户补充要求：')[0];
+        const followUpPrompt = `${basePrompt}\n用户补充要求：${dto.message}`;
+        dto.referenceImageUrl = previousReferenceTask.referenceImageUrl;
+        dto.referenceTaskPrompt = followUpPrompt;
+        // Fresh analysis so elements missed or misread the first time can be picked up.
+        dto.referenceVisualAnalysis = undefined;
+        dto.referenceCompiled = undefined;
+        dto.referenceShortsCompiled = undefined;
+        dto.analysisFocus = dto.message;
+        dto.designContext = (dto.designContext || previousReferenceTask.designContext) as Record<string, unknown> | undefined;
+        conversation.state = {
+          ...(conversation.state || {}),
+          referenceTask: {
+            ...previousReferenceTask,
+            prompt: followUpPrompt,
+            status: 'running',
+            attempts: (previousReferenceTask.attempts || 0) + 1,
+            visualAnalysis: undefined,
+            compiled: undefined,
+            shortsCompiled: undefined,
+            lastError: undefined,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+        await this.store.saveConversation(conversation);
+        reportProgress(`明白了：按参考图重新识别${this.pieceLabels(product, decision.pieces)}（约 1-2 分钟）`, 'route');
+      } else {
+        reportProgress(this.routeText(product, decision, dto), 'route');
+      }
 
       try {
         const result = await this.dispatch(userId, conversation, product, docs, dto, decision, history, userMessage);
@@ -335,11 +378,15 @@ export class DesignChatService {
     }
   }
 
-  /** What the customer sees right after routing. */
-  private routeText(product: ProductDefinition, decision: RouteDecision, dto: AiChatDto): string {
-    const labels = decision.pieces
+  private pieceLabels(product: ProductDefinition, pieces: string[]): string {
+    return pieces
       .map((pieceId) => product.pieces.find((piece) => piece.id === pieceId)?.label || pieceId)
       .join('和') || '设计';
+  }
+
+  /** What the customer sees right after routing. */
+  private routeText(product: ProductDefinition, decision: RouteDecision, dto: AiChatDto): string {
+    const labels = this.pieceLabels(product, decision.pieces);
     switch (decision.intent) {
       case 'edit': return `明白了：局部修改${labels}（约 10 秒）`;
       case 'design': return `明白了：重新设计${labels}（约 1 分钟）`;
@@ -409,7 +456,7 @@ export class DesignChatService {
       case 'revert':
         return this.revertTo(conversation, decision.version || 0);
       case 'chat':
-        return this.answer(product, docs, dto.message, history);
+        return this.answer(product, docs, dto.message, history, conversation.state?.referenceTask?.visualAnalysis);
       case 'concept':
         return this.concept(userId, conversation, product, dto, userMessage);
       case 'select_concept':
@@ -517,6 +564,7 @@ export class DesignChatService {
       visualAnalysis: dto.referenceVisualAnalysis,
       compiledAnalysis: dto.referenceCompiled,
       shortsCompiledAnalysis: dto.referenceShortsCompiled,
+      analysisFocus: dto.analysisFocus,
       prompt: dto.referenceTaskPrompt || dto.message,
       productType: product.id,
       pieces: targets.length === product.pieces.length ? undefined : targets,
@@ -644,17 +692,26 @@ export class DesignChatService {
     return handled;
   }
 
-  private async answer(product: ProductDefinition, docs: Docs, message: string, history: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<HandlerResult> {
+  private async answer(product: ProductDefinition, docs: Docs, message: string, history: Array<{ role: 'user' | 'assistant'; content: string }>, referenceAnalysis?: unknown): Promise<HandlerResult> {
     const summaries = product.pieces
       .filter((piece) => docs[piece.id])
       .map((piece) => `## ${piece.label}\n${summarizeDesignDocument(docs[piece.id], { garmentLabel: piece.label })}`);
+    let referenceSummary = '';
+    if (referenceAnalysis) {
+      try {
+        referenceSummary = JSON.stringify(referenceAnalysis).slice(0, 3000);
+      } catch {
+        referenceSummary = '';
+      }
+    }
     const model = this.modelProvider.createChatModel();
     const response = await model.invoke([
       new SystemMessage([
         '你是球衣定制网站的设计顾问。用 1-4 句简洁的中文回答顾客的问题或给建议。',
         '这一轮不修改设计。如果顾客其实想改设计，告诉他直接说想怎么改就行（例如"斜带换成银色"）。',
-        '你能做的：按描述设计、按上传的图片设计、出参考效果图让顾客挑、对现有设计做局部修改（加/删/改 logo、文字、条纹、颜色）、撤销或回到之前的版本。',
+        '你能做的：按描述设计、按上传的图片设计、出参考效果图让顾客挑、对现有设计做局部修改（加/删/改 logo、文字、条纹、颜色）、按之前上传的参考图重新识别/还原细节、撤销或回到之前的版本。',
         summaries.length ? `当前设计：\n${summaries.join('\n')}` : '当前还没有设计。',
+        referenceSummary ? `顾客之前上传的参考图的视觉解析（回答参考图相关问题时以此为准）：\n${referenceSummary}` : '',
         history.length ? `最近对话：\n${history.slice(-4).map((h) => `${h.role === 'user' ? '顾客' : '设计师'}: ${h.content.slice(0, 200)}`).join('\n')}` : '',
       ].filter(Boolean).join('\n\n')),
       new HumanMessage(message),

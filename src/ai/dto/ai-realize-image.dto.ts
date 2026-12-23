@@ -31,6 +31,8 @@ export class AiRealizeImageDto {
   visualAnalysis?: unknown;
   compiledAnalysis?: unknown;
   shortsCompiledAnalysis?: unknown;
+  /** Extra focus from a follow-up chat message, appended to the vision prompt. */
+  analysisFocus?: string;
 
   @ApiPropertyOptional({
     description: '可选的补充说明，例如“参考快船队主场球衣”。只作为 Agent 的背景信息，不会覆盖图片内容。',

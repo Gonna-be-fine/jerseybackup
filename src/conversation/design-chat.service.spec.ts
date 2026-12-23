@@ -43,27 +43,66 @@ describe('intent rules', () => {
     expect(conceptCountOf('来十张参考图')).toBe(4);
   });
 
-  it('routes undo / revert / image / concept / answers without a model', () => {
+  it('routes only explicit control commands without a model', () => {
     expect(routeByRules(input('撤销'))?.intent).toBe('undo');
     expect(routeByRules(input('撤销刚才的修改'))?.intent).toBe('undo');
     expect(routeByRules(input('回到第2版'))).toMatchObject({ intent: 'revert', version: 2 });
     expect(routeByRules(input('恢复到第三版'))).toMatchObject({ intent: 'revert', version: 3 });
     expect(routeByRules(input('按这张图做', { hasImage: true }))?.intent).toBe('realize');
-    expect(routeByRules(input('给我几张炫酷的参考图'))?.intent).toBe('concept');
     expect(routeByRules(input('就按第2张做', { lastAssistant: { intent: 'concept', status: 'done', conceptCount: 3 } })))
       .toMatchObject({ intent: 'select_concept', conceptIndex: 1 });
-    expect(routeByRules(input('删队名', { lastAssistant: { intent: 'edit', status: 'clarify', pieces: ['jersey'] } })))
-      .toMatchObject({ intent: 'edit', pieces: ['jersey'] });
+    // Semantic decisions (concept / stored-reference follow-up / answers) go to the model.
+    expect(routeByRules(input('给我几张炫酷的参考图'))).toBeNull();
+    expect(routeByRules(input('可以将参考图上衣正面斜的文字图案识别出来吗', { hasReference: true }))).toBeNull();
+    expect(routeByRules(input('删队名', { lastAssistant: { intent: 'edit', status: 'clarify', pieces: ['jersey'] } }))).toBeNull();
     expect(routeByRules(input('前面加竖纹'))).toBeNull();
   });
 
-  it('designs when nothing exists yet, answers questions', () => {
+  it('lets the model understand concept vs stored-reference follow-ups vs chat', async () => {
+    const prompts: string[] = [];
+    const routerPicking = (pick: Record<string, unknown>) => new IntentRouter({
+      createChatModel: () => ({
+        invoke: async (messages: Array<{ content: unknown }>) => {
+          prompts.push(String(messages[0].content));
+          return { content: JSON.stringify(pick) };
+        },
+      }),
+    } as never);
+
+    const concept = await routerPicking({ intent: 'concept', pieces: [] }).route(input('给我几张炫酷的参考图'));
+    expect(concept).toMatchObject({ intent: 'concept', pieces: ['jersey'], by: 'model' });
+
+    const followUp = await routerPicking({ intent: 'realize', pieces: ['jersey'] }).route(input(
+      '你能参考我的上传的参考图，把上衣衣领附近的紫色区域识别出来加进去吗',
+      { hasReference: true, referencePrompt: '按这张图还原', referenceSummary: '{"front":{"baseColor":"#FFFFFF"}}' },
+    ));
+    expect(followUp).toMatchObject({ intent: 'realize', pieces: ['jersey'], by: 'model' });
+    // The classifier sees the stored reference context and the explicit rule that mentions are not concept.
+    expect(prompts.at(-1)).toContain('Reference image uploaded earlier in this conversation');
+    expect(prompts.at(-1)).toContain('#FFFFFF');
+    expect(prompts.at(-1)).toContain('never generate new preview images');
+
+    const chat = await routerPicking({ intent: 'chat', pieces: [] }).route(input('参考图上正面是什么颜色？', { hasReference: true }));
+    expect(chat).toMatchObject({ intent: 'chat', by: 'model' });
+
+    const explicitConcepts = await routerPicking({ intent: 'concept', pieces: [] }).route(input('按参考图重新生成两张效果图', { hasReference: true }));
+    expect(explicitConcepts).toMatchObject({ intent: 'concept', pieces: ['jersey'], by: 'model' });
+
     const empty = suitPieces.map((p) => ({ ...p, designed: false }));
-    expect(routeByRules(input('想要类似篮网的球服', { pieces: empty }))).toMatchObject({ intent: 'design', pieces: ['jersey', 'pant'] });
-    expect(routeByRules(input('黑金配色合适吗？', { pieces: empty }))?.intent).toBe('chat');
+    const design = await routerPicking({ intent: 'design', pieces: [] }).route(input('想要类似篮网的球服', { pieces: empty }));
+    expect(design).toMatchObject({ intent: 'design', pieces: ['jersey', 'pant'], by: 'model' });
+    const advice = await routerPicking({ intent: 'chat', pieces: [] }).route(input('黑金配色合适吗？', { pieces: empty }));
+    expect(advice).toMatchObject({ intent: 'chat', by: 'model' });
+
+    // A clarify follow-up is explained to the model so it can keep the edit intent.
+    await routerPicking({ intent: 'edit', pieces: ['jersey'] }).route(input(
+      '删队名',
+      { lastAssistant: { intent: 'edit', status: 'clarify', pieces: ['jersey'] } },
+    ));
+    expect(prompts.at(-1)).toContain('clarifying question');
   });
 
-  it('uses the model for the rest and falls back to editing the active piece', async () => {
+  it('uses the model for the rest and falls back when it fails', async () => {
     const reply = (content: string) => ({ createChatModel: () => ({ invoke: async () => ({ content }) }) });
     const router = new IntentRouter(reply('好的 {"intent":"design","pieces":[],"reason":"whole style"}') as never);
     // A whole-style change on a set with no piece named covers the set (the pant follows).
@@ -71,6 +110,12 @@ describe('intent rules', () => {
     expect(await router.route(input('上衣改成湖人紫金风格'))).toMatchObject({ intent: 'design', pieces: ['jersey'], by: 'model' });
     const broken = new IntentRouter(reply('not json') as never);
     expect(await broken.route(input('袖子改白色', { activePieceId: 'pant' }))).toMatchObject({ intent: 'edit', pieces: ['jersey'], by: 'fallback' });
+    const empty = suitPieces.map((p) => ({ ...p, designed: false }));
+    expect(await broken.route(input('想要类似篮网的球服', { pieces: empty }))).toMatchObject({ intent: 'design', pieces: ['jersey', 'pant'], by: 'fallback' });
+    // The model may choose realize only when a stored reference image exists.
+    const realizeReply = new IntentRouter(reply('{"intent":"realize","pieces":["jersey"]}') as never);
+    expect(await realizeReply.route(input('把图里漏掉的图案补上', { hasReference: true }))).toMatchObject({ intent: 'realize', pieces: ['jersey'], by: 'model' });
+    expect(await realizeReply.route(input('把图里漏掉的图案补上'))).toMatchObject({ intent: 'edit', pieces: ['jersey'], by: 'model' });
   });
 });
 
@@ -134,10 +179,27 @@ async function pantDoc(color: string): Promise<JerseyDesignDocumentV2> {
   return state.parseDocumentV2({ ...empty, layers: { ...empty.layers, colorControls: { LEFT_PANT: color, RIGHT_PANT: color } } });
 }
 
-function makeChat(routeAs: string) {
+function makeChat(routeAs: string | ((message: string, system: string) => string)) {
   const store = new FakeStore();
   let conceptSeq = 0;
-  const model = { createChatModel: () => ({ invoke: async () => ({ content: `{"intent":"${routeAs}","pieces":[]}` }) }) };
+  const model = {
+    createChatModel: () => ({
+      invoke: async (messages: Array<{ content: unknown }>) => {
+        const system = String(messages[0]?.content ?? '');
+        const human = String(messages[1]?.content ?? '');
+        let intent: string;
+        if (typeof routeAs === 'function') {
+          intent = routeAs(human, system);
+        } else if (system.includes(': 还没有设计') && system.includes('jersey (上衣): 还没有设计')) {
+          // What the real classifier does when nothing is designed yet.
+          intent = /[?？]|吗|你好|你能做什么/.test(human) ? 'chat' : 'design';
+        } else {
+          intent = routeAs;
+        }
+        return { content: JSON.stringify({ intent, pieces: [] }) };
+      },
+    }),
+  };
   const designEdit = {
     runForUser: jest.fn(async (_userId: number, dto: any) => {
       reportProgress('上衣：调整图形 sash', 'agent'); // as the real Agent would, deep inside the call
@@ -259,7 +321,10 @@ describe('DesignChatService', () => {
   });
 
   it('concept -> pick the second preview -> jersey document, pant untouched', async () => {
-    const { send, aiService } = makeChat('edit');
+    const { send, aiService } = makeChat((message, system) => {
+      if (system.includes('jersey (上衣): 还没有设计')) return 'design';
+      return message.includes('参考图') ? 'concept' : 'edit';
+    });
     const first = await send('设计一款黑白球服');
     const offer = await send('给我两张炫酷的参考图', { conversationId: first.conversationId });
     expect(offer.assistantMessage.payload).toMatchObject({ concepts: [{ id: 'k1' }, { id: 'k2' }] });
@@ -284,6 +349,61 @@ describe('DesignChatService', () => {
     await expect(send('前面加竖纹', { conversationId: first.conversationId })).rejects.toThrow('AI 服务暂时不可用');
     expect(store.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'failed' });
     expect(store.conversations[0].currentVersion).toBe(1);
+  });
+
+  it('re-realizes from the stored reference image on a follow-up instead of generating concepts', async () => {
+    const { send, aiService, store } = makeChat('realize');
+    const analysis = { front: { baseColor: '#FFFFFF' } };
+    aiService.realizeReferenceImage
+      .mockImplementationOnce(async (_userId: number, _dto: any, onAnalysisReady: any) => {
+        await onAnalysisReady({ visualAnalysis: analysis, compiled: { graphics: [] }, shortsCompiled: { present: false }, referenceImageUrl: 'http://x/ref.png' });
+        return {
+          costPoints: 5,
+          pointsBalance: 95,
+          result: {
+            message: '完成',
+            design: {
+              explanation: '按参考图还原。',
+              pieces: {
+                jersey: { designDocumentV2: await jerseyDoc('#FFFFFF') },
+                pant: { designDocumentV2: await pantDoc('#FFFFFF') },
+              },
+            },
+          },
+        };
+      })
+      .mockImplementationOnce(async (_userId: number, dto: any, onAnalysisReady: any) => {
+        expect(dto.imageDataUrl).toBeUndefined();
+        expect(dto.referenceImageUrl).toBe('http://x/ref.png');
+        expect(dto.pieces).toEqual(['jersey']);
+        expect(dto.prompt).toContain('用户补充要求：可以将参考图上衣正面斜的文字图案识别出来吗');
+        expect(dto.visualAnalysis).toBeUndefined(); // fresh vision pass focused on the follow-up
+        expect(dto.analysisFocus).toBe('可以将参考图上衣正面斜的文字图案识别出来吗');
+        expect(dto.currentDocuments?.pant).toBeDefined(); // the pant is kept, not rebuilt
+        await onAnalysisReady({ visualAnalysis: { front: { baseColor: '#000000' } }, compiled: { graphics: [] }, shortsCompiled: { present: false }, referenceImageUrl: 'http://x/ref.png' });
+        return {
+          costPoints: 5,
+          pointsBalance: 90,
+          result: {
+            message: '完成',
+            design: { explanation: '重新识别了上衣正面图案。', pieces: { jersey: { designDocumentV2: await jerseyDoc('#000000') } } },
+          },
+        };
+      });
+
+    const first = await send('按这张参考图还原', { imageDataUrl: 'data:image/png;base64,AAAA' });
+    expect(first.changedPieces).toEqual(['jersey', 'pant']);
+    expect(store.conversations[0].state.referenceTask).toMatchObject({ status: 'completed', attempts: 1 });
+
+    const followUp = await send('可以将参考图上衣正面斜的文字图案识别出来吗', { conversationId: first.conversationId, pieceId: 'jersey' });
+    expect(followUp.assistantMessage.intent).toBe('realize');
+    expect(followUp.changedPieces).toEqual(['jersey']);
+    expect((followUp.documents as any).jersey.layers.colorControls.FRONT_BODY).toBe('#000000');
+    expect((followUp.documents as any).pant.layers.colorControls.LEFT_PANT).toBe('#FFFFFF');
+    expect(store.conversations[0].state.referenceTask).toMatchObject({ status: 'completed', attempts: 2 });
+    expect(store.conversations[0].state.referenceTask.prompt).toContain('用户补充要求：可以将参考图上衣正面斜的文字图案识别出来吗');
+    // No concept images were generated.
+    expect(aiService.generateDesign).not.toHaveBeenCalled();
   });
 
   it('continues a failed reference task with the same image and cached visual analysis', async () => {

@@ -72,6 +72,7 @@ export class AiChatDto {
   referenceVisualAnalysis?: unknown;
   referenceCompiled?: unknown;
   referenceShortsCompiled?: unknown;
+  analysisFocus?: string;
 
   @ApiPropertyOptional({ description: '前端生成的消息 ID，重复提交返回同一结果', maxLength: 64 })
   @IsOptional()

@@ -756,10 +756,14 @@ export class AiService {
    * vocabulary (sash, side-panel, hem-band, ...) so the design Agent can
    * rebuild it with add_graphic instead of guessed polygons.
    */
-  async analyzeConceptImagePart(image: { data: string; mimeType: string }): Promise<Record<string, unknown>> {
+  async analyzeConceptImagePart(image: { data: string; mimeType: string }, focus?: string): Promise<Record<string, unknown>> {
     const elementTypes = 'sash | pinstripes | side-panel | side-stripes | hem-band | chevron | shoulder-yoke | chest-band | color-split | gradient-fade | slash-strokes | side-symbols | symbol-row | halftone | geometric-mosaic | stripe-fade | wave-lines | scale-pattern | sunburst | ornament-band | custom-shape | complex-artwork';
+    const focusNote = focus?.trim()
+      ? `Customer follow-up focus (pay extra attention to this detail on the garment, while keeping the JSON structure and rules above): ${focus.trim().slice(0, 300)}`
+      : '';
     const prompt = [
       'You are a senior sportswear technical designer. Analyze the jersey in this image so it can be rebuilt as a print design.',
+      ...(focusNote ? [focusNote] : []),
       'The image may be a catalog shot (front view left, back view right) OR a photo of a person wearing it (usually only the front is visible). If the back is not visible, set "backVisible": false and leave back.elements empty.',
       'Describe ONLY the garment print. Ignore the person, background, shadows, fabric folds, shorts, watermarks, logos, crests, sponsor marks and any text or numbers: never list them as elements.',
       'CRITICAL: Do NOT discard decorative graphics merely because they touch, surround, overlap, or sit behind lettering, a wordmark, or a crest. Exclude only the actual letters/numbers and the actual logo/crest silhouette. Independently identify every surrounding non-text motif (especially stars, bolts, diamonds, and shards) as garment-print elements. A cluster of stars around a team name is NOT a logo: preserve the stars even when they visually frame the wordmark.',
@@ -1570,7 +1574,7 @@ export class AiService {
       const referenceImageUrl = dto.referenceImageUrl || await timed('persist reference image', () =>
         this.persistConceptImage(dto.imageDataUrl!, 'concepts'),
       );
-      const visualAnalysis: any = dto.visualAnalysis || await timed('vision analysis', () => this.analyzeConceptImagePart(image));
+      const visualAnalysis: any = dto.visualAnalysis || await timed('vision analysis', () => this.analyzeConceptImagePart(image, dto.analysisFocus));
       const compiled = (dto.compiledAnalysis as ReturnType<typeof compileReferenceAnalysis> | undefined) || compileReferenceAnalysis(visualAnalysis as any);
       const shortsAnalysis = (visualAnalysis as any).shorts;
       const shortsCompiled: ReturnType<typeof compileShortsReference> = (dto.shortsCompiledAnalysis as ReturnType<typeof compileShortsReference> | undefined) || compileShortsReference(shortsAnalysis);
