@@ -49,9 +49,26 @@ describe('add_text / add_decal per template', () => {
     expect(doc().layers.texts[0]).toMatchObject({ targetPathId: 'NUMBER_FRONT', targetRegion: 'FRONT_BODY' });
 
     const addDecal = byName('add_decal');
-    expect(addDecal.description).toBe('Add or update an independent team badge, crest or sponsor decal specification. Keep it separate from panel surface artwork.');
+    expect(addDecal.description).toContain('PREFER targetSlotId');
+    expect(addDecal.description).toContain('Only when the customer asks for a position no slot covers');
+    // Schema accepts either placement shape; the handler enforces "pick one" and validates it.
     expect(addDecal.schema.safeParse({ ...decalArgs, targetSlotId: 'LOGO_TEAM' }).success).toBe(true);
-    expect(addDecal.schema.safeParse({ ...decalArgs, targetRegion: 'FRONT_BODY', x: 0.5, y: 0.5 }).success).toBe(false);
+    expect(addDecal.schema.safeParse({ ...decalArgs, targetRegion: 'FRONT_BODY', x: 0.5, y: 0.5 }).success).toBe(true);
+    expect(addDecal.schema.safeParse({ ...decalArgs }).success).toBe(true);
+
+    // Slot path still works exactly as before.
+    await addDecal.invoke({ ...decalArgs, id: 'crest-slot', targetSlotId: 'LOGO_TEAM' });
+    expect(doc().layers.decals.find((d) => d.id === 'crest-slot')).toMatchObject({ targetSlotId: 'LOGO_TEAM' });
+
+    // Free fallback position now also works on the jersey, for a spot no slot covers.
+    await addDecal.invoke({ ...decalArgs, id: 'crest-free', targetRegion: 'FRONT_BODY', x: 0.85, y: 0.85 });
+    expect(doc().layers.decals.find((d) => d.id === 'crest-free')).toMatchObject({ targetRegion: 'FRONT_BODY', x: 0.85, y: 0.85 });
+    expect(doc().layers.decals.find((d) => d.id === 'crest-free')?.targetSlotId).toBeUndefined();
+
+    // A region the jersey does not expose for decals is still rejected.
+    await expect(addDecal.invoke({ ...decalArgs, id: 'crest-bad', targetRegion: 'COLLAR', x: 0.5, y: 0.5 })).rejects.toThrow(/Free position needs targetRegion/);
+    // Neither a slot nor a free position: rejected with guidance toward both options.
+    await expect(addDecal.invoke({ ...decalArgs, id: 'crest-none' })).rejects.toThrow(/Set targetSlotId/);
 
     // The jersey add_graphic description has no shorts-only primitives.
     expect(byName('add_graphic').description).not.toContain('seam-stripes');

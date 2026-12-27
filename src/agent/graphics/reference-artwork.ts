@@ -1,5 +1,5 @@
 import type { CompiledReference } from './reference-compiler';
-import { isLogoElement, normalizeSideElements } from './reference-compiler';
+import { attachFlankWedges, isLogoElement, normalizeSideElements } from './reference-compiler';
 import type { NormalizedBox } from '../../image-generation/image-edit.types';
 
 /**
@@ -280,7 +280,7 @@ export function validGarmentBoxes(
 
 /** Placed garment structure, always rebuilt as vectors (never sent to the image model). */
 // color-split is a surface block (like a gradient): in image mode the photo already carries it.
-const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'slash-strokes', 'side-symbols', 'side-stripes', 'symbol-row', 'custom-shape']);
+const STRUCTURAL_TYPES = new Set(['sash', 'pinstripes', 'side-panel', 'side-shards', 'flank-sweep', 'hem-band', 'chevron', 'shoulder-yoke', 'chest-band', 'paint-band', 'slash-strokes', 'side-symbols', 'side-stripes', 'symbol-row', 'custom-shape']);
 
 /**
  * Boxes to repaint when a side is inpainted: lettering/logos, objects lying
@@ -302,7 +302,7 @@ export function inpaintMaskBoxes(view: Record<string, any> | undefined, options:
   const structural = (Array.isArray(view.elements) ? view.elements : [])
     .filter((e: Record<string, any>) => {
       const type = String(e?.type || '').toLowerCase();
-      return STRUCTURAL_TYPES.has(type) && type !== 'side-panel';
+      return STRUCTURAL_TYPES.has(type) && type !== 'side-panel' && type !== 'side-shards' && type !== 'flank-sweep';
     })
     .map((e: Record<string, any>) => toBox(e?.bbox ?? e?.hints?.bbox))
     .filter((b): b is NormalizedBox => Boolean(b) && (!garment || (b!.width * b!.height) / (garment.width * garment.height) < 0.3));
@@ -333,7 +333,7 @@ export function routeReferenceAnalysis(
     const logoBoxes = rawElements.filter(isLogoElement).map((e) => e?.bbox ?? e?.hints?.bbox).filter(Boolean);
     if (logoBoxes.length) view.textBoxes = [...(Array.isArray(view.textBoxes) ? view.textBoxes : []), ...logoBoxes];
     // Drop logos/text, fix colors, merge left/right copies (same rules as the compiler).
-    const normalized = normalizeSideElements(rawElements, view);
+    const normalized = normalizeSideElements(attachFlankWedges(rawElements), view);
     const isArtElement = (e: Record<string, any>) => String(e?.type || '').toLowerCase() === 'complex-artwork';
     const artElements = normalized.filter(isArtElement);
     const vectorElements = normalized.filter((e) => !isArtElement(e));

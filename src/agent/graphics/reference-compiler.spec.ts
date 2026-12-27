@@ -142,6 +142,69 @@ describe('reference compiler', () => {
     expect(compiled.unresolved).toEqual([expect.objectContaining({ type: 'custom-shape', side: 'front' })]);
   });
 
+  it('compiles multi-color stacked hem bands from hints', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#111111', elements: [
+        { type: 'hem-band', color: '#C8102E', description: 'three horizontal bands at the hem', hints: { colors: ['#111111', '#FFFFFF', '#C8102E'] } },
+      ] },
+    });
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'hem-band', count: 3, colors: ['#111111', '#FFFFFF', '#C8102E'] });
+  });
+
+  it('localizes a side checkerboard to the lower flanks from its bbox', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        garmentBox: [0.1, 0.1, 0.5, 0.9],
+        baseColor: '#F5D033',
+        elements: [{
+          type: 'halftone', color: '#111111',
+          description: 'black checkerboard squares along the lower side seams',
+          bbox: [0.14, 0.55, 0.46, 0.89],
+          hints: { motif: 'checker', largestAt: 'sides' },
+        }],
+      },
+    });
+    expect(compiled.graphics[0]).toMatchObject({ dotShape: 'checker', sides: 'both', sizeJitter: 0.3, columns: 44, extent: 0.16 });
+    expect(compiled.graphics[0].yStart).toBeGreaterThan(0.4);
+    expect(compiled.graphics[0].yStart).toBeLessThan(0.65);
+    expect(compiled.graphics[0].yEnd).toBeUndefined();
+  });
+
+  it('confines a side halftone to the lower body from wording when there is no bbox', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        baseColor: '#F5D033',
+        elements: [{
+          type: 'halftone', color: '#111111',
+          description: 'black checkerboard squares on the lower side seams',
+          hints: { motif: 'checker', largestAt: 'sides' },
+        }],
+      },
+    });
+    expect(compiled.graphics[0]).toMatchObject({ dotShape: 'checker', sides: 'both', yStart: 0.68, sizeJitter: 0.3, columns: 44, extent: 0.16 });
+  });
+
+  it('localizes "checkerboard fade at the lower side seams" even when hints say bottom / dissolve none', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        baseColor: '#F4DF32',
+        elements: [{
+          type: 'halftone', color: '#121212',
+          description: 'Checkerboard halftone fade pattern at the lower side seams',
+          hints: { motif: 'checker', largestAt: 'bottom', sizeChange: 'uniform', coverage: 'partial', density: 'medium', dissolve: 'none' },
+        }],
+      },
+    });
+    expect(compiled.graphics[0]).toMatchObject({
+      primitive: 'halftone', dotShape: 'checker', sides: 'both', solidEdge: 'left',
+      extent: 0.16, columns: 44, minDotScale: 1, sizeJitter: 0.3, yStart: 0.68,
+    });
+  });
+
   it('keeps the sash direction the back view shows', () => {
     // covered below
   });
@@ -225,8 +288,32 @@ describe('reference compiler', () => {
     expect(compiled.unresolved).toHaveLength(0);
     expect(compiled.graphics[0]).toMatchObject({ primitive: 'color-split', solidEdge: 'top', y: 0.4, edgeShape: 'wave', amplitude: 0.018, colors: ['#F2C94C', '#3FA7D6'] });
     expect(compiled.graphics[1]).toMatchObject({ primitive: 'shoulder-yoke', edgeShape: 'zigzag' });
-    expect(compiled.graphics[2]).toMatchObject({ primitive: 'chest-band', edgeShape: 'torn', curve: 0 });
+    expect(compiled.graphics[2]).toMatchObject({ primitive: 'paint-band', y: 0.4, height: 0.11, curve: 0, amplitude: 0.022 });
     expect(compiled.graphics[3]).toMatchObject({ primitive: 'chest-band', count: 3, colors: ['#2E9E4A', '#F2C94C', '#2E9E4A'] });
+  });
+
+  it('compiles painted brush bands and the new ornament motifs, keeping plain torn chest bands', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1B2040', elements: [
+        { type: 'paint-band', color: '#F26B1D', description: 'hand-painted orange brush stroke across the chest with paint splatter', hints: { position: 'chest', thickness: 'wide', shape: 'arched', colors: ['#F26B1D', '#F2C94C'], droplets: 22, dotSize: 0.02, angle: 6 } },
+        { type: 'chest-band', color: '#FFFFFF', description: 'white torn-edge chest band', hints: { edge: 'torn', position: 'chest', thickness: 'medium' } },
+        { type: 'custom-shape', color: '#111111', description: 'black painted brush stroke band across the chest', hints: { thickness: 'medium' } },
+        { type: 'ornament-band', color: '#C8102E', description: 'red flame border of repeating fire tongues down both side seams', hints: { layout: 'side-bands' } },
+        { type: 'ornament-band', color: '#E8B430', description: 'all-over four-leaf clover rows', hints: { layout: 'rows', rowHeight: 'small' } },
+        { type: 'ornament-band', color: '#FFFFFF', description: 'black and white houndstooth border down the side seams', hints: { layout: 'side-bands', width: 'narrow' } },
+        { type: 'ornament-band', color: '#1D4ED8', description: 'diagonal slash hatch border along the side seams', hints: { layout: 'side-bands' } },
+      ] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    const [painted, torn, styled, flames, clover, houndstooth, slashes] = compiled.graphics;
+    expect(painted).toMatchObject({ primitive: 'paint-band', y: 0.4, height: 0.11, curve: 0.05, angle: 6, colors: ['#F26B1D', '#F2C94C'], count: 22, dotSize: 0.02 });
+    expect(torn).toMatchObject({ primitive: 'chest-band', edgeShape: 'torn', curve: 0 });
+    expect(styled).toMatchObject({ primitive: 'paint-band', height: 0.07 });
+    expect(flames).toMatchObject({ primitive: 'ornament-band', motif: 'flames', layout: 'side-bands' });
+    expect(clover).toMatchObject({ primitive: 'ornament-band', motif: 'clover', layout: 'rows' });
+    expect(houndstooth).toMatchObject({ primitive: 'ornament-band', motif: 'houndstooth', layout: 'side-bands', width: 0.06 });
+    expect(slashes).toMatchObject({ primitive: 'ornament-band', motif: 'slashes', layout: 'side-bands' });
   });
 
   it('maps seam stripes, sawtooth teeth, hatch ornaments, star rows and honeycomb dots', () => {

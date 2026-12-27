@@ -32,13 +32,26 @@ import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles'
 import { compileReferenceAnalysis } from '../agent/graphics/reference-compiler';
 import { buildExtractPrompt, buildSiblingPrompt, EXTRACT_NEGATIVE, inpaintMaskBoxes, orderExtractJobs, planReferenceArtwork, routeReferenceAnalysis, validGarmentBoxes } from '../agent/graphics/reference-artwork';
 import { getImageSize } from '../image-generation/image-edit.types';
+import { measureFlankSides } from '../agent/graphics/reference-measure';
 import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
 import type { GraphicSpec } from '../agent/graphics/garment-graphics';
 import { prepareExtractInput, prepareInpaintInputs } from '../agent/graphics/reference-prep';
 import { GarmentSetService } from '../agent/garment-set/garment-set.service';
 import { repairJsonBrackets, repairJsonUnquotedKeys } from '../common/json-repair';
 import { buildShortsRealizationPrompt, compileShortsReference, inheritJerseyGraphics, reuseJerseyArtwork } from '../agent/garment-set/shorts-reference';
-import { compileJerseyLettering, compileShortsLettering, describeTextCalls, readLettering } from '../agent/graphics/reference-lettering';
+import { planJerseyLettering, compileShortsLettering, describeTextCalls, readLettering } from '../agent/graphics/reference-lettering';
+import type { JerseyTextCall } from '../agent/graphics/reference-lettering';
+import {
+  buildFallbackJerseyText,
+  buildLetteringEditPrompt,
+  buildLetteringFallbackPrompt,
+  LETTERING_NEGATIVE,
+  letteringCropBox,
+  letteringOutputSize,
+  letteringOverlayPosition,
+  pickLetteringBackgroundColor,
+} from '../agent/graphics/reference-lettering-image';
+import { removeFlatBackground } from '../image-generation/background-removal';
 import { toClientError } from './ai-client-error';
 import type { PieceLinkInfo } from '../agent/garment-set/garment-set-document.schema';
 import type { ProductDefinition, ProductPieceDefinition } from '../boundary/product-definitions';
@@ -757,7 +770,7 @@ export class AiService {
    * rebuild it with add_graphic instead of guessed polygons.
    */
   async analyzeConceptImagePart(image: { data: string; mimeType: string }, focus?: string): Promise<Record<string, unknown>> {
-    const elementTypes = 'sash | pinstripes | side-panel | side-stripes | hem-band | chevron | shoulder-yoke | chest-band | color-split | gradient-fade | slash-strokes | side-symbols | symbol-row | halftone | geometric-mosaic | stripe-fade | wave-lines | scale-pattern | sunburst | ornament-band | custom-shape | complex-artwork';
+    const elementTypes = 'sash | pinstripes | side-panel | flank-sweep | side-shards | side-stripes | hem-band | chevron | shoulder-yoke | chest-band | paint-band | color-split | gradient-fade | slash-strokes | side-symbols | symbol-row | halftone | geometric-mosaic | stripe-fade | wave-lines | scale-pattern | sunburst | ornament-band | custom-shape | complex-artwork';
     const focusNote = focus?.trim()
       ? `Customer follow-up focus (pay extra attention to this detail on the garment, while keeping the JSON structure and rules above): ${focus.trim().slice(0, 300)}`
       : '';
@@ -769,26 +782,27 @@ export class AiService {
       'CRITICAL: Do NOT discard decorative graphics merely because they touch, surround, overlap, or sit behind lettering, a wordmark, or a crest. Exclude only the actual letters/numbers and the actual logo/crest silhouette. Independently identify every surrounding non-text motif (especially stars, bolts, diamonds, and shards) as garment-print elements. A cluster of stars around a team name is NOT a logo: preserve the stars even when they visually frame the wordmark.',
       'For a cluster of distinct stars or other repeated symbols on the chest, do NOT summarize it as one logo, one crest, or one generic artwork. Emit one custom-shape element per clearly visible symbol, each with its own tight bbox in whole-image coordinates, color, and hints.symbol (for example "star"). If the symbols form a genuinely straight, evenly spaced horizontal row, symbol-row is allowed; for an irregular cluster, individual custom-shape elements are required so their positions and sizes can be reconstructed.',
       'Before returning JSON, perform a dedicated motif audit of the front and back: inspect the chest area around and behind lettering, both side panels, shoulders, and lower hem. Count visible stars/bolts/diamonds separately from letters and logos. If any decorative motifs are visible, they MUST appear in elements with bounding boxes; do not omit them just because the main wordmark is more visually prominent.',
+      'Asymmetry check: a bold diagonal band sweeping from the side seam down to the hem, or a white fan-hatched lower-side wedge, may appear on only ONE flank of a view (front-left on the front photo, and the opposite viewer side on the back photo). Look at each flank separately; do not default to "both sides" unless the sweep genuinely appears on both.',
       'Shorts are never part of front/back: when the image shows the shorts or pants of the uniform, describe them separately in "shorts" (see below).',
       'baseColor = the color covering the LARGEST area of that body panel (not the trim, not a pattern color).',
       'Break each visible side into a base color plus graphic elements. Classify every element with exactly one type from: ' + elementTypes + '.',
-      'Type guide: sash = one diagonal band across the body, straight or curved (an arc or swoosh from a shoulder/armpit down to the hem or waist); pinstripes = several thin parallel VERTICAL or slightly slanted lines of even thickness (horizontal lines are stripe-fade); side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = a solid color BLOCK covering the shoulders/upper chest (a thin line along the collar or armholes is trimColor/collarColor, NOT a yoke); chest-band = a horizontal band (straight or arched) running across the chest from side to side, OR a group of 2-5 thin stacked parallel stripes across the chest, OR a band with a wavy / zigzag / torn-brush edge; color-split = the body divided into two LARGE color areas (top vs bottom, or left half vs right half) by one dividing edge that is straight, angled, arched, V-shaped, wavy, zigzag, torn/brushed or spiky (streaks, flames or grass-like spikes shooting from one color into the other); a two-tone body is a color-split, never a gradient or a yoke when the block reaches below the chest; side-stripes = 1-6 THIN parallel lines running down along the side seam(s) (racing stripes, multi-line piping), not a solid panel; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = a column of motifs placed along the side seams/flanks: stars, lightning bolts, sawtooth teeth / triangle shards sitting on the seam (triangle), stacked V arrows (chevron), diamonds, diagonal hatching bars (slash) or dots (circle) (a column of small ones, one big partial star, or one tall bolt); symbol-row = a horizontal ROW of small repeated symbols (stars, diamonds, dots...) across the chest or a band; halftone = MANY small, separate, solid motifs (dots, diamonds, squares, hexagons/honeycomb, small stars, crosses, or a checkerboard of squares) on a regular grid with gaps between them, whether they shrink gradually, stay the same size or break up into scattered pixels; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; stripe-fade = HORIZONTAL stripes across the body (often getting thinner or sparser away from the hem or the shoulders), or speed lines that taper to points as they run away from one edge; wave-lines = many parallel wavy, zigzag or topographic contour lines (op-art waves, contour map lines), all-over or fading from one edge; scale-pattern = fish-scale / seigaiha / Japanese wave pattern of overlapping concentric arcs; sunburst = straight radial rays fanning out from one point (the hem centre, a lower corner or both lower corners); ornament-band = a GEOMETRIC tribal / aztec / folk border or pattern built from repeated units (diamond chains, zigzags, triangle rows, stepped pyramids, greek key / meander, arrows), either as a vertical border along the side seams or as horizontal rows covering the body; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral, brush texture, or any all-over texture that is not geometric tiles.',
-      'artwork (one per side, REQUIRED): decide whether that side contains ARTWORK, i.e. something that cannot be drawn with the geometric types above: an illustration, mascot or animal, a photographic or painted texture, camouflage, marble, floral / damask / paisley / baroque ornament, brush strokes, grunge or another free-form composition. Gradients, dots/halftone, stripes and pinstripes, horizontal fade stripes, wavy / contour lines, fish-scale waves, straight radial rays, faint tone-on-tone lines, diamonds/triangles/tiles, panels, bands, sashes and chevrons, two-tone body splits (even with wavy, zigzag, torn or spiky/streak edges), sawtooth teeth, rows of stars and GEOMETRIC tribal / aztec borders made of repeated diamonds, zigzags, triangles or steps (ornament-band) are NOT artwork: always list them as elements with the closest type, even if the match is imperfect. Exception, these ARE artwork: curvy or figurative ethnic / folk ornament (batik, paisley, floral or animal motifs, songket brocade), camouflage-like fields of irregular multi-colored shards, brush / claw / grunge textures, and dots or tiles that appear only INSIDE other shapes.',
+      'Type guide: sash = one diagonal band across the body, straight or curved (an arc or swoosh from a shoulder/armpit down to the hem or waist); pinstripes = several thin parallel VERTICAL or slightly slanted lines of even thickness (horizontal lines are stripe-fade); side-panel = solid color panel along the side seam from armpit to hem, optionally with a column of small ornaments inside it; flank-sweep = ONE bold diagonal band that leaves the side seam at armpit/chest/waist and sweeps inward down to the hem (on the viewer LEFT or RIGHT flank, not crossing from one side to the other), optionally with an outer wedge between the seam and the band (often white/filled with fine fan or diagonal hatch lines radiating from the lower side corner); report it as one element (the fan lines are part of this element, do NOT also list a sunburst) and give its actual sides left|right|both; side-shards = a LAYERED side-seam graphic of nested sharp jagged lightning / crystal shards in 2-6 colors (e.g. green outer silhouette, white middle layer, black core), running from armpit to hem along the flank; unlike side-panel (one solid or blended panel with a shaped inner edge) or side-symbols (a column of separate motifs); hem-band = horizontal band(s) at the bottom hem; chevron = V-shaped band; shoulder-yoke = a solid color BLOCK covering the shoulders/upper chest (a thin line along the collar or armholes is trimColor/collarColor, NOT a yoke); chest-band = a horizontal band (straight or arched) running across the chest from side to side, OR a group of 2-5 thin stacked parallel stripes across the chest, OR a band with a wavy / zigzag / torn edge; when BOTH a shoulder-yoke and a lower chest-band/wordmark band are visible, check carefully whether the base body color actually shows between the bottom of the yoke and the top of the lower band (even a thin strip counts): if it does, they are two separate elements with a real gap, so pick a shoulder-yoke depth shallow enough to leave that gap (never let the yoke reach down to or past the lower band); only report them as touching/merged when the photo genuinely shows no base color between them; paint-band = ONE thick hand-painted brush-stroke band running across the body (usually the chest) with ragged / frayed edges, dry-brush streaks and gaps, optional layered 2-4 paint colors (top to bottom inside the stroke) and paint splatter droplets around it; color-split = the body divided into two LARGE color areas (top vs bottom, or left half vs right half) by one dividing edge that is straight, angled, arched, V-shaped, wavy, zigzag, torn/brushed or spiky (streaks, flames or grass-like spikes shooting from one color into the other); a two-tone body is a color-split, never a gradient or a yoke when the block reaches below the chest; side-stripes = 1-6 THIN parallel lines running down along the side seam(s) (racing stripes, multi-line piping), not a solid panel; gradient-fade = a smooth color transition: one color fading out, OR several colors blending into each other (e.g. cyan to magenta); slash-strokes = a few parallel pointed claw/slash marks; side-symbols = a column of motifs placed along the side seams/flanks: stars, lightning bolts, sawtooth teeth / triangle shards sitting on the seam (triangle), stacked V arrows (chevron), diamonds, diagonal hatching bars (slash) or dots (circle) (a column of small ones, one big partial star, or one tall bolt); symbol-row = a horizontal ROW of small repeated symbols (stars, diamonds, dots...) across the chest or a band; halftone = MANY small, separate, solid motifs (dots, diamonds, squares, hexagons/honeycomb, small stars, crosses, or a checkerboard of squares) on a regular grid with gaps between them, whether they shrink gradually, stay the same size or break up into scattered pixels; geometric-mosaic = an all-over field of LARGER geometric tiles (argyle diamonds, triangles, hexagons, shards) that may overlap, vary in size, be tone-on-tone or translucent, and may fade toward one edge; stripe-fade = HORIZONTAL stripes across the body (often getting thinner or sparser away from the hem or the shoulders), or speed lines that taper to points as they run away from one edge; wave-lines = many parallel wavy, zigzag or topographic contour lines (op-art waves, contour map lines), all-over or fading from one edge; scale-pattern = fish-scale / seigaiha / Japanese wave pattern of overlapping concentric arcs; sunburst = straight radial rays fanning out from one point (the hem centre, a lower corner or both lower corners); ornament-band = a GEOMETRIC tribal / aztec / folk border or pattern built from repeated units (diamond chains, zigzags, triangle rows, stepped pyramids, greek key / meander, arrows, flame rows, four-leaf clovers, houndstooth checks, diagonal slash bars), either as a vertical border along the side seams or as horizontal rows covering the body; custom-shape = ONE single geometric shape (a star, a lightning bolt); complex-artwork = anything else: illustration, camouflage, marble, floral prints, all-over brush/grunge textures, or any all-over texture that is not geometric tiles.',
+      'artwork (one per side, REQUIRED): decide whether that side contains ARTWORK, i.e. something that cannot be drawn with the geometric types above: an illustration, mascot or animal, a photographic or painted texture, camouflage, marble, floral / damask / paisley / baroque ornament, all-over brush strokes, grunge or another free-form composition. Gradients, dots/halftone, stripes and pinstripes, horizontal fade stripes, wavy / contour lines, fish-scale waves, straight radial rays, faint tone-on-tone lines, diamonds/triangles/tiles, panels, bands, sashes and chevrons, layered jagged lightning / shard side graphics (side-shards, including multi-color nested shards running along the side seams), two-tone body splits (even with wavy, zigzag, torn or spiky/streak edges), sawtooth teeth, rows of stars, diagonal flank sweeps with an outer fan-hatched wedge (flank-sweep), GEOMETRIC tribal / aztec borders made of repeated diamonds, zigzags, triangles or steps (ornament-band), flame-row / four-leaf-clover / houndstooth / slash borders (ornament-band) and a single painted brush-stroke band across the body with frayed edges, dry-brush gaps, layered paint colors or splatter (paint-band) are NOT artwork: always list them as elements with the closest type, even if the match is imperfect. Exception, these ARE artwork: curvy or figurative ethnic / folk ornament (batik, paisley, floral or animal motifs, songket brocade), camouflage-like fields of irregular multi-colored shards, all-over brush / claw / grunge textures (not one horizontal painted band), and dots or tiles that appear only INSIDE other shapes.',
       'artwork = {"present": false} when there is none; otherwise {"present": true, "description": "what it looks like and where it sits on the panel", "printKind": "repeat"|"placement", "colors": [hex], "bbox": [x0,y0,x1,y1] (0-1 of the WHOLE image, around the artwork on this side)}. Never list artwork as an element (do not use complex-artwork in elements). Logos, crests, lettering and numbers are never artwork.',
       'Give a bbox [x0,y0,x1,y1] (0-1 of the WHOLE image) and a "color" hex for EVERY element.',
-      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem, center-hem (viewer perspective), width narrow|medium|wide, curve none|slight|medium|strong (how much the band bends between from and to), bulge down|up (down = the arc sags toward the hem, up = it bulges toward the shoulders), accentLines 0|1|2 (thin lines following the band); pinstripes -> count, angle (0 = vertical); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, edge straight|wave|zigzag|flame|brush (profile of the INNER edge of the panel: zigzag = sawtooth teeth, flame = flame tongues / spikes shooting into the body, brush = ragged paint-brush or torn strokes), amplitude small|medium|large (how far those teeth / flames reach into the body), count (number of teeth / flames per side), shape straight|bow|flare|crescent|hourglass (inner edge: bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist; a curved stripe or swoosh running down the flank is a narrow side-panel with that shape), pipingCount 0|1|2 (thin lines following the inner edge), colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color; for a banded panel the repeating bar colors in order), bands (only when the panel is made of many short color bars stacked down the seam that repeat, e.g. red / yellow / navy barber bars: count every single bar down ONE side from armpit to hem, each color stripe counts as one bar, usually 15-40; such a column is a side-panel with bands, NOT side-symbols, side-stripes or a gradient), bandAngle (slant of those bars in degrees, 0 = horizontal), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar|chevron|slash (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder, chevron = stacked V arrows, slash = diagonal hatching bars), ornamentColor (hex), ornamentCount (per side); side-stripes -> count (lines per side), thickness thin|medium|thick, colors (hex list from the seam inward), sides left|right|both, startAt armpit|chest|waist; geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched, count (stacked stripes, 1-5), colors (one hex per stripe, top to bottom), edge straight|wave|zigzag|torn; color-split -> solidColorSide top|bottom|left|right (the side of the dividing edge where THIS element color sits), position (0-1 of the body height for top/bottom, of the width for left/right: where the dividing edge sits), edge straight|angled|arc|v|wave|zigzag|torn|spikes, angle (degrees, for angled; positive rises to the right), amplitude small|medium|large (how deep the waves/teeth/bulge are), count (waves across, zigzag teeth or spikes), spikeLength short|medium|long, stripeColors (hex list of thin stripes running along the dividing edge, from the edge outward, if any); hem-band -> count; chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v|wave|zigzag|torn, depth shoulder|upper-chest|chest|armpit (where its lower edge sits), bulge down|up (arc / v only: down = the lower edge sags toward the hem in the middle like a U; up = the body color arches UP into the yoke in the middle like an inverted U, so the yoke is shallower at the centre than at the sides); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt|triangle|chevron|diamond|slash|circle, count (per side), size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined), colors (hex list when the symbols alternate colors); symbol-row -> symbol star|diamond|circle|chevron|triangle|slash|bolt, count, size small|medium|large, position upper-chest|chest|mid|lower, spread narrow|medium|wide, colors, outlineColor; slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
-      'halftone -> motif circle|diamond|square|hexagon|star|cross|checker, largestAt top|bottom|left|right|sides (where the motifs are BIGGEST; sides = along both side seams, shrinking toward the centre; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest), dissolve none|some|strong (motifs randomly missing / scattered pixels).',
-      'stripe-fade -> orientation across|along (across = lines parallel to the hem or shoulders, along = speed lines running away from one edge), solidEdge top|bottom|left|right (where the lines are thickest / start), sizeChange shrinking|uniform (shrinking = lines get thinner away from solidEdge), coverage full|most|half|partial, count (lines), thickness thin|medium|thick (the thickest line), colors (when the lines alternate colors); wave-lines -> style wave|contour|zigzag, solidEdge top|bottom|left|right|none (edge where the lines are strongest; none = even all-over), coverage, count (lines), waves (crests across the body, 1-8), amplitude small|medium|large, thickness thin|medium|thick, colors; scale-pattern -> solidEdge top|bottom|none (edge the scales rise from; none = all-over), coverage, size large|medium|small (about 6 / 8 / 11 scales across), rings (2-4 concentric rings per scale), gapColor (hex between the rings); sunburst -> origin center-hem|left-hem|right-hem|both-corners|center-neck, count (rays per fan), rayWidth thin|medium|wide, length short|medium|long, colors; ornament-band -> layout side-bands|rows, motif diamond-chain|zigzag|triangles|stepped|greek-key|arrows, width narrow|medium|wide (side bands), rowHeight small|medium|large (rows), solidEdge top|bottom (rows: where they start), coverage (rows), sides left|right|both, startAt armpit|chest|waist, backgroundColor (hex of the band background, if the border has its own background), colors (motif colors).',
+      'Hints per type: sash -> from/to anchors left-shoulder, right-shoulder, left-armpit, right-armpit, left-waist, right-waist, left-hem, right-hem, center-hem (viewer perspective), width narrow|medium|wide, curve none|slight|medium|strong (how much the band bends between from and to), bulge down|up (down = the arc sags toward the hem, up = it bulges toward the shoulders), accentLines 0|1|2 (thin lines following the band); pinstripes -> count, angle (0 = vertical); flank-sweep -> sides left|right|both (inspect EACH flank separately: when only one flank shows the diagonal band + fan wedge, report that viewer side only, not both), startAt armpit|chest|waist, width narrow|medium|wide (band thickness, about 6.5% / 9.5% / 13% of body width), reach (0.3-0.8: how far inward the band centre reaches at the hem as a fraction of body width; 0.5-0.6 = just past the centre), cut straight|angled, taper (-0.6..0.6), curve (-0.3..0.3: bow of the band, >0 toward the body centre), secondaryColor (hex fill of the outer wedge between the seam and the band, usually white), count (number of fine fan / hatch lines across that wedge, 1-40), accentLines 0|1|2 (thin piping along the band edge); side-panel -> width narrow|medium|wide (narrow = about 5% of the body width, medium = 8%, wide = 13% on EACH side), sides left|right|both, cut straight|angled, edge straight|wave|zigzag|flame|brush (profile of the INNER edge of the panel: zigzag = sawtooth teeth, flame = flame tongues / spikes shooting into the body, brush = ragged paint-brush or torn strokes), amplitude small|medium|large (how far those teeth / flames reach into the body), count (number of teeth / flames per side), shape straight|bow|flare|crescent|hourglass (inner edge: bow = smooth arc bulging toward the centre, flare = narrow at the armpit curving wider toward the hem, crescent = wide under the armpit curving narrower toward the hem, hourglass = pinched at the waist; a curved stripe or swoosh running down the flank is a narrow side-panel with that shape), pipingCount 0|1|2 (thin lines following the inner edge), colors (2-5 hex from the top of the panel down to the hem, only when the panel itself changes color; for a banded panel the repeating bar colors in order), bands (only when the panel is made of many short color bars stacked down the seam that repeat, e.g. red / yellow / navy barber bars: count every single bar down ONE side from armpit to hem, each color stripe counts as one bar, usually 15-40; such a column is a side-panel with bands, NOT side-symbols, side-stripes or a gradient), bandAngle (slant of those bars in degrees, 0 = horizontal), edgeColor (hex of a thin piping line along its inner edge, if any), ornament none|circle|medallion|star|diamond|bar|chevron|slash (small motifs in a column inside the panel; bar = short horizontal dashes like a ladder, chevron = stacked V arrows, slash = diagonal hatching bars), ornamentColor (hex), ornamentCount (per side); side-shards -> width narrow|medium|wide (deepest reach into the body: about 9% / 14% / 22% of body width), sides left|right|both, startAt armpit|chest|waist, cut straight|angled, count (2-6 major sharp spikes / shard tips per side), amplitude small|medium|large (how far the teeth pull back toward the seam between sharp tips), taper (-0.6..0.6, >0 widens toward the hem), colors (2-6 hex of the nested layers from the OUTER silhouette inward, e.g. green then white then black), secondaryColor (second layer when only two colors), seed (0-99999); side-stripes -> count (lines per side), thickness thin|medium|thick, colors (hex list from the seam inward), sides left|right|both, startAt armpit|chest|waist; geometric-mosaic -> shape diamond|triangle|hexagon|shard, size large|medium|small (about 5 / 7 / 10 tiles across the chest), proportion tall|regular|wide (tile height vs width), overlap none|slight|heavy, sizeVariation uniform|varied|random, transparency opaque|translucent|very-translucent, colors (2-5 hex of the tiles), fadeFrom top|bottom|left|right|none (edge where the tiles are MOST visible), coverage full|most|half|partial; chest-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched, count (stacked stripes, 1-5), colors (one hex per stripe, top to bottom), edge straight|wave|zigzag|torn; paint-band -> position upper-chest|chest|mid, thickness thin|medium|wide, shape straight|arched, angle (degrees), colors (2-4 hex layered top to bottom inside one stroke), droplets (splatter droplet count, 0-40), dotSize (largest droplet diameter as fraction of the chest width), amplitude small|medium|large (ragged edges); color-split -> solidColorSide top|bottom|left|right (the side of the dividing edge where THIS element color sits), position (0-1 of the body height for top/bottom, of the width for left/right: where the dividing edge sits), edge straight|angled|arc|v|wave|zigzag|torn|spikes, angle (degrees, for angled; positive rises to the right), amplitude small|medium|large (how deep the waves/teeth/bulge are), count (waves across, zigzag teeth or spikes), spikeLength short|medium|long, stripeColors (hex list of thin stripes running along the dividing edge, from the edge outward, if any); hem-band -> count (1-3 stacked bands), colors (one hex per band from the hem upward, only when the bands differ); chevron -> position upper-chest|mid|lower, direction down|up, count; shoulder-yoke -> edgeShape flat|arc|v|wave|zigzag|torn, depth shoulder|upper-chest|chest|armpit (where its lower edge sits; if a chest-band/wordmark band sits lower on the body with base color visible above it, pick a depth shallow enough that the yoke stops above that band, leaving the gap), bulge down|up (arc / v only: down = the lower edge sags toward the hem in the middle like a U; up = the body color arches UP into the yoke in the middle like an inverted U, so the yoke is shallower at the centre than at the sides); gradient-fade -> solidEdge top|bottom|left|right, coverage full|most|half|partial, colors (ordered hex list from solidEdge outward when 2+ colors blend), solidPortion (0-0.9: how much stays fully solid before the fade); side-symbols -> symbol star|bolt|triangle|chevron|diamond|slash|circle, count (per side), size small|medium|large|huge, sides left|right|both, position upper|mid|lower|full, outlineColor (hex if outlined), colors (hex list when the symbols alternate colors); symbol-row -> symbol star|diamond|circle|chevron|triangle|slash|bolt, count, size small|medium|large, position upper-chest|chest|mid|lower, spread narrow|medium|wide, colors, outlineColor; slash-strokes -> count, angle (degrees from horizontal, positive rises to the right), position (e.g. lower-left, lower-right, upper-chest), sides left|right|both, length short|medium|long, thickness thin|medium|thick;',
+      'halftone -> motif circle|diamond|square|hexagon|star|cross|checker, largestAt top|bottom|left|right|sides (where the motifs are BIGGEST; sides = along both side seams, shrinking toward the centre; look carefully), sizeChange shrinking|uniform, coverage full|most|half|partial (how much of the body the motifs cover), density sparse|medium|dense (about 9 / 13 / 17 motifs across the chest), dissolve none|some|strong (motifs randomly missing / scattered pixels), yStart / yEnd (0-1 fraction of the body height, only when the field covers a band of the body such as a checkerboard confined to the lower flanks). A checkerboard / pixel-fade band along the lower side seams (squares strongest at the outer lower side seams, shrinking / breaking into scattered pixels toward the centre and upward) is ONE halftone element: motif checker, largestAt sides, dissolve some, yStart where the band begins, and a tight bbox around the printed band (not the whole body).',
+      'stripe-fade -> orientation across|along (across = lines parallel to the hem or shoulders, along = speed lines running away from one edge), solidEdge top|bottom|left|right (where the lines are thickest / start), sizeChange shrinking|uniform (shrinking = lines get thinner away from solidEdge), coverage full|most|half|partial, count (lines), thickness thin|medium|thick (the thickest line), colors (when the lines alternate colors); wave-lines -> style wave|contour|zigzag, solidEdge top|bottom|left|right|none (edge where the lines are strongest; none = even all-over), coverage, count (lines), waves (crests across the body, 1-8), amplitude small|medium|large, thickness thin|medium|thick, colors; scale-pattern -> solidEdge top|bottom|none (edge the scales rise from; none = all-over), coverage, size large|medium|small (about 6 / 8 / 11 scales across), rings (2-4 concentric rings per scale), gapColor (hex between the rings); sunburst -> origin center-hem|left-hem|right-hem|both-corners|center-neck, count (rays per fan), rayWidth thin|medium|wide, length short|medium|long, colors; ornament-band -> layout side-bands|rows, motif diamond-chain|zigzag|triangles|stepped|greek-key|arrows|flames|clover|houndstooth|slashes, width narrow|medium|wide (side bands), rowHeight small|medium|large (rows), solidEdge top|bottom (rows: where they start), coverage (rows), sides left|right|both, startAt armpit|chest|waist, backgroundColor (hex of the band background, if the border has its own background), colors (motif colors).',
       'custom-shape / complex-artwork -> printKind repeat|placement (repeat = an all-over texture that can tile, e.g. marble, damask, camouflage; placement = ONE composition over the panel, e.g. a radial burst, a mascot, a scene), colors (hex list), bbox [x0,y0,x1,y1] = 0-1 box in the WHOLE image around a clean, representative area of this artwork on this side (inside the garment, avoid letters, numbers, logos, seams and the other view; for placement prints cover the whole artwork), panelBox {x,y,width,height} = 0-1 part of that body panel the artwork covers (full panel = {"x":0,"y":0,"width":1,"height":1}).',
       'collarColor = neckline trim color; trimColor = sleeve cuff / armhole trim color (often different from the body). Hex colors must include "#" and be estimated from the pixels.',
       'garmentBox = [x0,y0,x1,y1], 0-1 box in the WHOLE image around the jersey BODY of that view only (shoulders to hem, armpit to armpit). It must NOT include the other view, shorts, a person, logos outside the garment, or the background beyond the garment. If the views overlap, keep the box on the part of this view that is not covered.',
       'occluderTop = if another object (shorts, a brand logo, the other view) is placed OVER the lower part of this jersey, the y (0-1, whole image) where that object starts covering the jersey; otherwise null. Do not shrink garmentBox for it.',
       'textBoxes = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every piece of lettering, number, logo, crest or sponsor mark printed on that view (team name, player name, numbers, brand logos); [] if none. These are NOT elements.',
-      'lettering = the readable team name, player name and numbers printed on that view: [{"text": the exact characters as printed (keep the case; join stacked lines with one space), "role": "team-name" | "player-name" | "number" | "other", "color": hex of the letter fill, "outlineColor": hex of an outline or drop shadow around the letters, or null, "style": "block" | "script" | "serif", "box": [x0,y0,x1,y1] (0-1 of the WHOLE image)}]; [] if none. Never include brand, manufacturer or league logos (swoosh, league marks) or sponsor marks. Lettering is never an element.',
+      'lettering = the readable team name, player name and numbers printed on that view: [{"text": the exact characters as printed (keep the case; join stacked lines with one space), "role": "team-name" | "player-name" | "number" | "other", "color": hex of the letter fill, "outlineColor": hex of an outline or drop shadow around the letters, or null, "style": "block" | "script" | "serif", "angle": tilt in degrees from horizontal (positive rises to the right, 0 when horizontal), "curved": true when the letters follow an arc/curve, "stacked": true when the text is arranged on multiple stacked lines, "stylized": true when the lettering uses a custom/artistic/graffiti/brush/display/3D/decorative typeface that a standard font cannot reproduce (including slanted or distorted sporty wordmarks), otherwise false, "box": [x0,y0,x1,y1] (0-1 of the WHOLE image) around the whole word or number}]; [] if none. Measure angle, curved, stacked and stylized from the actual pixels: tilted, arched, stacked or custom wordmarks are reconstructed from the photo, so report them accurately. Never include brand, manufacturer or league logos (swoosh, league marks) or sponsor marks. Lettering is never an element.',
       'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but lies over it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts covering the hem must be listed here even when occluderTop is also set.',
       'occluders = list of [x0,y0,x1,y1] boxes (0-1, WHOLE image) around every object that is NOT part of this jersey but covers part of it: shorts or pants laid over the hem, the other view overlapping it, an arm or hand, a hanger, a price tag or label, a ball, a watermark, any prop. Box only the part that overlaps the jersey; [] if nothing covers it. Shorts that cover the hem must be listed here even when you also set occluderTop.',
-      'shorts = the shorts / pants of the uniform. {"present": false} when no shorts are visible. Otherwise: {"present": true, "box": [x0,y0,x1,y1] (0-1 of the WHOLE image, the shorts only), "baseColor": hex of the largest area, "side": {"type": "none" | "stripes" (thin lines down the outer side seam) | "panel" (one wide contrast insert along the side), "colors": [hex] (stripes from the seam outward / panel top to hem), "count": number of stripe lines, "width": "thin" | "medium" | "wide", "startsAt": "waist" | "hip" | "mid-thigh", "pointedTop": true when the stripe/panel ends in a point at the top, "shape": "straight" | "flare" | "bow" | "crescent" | "hourglass", "edge": "straight" | "wave" | "zigzag" | "flame" | "brush" (profile of the panel / stripe edges: zigzag = sawtooth teeth, flame = flame tongues, brush = ragged paint-brush strokes), "amplitude": "small" | "medium" | "large" (how far those teeth / flames / strokes reach), "pipingColor": hex of a thin edge line along the panel or null, "ornament": {"symbol": "none" | "star" | "diamond" | "circle" | "chevron" | "slash" | "bolt" | "triangle", "color": hex, "count": number per leg} = small motifs printed in a column INSIDE the side panel ({"symbol": "none"} when the panel is plain)}, "waistband": {"present": bool, "colors": [hex], "count": 1-3 bands}, "cuffs": {"present": bool, "colors": [hex], "count": 1-3 bands at the leg opening}, "elements": [{"type": "gradient-fade" | "halftone" | "pinstripes" | "stripe-fade" | "wave-lines" | "scale-pattern" | "color-split" | "geometric-mosaic" | "symbol-row" | "leg-sash" (one diagonal band crossing the leg through the side seam; "angle" degrees, positive rises to the right, "width" thin|medium|wide, "pipingColor") | "leg-chevron" (V bands with the apex on the side seam; "direction" down|up, "count") | "seam-symbols" (a column of stars / bolts / triangles / diamonds / chevrons / slashes / circles down the side seam; "symbol", "count") | "custom-shape" (any other geometric shape; "bbox" [x0,y0,x1,y1] 0-1 of the WHOLE image), "color": hex, "colors": [hex], "description": "...", "hints": {the SAME hints as the jersey element of that type, read from the shorts themselves: pinstripes -> count, angle (0 = vertical, the slant of diagonal stripes); geometric-mosaic -> shape, size, proportion, overlap, sizeVariation, transparency, colors, fadeFrom, coverage; halftone -> motif, largestAt (top|bottom of the leg), sizeChange, coverage, density; stripe-fade -> orientation, solidEdge, sizeChange, coverage, count, thickness; wave-lines -> style, solidEdge, coverage, count, waves, amplitude, thickness; scale-pattern -> solidEdge, coverage, size, rings, gapColor; gradient-fade -> solidEdge, colors, solidPortion}}], "artwork": {"present": false} or {"present": true, "description": "...", "printKind": "repeat" | "placement", "colors": [hex]} for prints the geometric types cannot draw (camouflage, marble, illustrations), "textBoxes": [[x0,y0,x1,y1]] around lettering, numbers and logos on the shorts, "lettering": [readable numbers and team words on the shorts, same format as the jersey lettering]}. Never list lettering, numbers or logos of the shorts as elements.',
-      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"lettering":[{"text":"...","role":"team-name","color":"#112233","outlineColor":null,"style":"block","box":[0.15,0.25,0.38,0.33]}],"occluders":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"shorts":{"present":false},"uncertainties":["..."]}',
+      'shorts = the shorts / pants of the uniform. {"present": false} when no shorts are visible. Otherwise: {"present": true, "box": [x0,y0,x1,y1] (0-1 of the WHOLE image, the shorts only), "baseColor": hex of the largest area, "side": {"type": "none" | "stripes" (thin lines down the outer side seam) | "panel" (one wide contrast insert along the side), "colors": [hex] (stripes from the seam outward / panel top to hem), "count": number of stripe lines, "width": "thin" | "medium" | "wide", "startsAt": "waist" | "hip" | "mid-thigh", "pointedTop": true when the stripe/panel ends in a point at the top, "shape": "straight" | "flare" | "bow" | "crescent" | "hourglass", "edge": "straight" | "wave" | "zigzag" | "flame" | "brush" (profile of the panel / stripe edges: zigzag = sawtooth teeth, flame = flame tongues, brush = ragged paint-brush strokes), "amplitude": "small" | "medium" | "large" (how far those teeth / flames / strokes reach), "pipingColor": hex of a thin edge line along the panel or null, "ornament": {"symbol": "none" | "star" | "diamond" | "circle" | "chevron" | "slash" | "bolt" | "triangle", "color": hex, "count": number per leg} = small motifs printed in a column INSIDE the side panel ({"symbol": "none"} when the panel is plain)}, "waistband": {"present": bool, "colors": [hex], "count": 1-3 bands}, "cuffs": {"present": bool, "colors": [hex], "count": 1-3 bands at the leg opening}, "elements": [{"type": "gradient-fade" | "halftone" | "pinstripes" | "stripe-fade" | "wave-lines" | "scale-pattern" | "color-split" | "geometric-mosaic" | "symbol-row" | "paint-band" (a thick hand-painted brush-stroke band across the leg with frayed edges, dry-brush gaps, layered colors and splatter) | "leg-sash" (one diagonal band crossing the leg through the side seam; "angle" degrees, positive rises to the right, "width" thin|medium|wide, "pipingColor") | "leg-chevron" (V bands with the apex on the side seam; "direction" down|up, "count") | "seam-symbols" (a column of stars / bolts / triangles / diamonds / chevrons / slashes / circles down the side seam; "symbol", "count") | "custom-shape" (any other geometric shape; "bbox" [x0,y0,x1,y1] 0-1 of the WHOLE image), "color": hex, "colors": [hex], "description": "...", "hints": {the SAME hints as the jersey element of that type, read from the shorts themselves: pinstripes -> count, angle (0 = vertical, the slant of diagonal stripes); geometric-mosaic -> shape, size, proportion, overlap, sizeVariation, transparency, colors, fadeFrom, coverage; halftone -> motif, largestAt top|bottom|left|right|sides (sides = a patch centred on the outer side seam / hip, e.g. a checkerboard fade on the upper outer hip; add yStart/yEnd for the band and a bbox around the patch), sizeChange, coverage, density, dissolve; stripe-fade -> orientation, solidEdge, sizeChange, coverage, count, thickness; wave-lines -> style, solidEdge, coverage, count, waves, amplitude, thickness; scale-pattern -> solidEdge, coverage, size, rings, gapColor; gradient-fade -> solidEdge, colors, solidPortion; paint-band -> position, thickness, shape, angle, colors, droplets, dotSize}}], "artwork": {"present": false} or {"present": true, "description": "...", "printKind": "repeat" | "placement", "colors": [hex]} for prints the geometric types cannot draw (camouflage, marble, illustrations), "textBoxes": [[x0,y0,x1,y1]] around lettering, numbers and logos on the shorts, "lettering": [readable numbers and team words on the shorts, same format as the jersey lettering]}. Never list lettering, numbers or logos of the shorts as elements.',
+      'Return JSON only, exactly this structure: {"overallStyle":"...","backVisible":true,"colorPalette":[{"name":"...","hex":"#112233","usage":"..."}],"front":{"garmentBox":[0.05,0.08,0.48,0.62],"occluderTop":null,"textBoxes":[[0.15,0.25,0.38,0.33]],"lettering":[{"text":"...","role":"team-name","color":"#112233","outlineColor":null,"style":"block","angle":0,"curved":false,"stacked":false,"stylized":false,"box":[0.15,0.25,0.38,0.33]}],"occluders":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[{"type":"halftone","color":"#112233","description":"...","hints":{"motif":"diamond","largestAt":"top","sizeChange":"shrinking","coverage":"full","density":"medium"}}]},"back":{"garmentBox":[0.52,0.08,0.95,0.62],"occluderTop":null,"textBoxes":[],"artwork":{"present":false},"baseColor":"#112233","collarColor":"#112233","trimColor":"#112233","elements":[]},"shorts":{"present":false},"uncertainties":["..."]}',
       'The JSON above only shows the STRUCTURE. Every value in it (#112233, boxes, element types, artwork) is a placeholder: estimate every color, box and element from THIS image, never copy the example values. Fill "shorts" with the full structure described above whenever shorts are visible.',
     ].join('\n');
 
@@ -811,8 +825,15 @@ export class AiService {
     // Decide per side whether the print is rebuilt as vectors or as one image.
     let imageAspect = 1;
     try {
-      const size = getImageSize(Buffer.from(image.data, 'base64'));
-      if (size?.width && size?.height) imageAspect = size.width / size.height;
+      const imageBuffer = Buffer.from(image.data, 'base64');
+      const size = getImageSize(imageBuffer);
+      if (size?.width && size?.height) {
+        imageAspect = size.width / size.height;
+        // Vision models default side graphics to "both sides"; check the photo
+        // so a one-flank diagonal sweep (front-left / back-right) stays one-sided.
+        const flankChanges = await measureFlankSides(imageBuffer, raw, size.width, size.height);
+        if (flankChanges.length) this.logger.log(`Measured flank sweep sides: ${JSON.stringify(flankChanges)}`);
+      }
     } catch {
       // Unknown header: judge boxes as if the image were square.
     }
@@ -912,6 +933,7 @@ export class AiService {
     concept: Record<string, any>,
     brief: Record<string, unknown>,
     requiredText?: string,
+    options: { letteringImages?: boolean } = {},
   ): string {
     const compiled = compileReferenceAnalysis(visualAnalysis);
     const colorCalls = Object.entries(compiled.colors).map(([regionId, color]) => ({ regionId, color }));
@@ -919,7 +941,22 @@ export class AiService {
     const shapes = compiled.unresolved.filter((u) => u.type !== 'complex-artwork').map(({ hints, ...rest }) => rest);
     const hasRequiredText = Boolean(requiredText?.trim());
     // Only uploaded references: generated concept images carry made-up lettering.
-    const referenceText = hasRequiredText || concept?.name !== 'reference image' ? [] : compileJerseyLettering(visualAnalysis);
+    const isReference = concept?.name === 'reference image';
+    const letteringPlan = !hasRequiredText && isReference
+      ? planJerseyLettering(visualAnalysis)
+      : { calls: [], textCalls: [], imageCalls: [] };
+    const canImageLettering = options.letteringImages ?? this.canGenerateLetteringImages();
+    const imageLettering = canImageLettering ? letteringPlan.imageCalls : [];
+    const referenceText = hasRequiredText || !isReference
+      ? []
+      : imageLettering.length
+        ? letteringPlan.textCalls
+        : letteringPlan.calls;
+    const imageLetteringNote = imageLettering.length
+      ? 'Stylized reference lettering added by the backend as image layers from the reference photo ('
+        + imageLettering.map((item) => `"${item.text}"`).join(', ')
+        + '): do NOT call add_text for it and do NOT recreate it with overlays or generate_panel_overlay; just mention it in your explanation.'
+      : '';
     return [
       'Recreate the reference image the customer selected as an editable jersey. Fidelity to the reference is the goal: do not redesign, add or remove elements.',
       '',
@@ -939,9 +976,16 @@ export class AiService {
       'Do not add any other graphic, overlay, pattern or decal.',
       hasRequiredText
         ? 'Text: add the customer text exactly ("' + requiredText + '") with add_text, in a color that contrasts with the base color.'
-        : referenceText.length
-          ? describeTextCalls(referenceText, 'jersey')
-          : 'Text: the reference has no lettering and the customer gave no required text, so do NOT call add_text.',
+        : imageLettering.length
+          ? [
+              referenceText.length
+                ? describeTextCalls(referenceText, 'jersey')
+                : 'Text: all reference lettering is stylized and added by the backend as image layers from the reference photo, so do NOT call add_text.',
+              imageLetteringNote,
+            ].join(' ')
+          : referenceText.length
+            ? describeTextCalls(referenceText, 'jersey')
+            : 'Text: the reference has no lettering and the customer gave no required text, so do NOT call add_text.',
       compiled.notes.length ? 'Notes: ' + compiled.notes.join(' ') : '',
       '',
       'Reference analysis (for your explanation only): ' + JSON.stringify(visualAnalysis),
@@ -979,6 +1023,283 @@ export class AiService {
       }
     }
     if (restored.length) this.logger.warn(`[AI Design][${traceId}] the Agent left out ${missing.length} compiled graphic(s); restored ${restored.join(', ')}`);
+  }
+
+  /** Reference lettering can be turned into an image layer only when the provider accepts reference pixels. */
+  private canGenerateLetteringImages(): boolean {
+    return this.imageGenerationService.isEnabled()
+      && typeof this.imageGenerationService.supportsReferenceEdit === 'function'
+      && this.imageGenerationService.supportsReferenceEdit();
+  }
+
+  /**
+   * Reproduce stylized / tilted reference lettering as transparent image
+   * overlays: crop the lettering from the reference photo, have the image
+   * provider isolate it on a flat key color, remove that background and place
+   * the PNG at the mapped panel position. Failures are reported, never fatal:
+   * missing lettering is restored as editable add_text by reconcileReferenceLettering.
+   */
+  async buildReferenceLetteringOverlays(
+    image: { data: string; mimeType: string },
+    visualAnalysis: Record<string, unknown>,
+    traceId: string,
+  ): Promise<{
+    overlays: Array<Record<string, any>>;
+    generated: number;
+    skipped: Array<{ description: string; reason: string }>;
+    previews: Record<string, string>;
+    jobs: Array<Record<string, any>>;
+    coveredTargetPathIds: string[];
+  }> {
+    const empty = {
+      overlays: [] as Array<Record<string, any>>,
+      generated: 0,
+      skipped: [] as Array<{ description: string; reason: string }>,
+      previews: {} as Record<string, string>,
+      jobs: [] as Array<Record<string, any>>,
+      coveredTargetPathIds: [] as string[],
+    };
+    const plan = planJerseyLettering(visualAnalysis);
+    if (!plan.imageCalls.length) return empty;
+    if (!this.canGenerateLetteringImages()) {
+      return {
+        ...empty,
+        skipped: plan.imageCalls.map((item) => ({ description: item.text, reason: 'image generation or reference editing disabled' })),
+      };
+    }
+
+    let imageSize: { width: number; height: number } | undefined;
+    let imageAspect = 1;
+    try {
+      const size = getImageSize(Buffer.from(image.data, 'base64'));
+      if (size?.width && size?.height) {
+        imageSize = size;
+        imageAspect = size.width / size.height;
+      }
+    } catch {
+      // Unknown header: judge boxes as if the image were square.
+    }
+    const referenceDataUrl = `data:${image.mimeType};base64,${image.data}`;
+    const overlays: Array<Record<string, any>> = [];
+    const skipped: Array<{ description: string; reason: string }> = [];
+    const previews: Record<string, string> = {};
+    const jobs: Array<Record<string, any>> = [];
+    const coveredTargetPathIds: string[] = [];
+    let generated = 0;
+
+    for (const item of plan.imageCalls) {
+      const startedAt = Date.now();
+      const crop = letteringCropBox(item.box);
+      const size = letteringOutputSize(crop, imageSize);
+      const background = pickLetteringBackgroundColor(item.fill, item.stroke);
+      const prompt = buildLetteringEditPrompt(item, background);
+      const fallbackPrompt = buildLetteringFallbackPrompt(item, background);
+      const position = letteringOverlayPosition(item, visualAnalysis as Record<string, any>, imageAspect);
+      try {
+        const dataUrl = await this.traceStep(traceId, `reference lettering [${item.id}]`, () =>
+          this.imageGenerationService.editImage({
+            referenceDataUrl,
+            prompt,
+            negativePrompt: LETTERING_NEGATIVE,
+            width: size.width,
+            height: size.height,
+            crop,
+            fallbackPrompt,
+          }),
+        );
+        const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
+        const cut = await removeFlatBackground(Buffer.from(base64, 'base64'), { removeEnclosed: true });
+        let pngDataUrl: string;
+        let mimeType = 'image/png';
+        if (cut.removed) {
+          pngDataUrl = `data:image/png;base64,${cut.buffer.toString('base64')}`;
+        } else if (cut.reason === 'already transparent') {
+          pngDataUrl = dataUrl;
+          mimeType = dataUrl.match(/^data:([^;]+);/)?.[1] || 'image/png';
+        } else {
+          throw new Error(`could not isolate the lettering (${cut.reason || 'background removal skipped'})`);
+        }
+        const url = await this.persistConceptImage(pngDataUrl, 'panel-overlays');
+        generated += 1;
+        previews[url] = pngDataUrl;
+        for (const regionId of item.regionIds) {
+          overlays.push({
+            id: `${item.id}-${regionId === 'FRONT_BODY' ? 'f' : 'b'}`,
+            groupId: item.id,
+            type: 'image',
+            regionId,
+            asset: { url, mimeType },
+            position,
+            fit: 'contain',
+            rotation: 0,
+            opacity: 1,
+            // Above the base color, artwork and every vector graphic; editable texts stay above it.
+            zIndex: 10,
+          });
+        }
+        coveredTargetPathIds.push(...item.targetPathIds);
+        jobs.push({
+          id: item.id,
+          text: item.text,
+          side: item.side,
+          regionIds: item.regionIds,
+          targetPathIds: item.targetPathIds,
+          crop,
+          box: item.box,
+          position,
+          angle: item.angle,
+          curved: item.curved,
+          stacked: item.stacked,
+          stylized: item.stylized,
+          fill: item.fill,
+          stroke: item.stroke ?? null,
+          background,
+          prompt,
+          fallbackPrompt,
+          size,
+          url,
+          error: null,
+          elapsedMs: Date.now() - startedAt,
+        });
+        this.logger.log(`[AI Design][${traceId}] reference lettering ${item.id} -> ${url} ("${item.text}", side=${item.side}, bg=${background})`);
+      } catch (error) {
+        const reason = this.getErrorMessage(error);
+        skipped.push({ description: item.text, reason });
+        jobs.push({
+          id: item.id,
+          text: item.text,
+          side: item.side,
+          regionIds: item.regionIds,
+          targetPathIds: item.targetPathIds,
+          crop,
+          box: item.box,
+          position,
+          background,
+          prompt,
+          fallbackPrompt,
+          size,
+          url: null,
+          error: reason,
+          elapsedMs: Date.now() - startedAt,
+        });
+        this.logger.warn(`[AI Design][${traceId}] reference lettering ${item.id} failed: ${reason}`);
+      }
+    }
+    return { overlays, generated, skipped, previews, jobs, coveredTargetPathIds };
+  }
+
+  /** Add image overlays to V2 and the V1 projection without running the pipeline. */
+  private mergeImageOverlays(design: Record<string, any>, overlays: Array<Record<string, any>>) {
+    if (!overlays.length) return;
+    if (design.designDocumentV2?.layers) {
+      design.designDocumentV2 = JerseyDesignDocumentV2Schema.parse({
+        ...design.designDocumentV2,
+        layers: { ...design.designDocumentV2.layers, overlays: [...overlays, ...design.designDocumentV2.layers.overlays] },
+      });
+    }
+    const panelImages = overlays.map((o) => ({
+      id: o.id,
+      regionId: o.regionId,
+      assetUrl: o.asset.url,
+      prompt: '',
+      fit: o.fit,
+      position: o.position,
+      rotation: o.rotation,
+      opacity: o.opacity,
+      zIndex: o.zIndex,
+    }));
+    if (design.designDocument?.layers) {
+      // The V1 projection only knows jersey regions: a shorts print lives in V2 only.
+      const v1 = JerseyDesignDocumentSchema.safeParse({
+        ...design.designDocument,
+        layers: { ...design.designDocument.layers, panelImages: [...panelImages, ...(design.designDocument.layers.panelImages || [])] },
+      });
+      if (v1.success) design.designDocument = v1.data;
+    }
+    design.panelImages = [...panelImages, ...(design.panelImages || [])];
+  }
+
+  /**
+   * Merge generated lettering image overlays and keep the text layers
+   * consistent: image-covered lettering removes any fixed-font duplicate,
+   * while lettering without an image layer is restored as editable add_text.
+   */
+  private mergeReferenceLettering(
+    design: Record<string, any>,
+    lettering: {
+      overlays: Array<Record<string, any>>;
+      generated: number;
+      skipped: Array<{ description: string; reason: string }>;
+      jobs?: Array<Record<string, any>>;
+      coveredTargetPathIds?: string[];
+    },
+    visualAnalysis: Record<string, unknown>,
+    traceId: string,
+  ) {
+    this.mergeImageOverlays(design, lettering.overlays);
+    if (lettering.generated) {
+      design.additionalCostPoints = Number(design.additionalCostPoints || 0) + lettering.generated * AI_COSTS.pattern;
+    }
+    design.referenceLettering = {
+      generated: lettering.generated,
+      skipped: lettering.skipped,
+      jobs: lettering.jobs || [],
+      coveredTargetPathIds: lettering.coveredTargetPathIds || [],
+    };
+    this.reconcileReferenceLettering(design, visualAnalysis, lettering.coveredTargetPathIds || [], traceId, lettering.skipped);
+  }
+
+  /**
+   * Ensure every compiled reference lettering call has a layer: either its
+   * generated image overlay or an editable text fallback. Fixes the Agent
+   * describing lettering in its summary without creating the matching layers.
+   */
+  private reconcileReferenceLettering(
+    design: Record<string, any>,
+    visualAnalysis: Record<string, unknown>,
+    coveredTargetPathIds: string[],
+    traceId: string,
+    skipped: Array<{ description: string; reason: string }> = [],
+  ): void {
+    const document = design?.designDocumentV2;
+    if (!document?.layers) return;
+    const calls = planJerseyLettering(visualAnalysis).calls;
+    if (!calls.length) return;
+    const covered = new Set(coveredTargetPathIds);
+    const current: Array<Record<string, any>> = Array.isArray(document.layers.texts) ? document.layers.texts : [];
+    // Image overlays replace fixed-font layers for the lettering they reproduce.
+    const kept = current.filter((text) => !covered.has(String(text?.targetPathId || '')));
+    const removed = current.length - kept.length;
+    const restored: string[] = [];
+    for (const call of calls as JerseyTextCall[]) {
+      if (covered.has(call.targetPathId)) continue;
+      if (kept.some((text) => text?.targetPathId === call.targetPathId)) continue;
+      kept.push(buildFallbackJerseyText(call));
+      restored.push(`${call.targetPathId}("${call.text}")`);
+    }
+    if (!removed && !restored.length) return;
+    const parsed = JerseyDesignDocumentV2Schema.parse({
+      ...document,
+      layers: { ...document.layers, texts: kept },
+    });
+    document.layers.texts = parsed.layers.texts;
+    design.texts = parsed.layers.texts;
+    if (design.designDocument?.layers) {
+      const v1 = JerseyDesignDocumentSchema.safeParse({
+        ...design.designDocument,
+        layers: { ...design.designDocument.layers, texts: parsed.layers.texts },
+      });
+      if (v1.success) design.designDocument = v1.data;
+    }
+    if (removed) {
+      this.logger.log(`[AI Design][${traceId}] removed ${removed} fixed-font text layer(s) covered by reference lettering image overlays`);
+    }
+    if (restored.length) {
+      this.logger.warn(
+        `[AI Design][${traceId}] reference lettering had no layer; restored editable text ${restored.join(', ')}`
+        + (skipped.length ? ` (image lettering skipped: ${skipped.map((item) => item.reason).join('; ')})` : ''),
+      );
+    }
   }
 
   /**
@@ -1300,33 +1621,8 @@ export class AiService {
     design: Record<string, any>,
     artwork: { overlays: Array<Record<string, any>>; generated: number; skipped: Array<{ description: string; reason: string }>; jobs?: Array<Record<string, any>> },
   ) {
+    this.mergeImageOverlays(design, artwork.overlays);
     if (artwork.overlays.length) {
-      if (design.designDocumentV2?.layers) {
-        design.designDocumentV2 = JerseyDesignDocumentV2Schema.parse({
-          ...design.designDocumentV2,
-          layers: { ...design.designDocumentV2.layers, overlays: [...artwork.overlays, ...design.designDocumentV2.layers.overlays] },
-        });
-      }
-      const panelImages = artwork.overlays.map((o) => ({
-        id: o.id,
-        regionId: o.regionId,
-        assetUrl: o.asset.url,
-        prompt: '',
-        fit: o.fit,
-        position: o.position,
-        rotation: o.rotation,
-        opacity: o.opacity,
-        zIndex: o.zIndex,
-      }));
-      if (design.designDocument?.layers) {
-        // The V1 projection only knows jersey regions: a shorts print lives in V2 only.
-        const v1 = JerseyDesignDocumentSchema.safeParse({
-          ...design.designDocument,
-          layers: { ...design.designDocument.layers, panelImages: [...panelImages, ...(design.designDocument.layers.panelImages || [])] },
-        });
-        if (v1.success) design.designDocument = v1.data;
-      }
-      design.panelImages = [...panelImages, ...(design.panelImages || [])];
       design.additionalCostPoints = Number(design.additionalCostPoints || 0) + artwork.generated * AI_COSTS.pattern;
     }
     design.referenceArtwork = { generated: artwork.generated, skipped: artwork.skipped, jobs: artwork.jobs || [] };
@@ -1449,6 +1745,17 @@ export class AiService {
     try {
       const referenceImage = await this.loadConceptImagePart(selectedConcept.imageUrl);
       const artworkPromise = this.buildReferenceArtworkOverlays(referenceImage, visualAnalysis, String(sessionTask.id), resolvedProductType);
+      const letteringPromise = !primaryText?.trim() && selectedConcept.name === 'reference image' && this.canGenerateLetteringImages()
+        ? this.buildReferenceLetteringOverlays(referenceImage, visualAnalysis, String(sessionTask.id))
+            .catch((error) => ({
+              overlays: [],
+              generated: 0,
+              skipped: [{ description: 'reference lettering', reason: this.getErrorMessage(error) }],
+              previews: {},
+              jobs: [],
+              coveredTargetPathIds: [] as string[],
+            }))
+        : Promise.resolve(null);
       const design = await this.buildDesignResult(
         {
           ...dto,
@@ -1465,7 +1772,9 @@ export class AiService {
         String(sessionTask.id),
         true,
       );
-      this.mergeReferenceArtwork(design, await artworkPromise);
+      const [artwork, lettering] = await Promise.all([artworkPromise, letteringPromise]);
+      this.mergeReferenceArtwork(design, artwork);
+      if (lettering) this.mergeReferenceLettering(design, lettering, visualAnalysis, String(sessionTask.id));
 
       const designDocument = await this.createDesignDocument(
         design,
@@ -1611,14 +1920,24 @@ export class AiService {
       await timed('charge points', () => this.chargeForTask(userId, cost, 'ai_design'));
       charged = true;
 
+      const allowLetteringImages = !dto.skipArtwork && this.canGenerateLetteringImages();
       const designPrompt = this.buildConceptRealizationPrompt(
         prompt,
         visualAnalysis,
         { name: 'reference image' },
         {},
         primaryText,
+        { letteringImages: allowLetteringImages },
       );
       const noArtwork = { overlays: [], generated: 0, skipped: [] as Array<{ description: string; reason: string }>, previews: {} };
+      const noLettering = {
+        overlays: [] as Array<Record<string, any>>,
+        generated: 0,
+        skipped: [] as Array<{ description: string; reason: string }>,
+        previews: {} as Record<string, string>,
+        jobs: [] as Array<Record<string, any>>,
+        coveredTargetPathIds: [] as string[],
+      };
       const colorInputs = (pieceId: string) => {
         const input = dto.pieceInputs?.[pieceId];
         return {
@@ -1658,6 +1977,13 @@ export class AiService {
                 ...noArtwork,
                 skipped: [{ description: 'reference artwork', reason: this.getErrorMessage(error) }],
               }));
+          const letteringPromise = allowLetteringImages
+            ? timed('reference lettering', () => this.buildReferenceLetteringOverlays(image, visualAnalysis, traceId))
+              .catch((error) => ({
+                ...noLettering,
+                skipped: [{ description: 'reference lettering', reason: this.getErrorMessage(error) }],
+              }))
+            : Promise.resolve(noLettering);
           const design = (await timed('design agent', () => this.buildDesignResult(
             {
               workflow: 'legacy',
@@ -1673,10 +1999,15 @@ export class AiService {
             true,
             context,
           ))) as Record<string, any>;
-          this.mergeReferenceArtwork(design, await artworkPromise);
+          const [artwork, lettering] = await Promise.all([artworkPromise, letteringPromise]);
+          this.mergeReferenceArtwork(design, artwork);
+          this.mergeReferenceLettering(design, lettering, visualAnalysis, traceId);
           await this.restoreMissingGraphics(design, compiled.graphics, piece.template, traceId);
           if (dto.skipArtwork && design.referenceArtwork) {
             design.referenceArtwork.disabledByRequest = true;
+          }
+          if (dto.skipArtwork && design.referenceLettering) {
+            design.referenceLettering.disabledByRequest = true;
           }
           return { result: design, info: { source: 'agent', mapped: [], skipped: [] } };
         }

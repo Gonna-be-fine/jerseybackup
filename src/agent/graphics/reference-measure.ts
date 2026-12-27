@@ -1,7 +1,7 @@
 import sharp = require('sharp');
 import type { NormalizedBox } from '../../image-generation/image-edit.types';
 import { toBox, toUnit, validGarmentBoxes } from './reference-artwork';
-import { looksBanded } from './reference-compiler';
+import { isFlankSweepBase, looksBanded } from './reference-compiler';
 
 /**
  * Pixel-measured colors for a reference analysis.
@@ -61,6 +61,17 @@ export interface PixelColorReport {
   bands: BandMeasurement[];
   /** Shoulder-yoke lower edges measured from the photo (depth and arc direction). */
   yokes: YokeMeasurement[];
+  /** Which flank(s) actually carry each diagonal flank-sweep band, measured from the photo. */
+  flanks: FlankSideMeasurement[];
+}
+
+export interface FlankSideMeasurement {
+  path: string;
+  from?: string;
+  to: 'left' | 'right' | 'both';
+  /** Share of the lower flank zone covering the band color on each side. */
+  leftShare: number;
+  rightShare: number;
 }
 
 export interface YokeMeasurement {
@@ -493,7 +504,7 @@ export async function refineAnalysisColors(
   analysis: AnyRecord,
   options: RefineOptions = {},
 ): Promise<{ analysis: AnyRecord; report: PixelColorReport }> {
-  const report: PixelColorReport = { enabled: true, sides: {}, changes: [], unmatched: [], uncovered: [], bands: [], yokes: [] };
+  const report: PixelColorReport = { enabled: true, sides: {}, changes: [], unmatched: [], uncovered: [], bands: [], yokes: [], flanks: [] };
   const refined: AnyRecord = JSON.parse(JSON.stringify(analysis || {}));
   const maxDeltaE = options.maxDeltaE ?? DEFAULT_MAX_DELTA_E;
   const ctx: SnapContext = { report, maxDeltaE };
@@ -562,7 +573,88 @@ export async function refineAnalysisColors(
   // After snapping, so the panel colors are the measured ones.
   report.bands = await measurePanelBands(image, refined, meta.width, meta.height);
   report.yokes = await measureYokeEdges(image, refined, meta.width, meta.height);
+  report.flanks = await measureFlankSides(image, refined, meta.width, meta.height);
   return { analysis: refined, report };
+}
+
+const FLANK_LABEL_MAX_DELTA_E = 30;
+
+/**
+ * Decide from the photo which flank(s) carry a diagonal flank-sweep band.
+ * Vision models often answer "both sides" by default for a side graphic even
+ * when the sweep+fan wedge sits on one flank only (e.g. front-left, mirrored
+ * to back-right). Compares the share of band-colored pixels in the lower outer
+ * left vs right flank of the garment box and writes hints.sides accordingly.
+ */
+export async function measureFlankSides(image: Buffer, analysis: AnyRecord, imgW: number, imgH: number): Promise<FlankSideMeasurement[]> {
+  const out: FlankSideMeasurement[] = [];
+  for (const side of ['front', 'back'] as const) {
+    const view = analysis?.[side];
+    const garment = toBox(view?.garmentBox);
+    if (!view || !garment || !Array.isArray(view.elements)) continue;
+    const baseHex = normalizeHex(view.baseColor);
+    const candidates = view.elements
+      .map((element: AnyRecord, index: number) => ({ element, index }))
+      .filter(({ element }: { element: AnyRecord }) => isFlankSweepBase(element));
+    if (!candidates.length) continue;
+    const left = Math.max(0, Math.round(garment.x * imgW));
+    const top = Math.max(0, Math.round(garment.y * imgH));
+    const width = Math.min(imgW - left, Math.round(garment.width * imgW));
+    const height = Math.min(imgH - top, Math.round(garment.height * imgH));
+    if (width < 24 || height < 40) continue;
+    const raw = await sharp(image).extract({ left, top, width, height }).removeAlpha().raw().toBuffer();
+    // Lower outer flank zones, clear of the chest lettering and centre numbers.
+    const y0 = Math.round(height * 0.58);
+    const y1 = Math.round(height * 0.98);
+    const lx0 = Math.round(width * 0.02);
+    const lx1 = Math.round(width * 0.42);
+    const rx0 = Math.round(width * 0.58);
+    const rx1 = Math.round(width * 0.98);
+    for (const { element, index } of candidates) {
+      const hex = normalizeHex(element?.color);
+      if (!hex || (baseHex && hexDeltaE(hex, baseHex) < 15)) continue;
+      const lab = rgbToLab(...hexToRgb(hex));
+      let leftHits = 0;
+      let rightHits = 0;
+      let leftTotal = 0;
+      let rightTotal = 0;
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const inLeft = x >= lx0 && x < lx1;
+          const inRight = x >= rx0 && x < rx1;
+          if (!inLeft && !inRight) continue;
+          if (inLeft) leftTotal += 1; else rightTotal += 1;
+          const i = (y * width + x) * 3;
+          const d = deltaE(rgbToLab(raw[i], raw[i + 1], raw[i + 2]), lab);
+          if (d > FLANK_LABEL_MAX_DELTA_E) continue;
+          if (inLeft) leftHits += 1; else rightHits += 1;
+        }
+      }
+      if (!leftTotal || !rightTotal) continue;
+      const leftShare = leftHits / leftTotal;
+      const rightShare = rightHits / rightTotal;
+      const total = leftShare + rightShare;
+      if (total < 0.015) continue; // the band color is not visible on either lower flank: keep the model's hint
+      let to: 'left' | 'right' | 'both';
+      if (leftShare >= Math.max(0.012, rightShare * 1.8 + 0.008)) to = 'left';
+      else if (rightShare >= Math.max(0.012, leftShare * 1.8 + 0.008)) to = 'right';
+      else to = 'both';
+      const hints: AnyRecord = element.hints && typeof element.hints === 'object' ? element.hints : {};
+      const from = typeof hints.sides === 'string' ? hints.sides : undefined;
+      if (from !== to) {
+        hints.sides = to;
+        element.hints = hints;
+        out.push({
+          path: `${side}.elements[${index}].hints.sides`,
+          ...(from ? { from } : {}),
+          to,
+          leftShare: Math.round(leftShare * 1000) / 1000,
+          rightShare: Math.round(rightShare * 1000) / 1000,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 const YOKE_STRIPS = 9;

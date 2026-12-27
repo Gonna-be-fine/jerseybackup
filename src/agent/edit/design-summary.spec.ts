@@ -7,7 +7,7 @@ import { GarmentGraphicsService } from '../graphics/garment-graphics.service';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
 import type { JerseyDesignDocumentV2 } from '../schemas/jersey-design-document-v2.schema';
 import { JerseyDesignStateTools, type JerseyDesignToolContextV2 } from '../tools/jersey-design-state.tools';
-import { carryOverDecalAssets, currentDesignColors, diffDesignDocuments, ensureLayerIds, summarizeDesignDocument } from './design-summary';
+import { carryOverDecalAssets, currentDesignColors, diffDesignDocuments, ensureLayerIds, restoreGraphicChildOverlays, summarizeDesignDocument } from './design-summary';
 
 const boundary = new BoundaryService(new SvgBoundaryParser(), new PlacementValidator());
 const boundaryTools = new JerseyBoundaryTools(boundary);
@@ -101,6 +101,66 @@ describe('design summary helpers', () => {
       { op: 'update', kind: 'graphic', id: 'pin' },
       { op: 'remove', kind: 'text', id: 'text-number_front' },
     ]);
+  });
+
+  it('restores child overlays when a client round-trip keeps the graphic but drops them', async () => {
+    const { get } = await jerseyWithLayers();
+    const before = ensureLayerIds(get()).document;
+    const pinOverlays = before.layers.overlays.filter((overlay) => overlay.groupId === 'pin');
+    expect(pinOverlays.length).toBeGreaterThan(0);
+
+    const dropped = state.parseDocumentV2({
+      ...before,
+      layers: {
+        ...before.layers,
+        overlays: before.layers.overlays.filter((overlay) => overlay.groupId !== 'pin'),
+        texts: before.layers.texts.map((text, index) => index === 0 ? { ...text, x: 0.7 } : text),
+      },
+    });
+    const { document, restored } = restoreGraphicChildOverlays(before, dropped);
+    expect(restored.sort()).toEqual(pinOverlays.map((overlay) => overlay.id).sort());
+    expect(document.layers.overlays.filter((overlay) => overlay.groupId === 'pin')).toHaveLength(pinOverlays.length);
+    expect(document.layers.texts[0].x).toBe(0.7);
+
+    // Deleting one child overlay on purpose (siblings survive) is not restored.
+    expect(pinOverlays.length).toBeGreaterThan(1);
+    const deletedOne = state.parseDocumentV2({
+      ...before,
+      layers: { ...before.layers, overlays: before.layers.overlays.filter((overlay) => overlay.id !== pinOverlays[0].id) },
+    });
+    const keptDeletion = restoreGraphicChildOverlays(before, deletedOne);
+    expect(keptDeletion.restored).toEqual([]);
+    expect(keptDeletion.document.layers.overlays.some((overlay) => overlay.id === pinOverlays[0].id)).toBe(false);
+
+    // Removing the graphic itself is a real deletion and keeps its children removed.
+    const removedGraphic = state.parseDocumentV2({
+      ...before,
+      layers: {
+        ...before.layers,
+        graphics: before.layers.graphics.filter((graphic) => graphic.id !== 'pin'),
+        overlays: before.layers.overlays.filter((overlay) => overlay.groupId !== 'pin'),
+      },
+    });
+    expect(restoreGraphicChildOverlays(before, removedGraphic).restored).toEqual([]);
+  });
+
+  it('reports child overlays lost under an unchanged graphic and lists orphan grouped overlays', async () => {
+    const { get } = await jerseyWithLayers();
+    const before = ensureLayerIds(get()).document;
+    const pinOverlays = before.layers.overlays.filter((overlay) => overlay.groupId === 'pin');
+    const droppedOne = state.parseDocumentV2({
+      ...before,
+      layers: { ...before.layers, overlays: before.layers.overlays.filter((overlay) => overlay.id !== pinOverlays[0].id) },
+    });
+    expect(diffDesignDocuments(before, droppedOne)).toEqual([
+      { op: 'remove', kind: 'overlay', id: pinOverlays[0].id },
+    ]);
+
+    const orphaned = state.parseDocumentV2({
+      ...before,
+      layers: { ...before.layers, graphics: before.layers.graphics.filter((graphic) => graphic.id !== 'pin') },
+    });
+    expect(summarizeDesignDocument(orphaned)).toContain(`[${pinOverlays[0].id}] shape`);
   });
 
   it('keeps logo images when only placement changes and regenerates new artwork', async () => {

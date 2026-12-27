@@ -68,6 +68,7 @@ const PRIMITIVE_LABELS: Partial<Record<GraphicPrimitive, string>> = {
   'leg-chevron': '人字纹 → 裤腿V形纹',
   'seam-symbols': '侧边符号 → 裤侧符号',
   'leg-sash': '裤腿斜带',
+  'paint-band': '手绘笔刷条',
 };
 
 export function describePantGraphic(spec: Pick<GraphicSpec, 'primitive'> & { id?: string }): string {

@@ -20,11 +20,62 @@ describe('compileShortsReference textures from the shorts own recognition', () =
     const [stripes] = compile([{ type: 'pinstripes', color: '#ffffff', description: 'diagonal', hints: { count: 5, angle: -20 } }]);
     expect(stripes).toMatchObject({ count: 5, angle: -20 });
     const [dots] = compile([{ type: 'halftone', color: '#ffffff', hints: { motif: 'diamond', largestAt: 'sides' } }]);
-    expect(dots).toMatchObject({ dotShape: 'diamond', solidEdge: 'bottom' });
+    expect(dots).toMatchObject({ dotShape: 'diamond', seamCentered: true, extent: 0.14, columns: 16, yStart: 0.04, yEnd: 0.5 });
     expect((dots as Record<string, unknown>).sides).toBeUndefined();
+    expect((dots as Record<string, unknown>).solidEdge).toBeUndefined();
+  });
+
+  it('maps a checkerboard bbox on the upper outer hip to a seam-centred checker patch', () => {
+    const [checker] = compileShortsReference({
+      present: true,
+      baseColor: '#EAE823',
+      box: [0.2, 0.4, 0.8, 0.9],
+      elements: [{
+        type: 'halftone', color: '#111111',
+        description: 'black checkerboard patch on the upper outer hip',
+        bbox: [0.21, 0.42, 0.33, 0.55],
+        hints: { motif: 'checker' },
+      }],
+    }).graphics;
+    expect(checker).toMatchObject({
+      primitive: 'halftone', dotShape: 'checker', regionId: 'LEFT_PANT', counterpart: 'mirror',
+      seamCentered: true, extent: 0.23, columns: 44, minDotScale: 0.65, sizeJitter: 0.3,
+      yStart: 0.03, yEnd: 0.31, opacity: 1,
+    });
+    expect((checker as Record<string, unknown>).sides).toBeUndefined();
+  });
+
+  it('maps a fuzzy "side panels and hem" checker description to the upper-outer-hip seam patch', () => {
+    const [checker] = compileShortsReference({
+      present: true,
+      baseColor: '#F4DF32',
+      elements: [{
+        type: 'halftone', color: '#121212',
+        description: 'Checkerboard halftone fade on the side panels and hem',
+        hints: { motif: 'checker', largestAt: 'bottom', sizeChange: 'uniform', coverage: 'partial', density: 'medium' },
+      }],
+    }).graphics;
+    expect(checker).toMatchObject({
+      primitive: 'halftone', dotShape: 'checker', regionId: 'LEFT_PANT', counterpart: 'mirror',
+      seamCentered: true, extent: 0.16, columns: 44, minDotScale: 1, sizeJitter: 0.3,
+      yStart: 0.04, yEnd: 0.3, opacity: 1,
+    });
+    expect((checker as Record<string, unknown>).sides).toBeUndefined();
   });
 
   it('keeps plain vertical pinstripes vertical', () => {
     expect(compile([{ type: 'pinstripes', color: '#ffffff', description: 'thin vertical pinstripes' }])[0]).toMatchObject({ angle: 0 });
+  });
+
+  it('compiles a painted brush band on the shorts through the shared compiler', () => {
+    const [band] = compile([{
+      type: 'paint-band', color: '#F26B1D',
+      description: 'hand-painted brush stroke band across the leg',
+      hints: { position: 'mid', colors: ['#F26B1D', '#F2C94C'], droplets: 12 },
+    }]);
+    expect(band).toMatchObject({
+      primitive: 'paint-band', regionId: 'LEFT_PANT', counterpart: 'mirror',
+      y: 0.5, colors: ['#F26B1D', '#F2C94C'], count: 12,
+    });
   });
 });

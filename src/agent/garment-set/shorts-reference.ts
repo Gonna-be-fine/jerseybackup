@@ -47,9 +47,9 @@ const STRIPE_WIDTH: Record<string, number> = { thin: 0.008, medium: 0.014, wide:
 const PANEL_WIDTH: Record<string, number> = { thin: 0.06, medium: 0.1, wide: 0.16 };
 const START_Y: Record<string, number> = { waist: 0, hip: 0.18, 'mid-thigh': 0.4 };
 const PANEL_SHAPES = ['straight', 'flare', 'bow', 'crescent', 'hourglass'];
-const TEXTURE_TYPES = ['gradient-fade', 'halftone', 'pinstripes', 'color-split', 'geometric-mosaic', 'symbol-row', 'stripe-fade', 'wave-lines', 'scale-pattern'];
+const TEXTURE_TYPES = ['gradient-fade', 'halftone', 'pinstripes', 'color-split', 'geometric-mosaic', 'symbol-row', 'stripe-fade', 'wave-lines', 'scale-pattern', 'paint-band'];
 /** Textures compiled with the jersey compiler's hint rules. */
-const COMPILED_TEXTURES = ['pinstripes', 'geometric-mosaic', 'halftone', 'stripe-fade', 'wave-lines', 'scale-pattern'];
+const COMPILED_TEXTURES = ['pinstripes', 'geometric-mosaic', 'halftone', 'stripe-fade', 'wave-lines', 'scale-pattern', 'paint-band'];
 const SASH_TYPES = ['leg-sash', 'sash'];
 const CHEVRON_TYPES = ['leg-chevron', 'chevron'];
 const SYMBOL_TYPES = ['seam-symbols', 'side-symbols', 'symbols'];
@@ -119,7 +119,13 @@ const LEG_EDGES = ['top', 'bottom'];
  * grid", "shard mosaic", "diagonal pinstripes") go through the jersey
  * compiler rules, then leg-specific placement is applied.
  */
-function compileShortsTexture(element: AnyRecord, type: string, colors: string[], hints: AnyRecord): GraphicSpec | null {
+function compileShortsTexture(
+  element: AnyRecord,
+  type: string,
+  colors: string[],
+  hints: AnyRecord,
+  placement?: { place: ReturnType<typeof placeOnLeg>; shortsBox: [number, number, number, number] | null },
+): GraphicSpec | null {
   // Hint keys may sit on the element itself or under "hints".
   const { type: _t, color: _c, description: _d, hints: _h, bbox: _b, ...topLevel } = element || {};
   const mergedHints: AnyRecord = { ...topLevel, ...hints };
@@ -137,11 +143,77 @@ function compileShortsTexture(element: AnyRecord, type: string, colors: string[]
     if (mergedHints.angle === undefined && DIAGONAL.test(text)) next.angle = 30;
     next.opacity = 0.7;
   } else if (type === 'halftone') {
-    // Dots grow toward the hem unless the photo says otherwise; "sides" has no meaning on a leg.
     const edge = String(mergedHints.largestAt ?? mergedHints.solidEdge ?? '').toLowerCase();
-    next.solidEdge = LEG_EDGES.includes(edge) ? edge : 'bottom';
-    delete next.sides;
-    next.opacity = 0.7;
+    const motifHint = String(mergedHints.motif ?? '').toLowerCase();
+    const checker = spec.dotShape === 'checker' || motifHint === 'checker' || /(checker|chequer|棋盘)/i.test(text);
+    const place = placement?.place ?? null;
+    const shortsBox = placement?.shortsBox ?? null;
+    const box = readBox(element?.bbox) ?? readBox(mergedHints.bbox);
+    // A field on the side of the shorts: the outer hip / side seam wraps the
+    // unfolded leg, so anchor it on the seam instead of the hem or waist.
+    const sideField = edge === 'sides' || edge === 'seam'
+      || /(side seam|side panels?|outer (side|hip|seam|leg)|hip|flank|along the side|side of the (leg|legs|shorts|pants)|侧缝|侧边|裤侧|侧片|胯|髋|腰侧)/i.test(text)
+      || Boolean(place?.onSeam);
+    if (sideField) {
+      // Half-width of the band on each side of the seam. A box on ONE leg is a
+      // fraction of the whole shorts width; the unfolded leg also wraps the
+      // back half that the front photo does not show.
+      let extent = checker ? 0.16 : 0.14;
+      if (box && shortsBox && box[2] - box[0] < 0.55 * (shortsBox[2] - shortsBox[0])) {
+        extent = Math.max(0.1, Math.min(0.3, ((box[2] - box[0]) / (shortsBox[2] - shortsBox[0])) * 1.15));
+      } else if (typeof mergedHints.coverage === 'number' && Number.isFinite(mergedHints.coverage)) {
+        extent = Math.max(0.1, Math.min(0.3, mergedHints.coverage / 2));
+      }
+      next.seamCentered = true;
+      delete next.sides;
+      delete next.solidEdge;
+      next.extent = round2(extent);
+      const cols = Number(next.columns);
+      // Enough columns across the unfolded leg so a checkerboard stays a fine grid.
+      next.columns = Math.max(Number.isFinite(cols) ? cols : 0, checker ? 44 : 16);
+      const legY = place?.legY;
+      const numOr = (v: unknown): number | undefined => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : undefined;
+      };
+      let yStart = numOr(mergedHints.yStart);
+      let yEnd = numOr(mergedHints.yEnd);
+      if (yStart === undefined && yEnd === undefined) {
+        if (legY && legY[1] - legY[0] >= 0.04 && legY[1] - legY[0] <= 0.9) {
+          yStart = round2(Math.max(0, legY[0] - 0.01));
+          yEnd = round2(Math.min(1, legY[1] + 0.01));
+        } else if (/(upper|top|waist|hip|上|腰|胯|髋)/i.test(text) || (checker && /side panels?/i.test(text))) {
+          // A checkerboard on the shorts' side panels is the hip patch (it
+          // may still be described as reaching the hem along the panel).
+          yStart = 0.04;
+          yEnd = 0.3;
+        } else if (/(lower|bottom|hem|thigh|下|裤脚)/i.test(text)) {
+          yStart = 0.68;
+          yEnd = 0.98;
+        } else if (checker) {
+          yStart = 0.04;
+          yEnd = 0.3;
+        } else {
+          yStart = 0.04;
+          yEnd = 0.5;
+        }
+      }
+      if (yStart !== undefined) next.yStart = yStart;
+      if (yEnd !== undefined) next.yEnd = yEnd;
+      if (checker && next.sizeJitter === undefined) next.sizeJitter = 0.3;
+      next.opacity = checker ? 1 : 0.8;
+    } else {
+      // Dots grow toward the hem unless the photo says otherwise; "sides" has no meaning on a leg.
+      next.solidEdge = LEG_EDGES.includes(edge) ? edge : 'bottom';
+      delete next.sides;
+      next.opacity = checker ? 1 : 0.7;
+      const legY = place?.legY;
+      if (legY && legY[1] - legY[0] < 0.9) {
+        if (next.yStart === undefined) next.yStart = round2(Math.max(0, legY[0] - 0.01));
+        if (next.yEnd === undefined) next.yEnd = round2(Math.min(1, legY[1] + 0.01));
+      }
+      if (checker && next.sizeJitter === undefined && (next.yStart !== undefined || next.yEnd !== undefined)) next.sizeJitter = 0.3;
+    }
   }
   const parsed = GraphicSpecSchema.safeParse(next);
   return parsed.success ? parsed.data : null;
@@ -250,10 +322,11 @@ export function compileShortsReference(
       id: 'ref-cuff',
       primitive: 'hem-band',
       color: cuffColors[0],
-      count: clampInt(cuffs.count, 1, 3, 1),
+      colors: cuffColors.length > 1 ? cuffColors.slice(0, 3) : undefined,
+      count: clampInt(cuffs.count, 1, 3, Math.max(1, Math.min(3, cuffColors.length))),
       height: 0.04,
     }, '裤脚边');
-    if (cuffColors.length > 1) result.notes.push(`The leg cuffs alternate ${cuffColors.join(' / ')}; the compiled hem-band uses ${cuffColors[0]}.`);
+    if (cuffColors.length > 3) result.notes.push(`The leg cuffs show ${cuffColors.length} colors; hem-band has 3 bands, so only the first 3 colors were used.`);
   }
 
   // Surface textures, leg graphics and free shapes. Nothing is dropped: what
@@ -316,6 +389,7 @@ export function compileShortsReference(
     const pick = (key: string): unknown => element?.[key] ?? hints[key];
     const colors = hexList(element?.colors, element?.color);
     const description = String(element?.description || '');
+    const placement = { place: placeOnLeg(readBox(element?.bbox) ?? readBox(hints.bbox) ?? undefined, shortsBox, description), shortsBox };
     if (hasPanel && colors.length && !TEXTURE_TYPES.includes(type) && PANEL_ORNAMENT.test(description)) {
       if (!ornament) {
         const named = String(pick('symbol') ?? pick('motif') ?? '').toLowerCase();
@@ -372,9 +446,9 @@ export function compileShortsReference(
       continue;
     }
     const common = { id: 'ref-' + type, primitive: type, color: colors[0] };
-    const label = ({ 'gradient-fade': '渐变', halftone: '网点', pinstripes: '竖纹', 'color-split': '拼色', 'geometric-mosaic': '几何拼块', 'symbol-row': '一排图案', 'stripe-fade': '渐变条纹', 'wave-lines': '波浪线纹', 'scale-pattern': '鱼鳞波纹' } as Record<string, string>)[type];
+    const label = ({ 'gradient-fade': '渐变', halftone: '网点', pinstripes: '竖纹', 'color-split': '拼色', 'geometric-mosaic': '几何拼块', 'symbol-row': '一排图案', 'stripe-fade': '渐变条纹', 'wave-lines': '波浪线纹', 'scale-pattern': '鱼鳞波纹', 'paint-band': '手绘笔刷条' } as Record<string, string>)[type];
     if (COMPILED_TEXTURES.includes(type)) {
-      const texture = compileShortsTexture(element, type, colors, hints);
+      const texture = compileShortsTexture(element, type, colors, hints, placement);
       if (texture) {
         push(texture, texture.primitive === 'pinstripes' && texture.angle ? '斜纹' : texture.primitive === 'stripe-fade' ? '渐变条纹' : label);
         continue;

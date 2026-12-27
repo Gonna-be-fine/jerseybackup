@@ -173,7 +173,9 @@ export function summarizeDesignDocument(doc: Doc, options: DesignSummaryOptions 
     ].filter(Boolean).join(' ');
   }));
 
-  section('独立覆盖层 overlays:', doc.layers.overlays.filter((overlay) => !overlay.groupId).map((overlay) => {
+  const graphicIds = new Set(doc.layers.graphics.map((graphic) => graphic.id));
+  section('独立覆盖层 overlays:', doc.layers.overlays.filter((overlay) =>
+    !overlay.groupId || !graphicIds.has(overlay.groupId)).map((overlay) => {
     const detail = overlay.type === 'shape' || overlay.type === 'template-shape' ? ` ${overlay.fill}` : '';
     const description = overlay.type === 'shape' && overlay.description ? ` ${overlay.description}` : '';
     return `[${overlay.id}] ${overlay.type} ${region(overlay.regionId)}${detail}${description}`;
@@ -239,16 +241,61 @@ export function diffDesignDocuments(before: Doc, after: Doc): DesignChange[] {
     changes.push({ op: before.visualDesignSystem ? 'update' : 'add', kind: 'visualSystem', id: 'visualDesignSystem' });
   }
   diffById('graphic', before.layers.graphics, after.layers.graphics, changes);
-  diffById(
-    'overlay',
-    before.layers.overlays.filter((item) => !item.groupId),
-    after.layers.overlays.filter((item) => !item.groupId),
-    changes,
+  // A graphic's overlay changes are folded into the graphic change itself, so
+  // an unchanged parent can still report lost/added child overlays (and an
+  // orphan groupId is always compared).
+  const updatedGraphicIds = new Set(
+    changes.filter((change) => change.kind === 'graphic').map((change) => change.id),
   );
+  const overlaysToCompare = (doc: Doc) =>
+    doc.layers.overlays.filter((overlay) => !overlay.groupId || !updatedGraphicIds.has(overlay.groupId));
+  diffById('overlay', overlaysToCompare(before), overlaysToCompare(after), changes);
   diffById('pattern', before.layers.patterns, after.layers.patterns, changes);
   diffById('decal', before.layers.decals, after.layers.decals, changes);
   diffById('text', before.layers.texts, after.layers.texts, changes);
   return changes;
+}
+
+/**
+ * Client editors send the current document back before a chat turn. The
+ * canvas serializer used to drop every `shape` / `template-shape` child
+ * overlay while keeping the graphic itself. That is not a deletion: restore
+ * them, but only for a systematic piece-wide loss so that deleting individual
+ * child overlays on purpose still sticks.
+ */
+export function restoreGraphicChildOverlays(before: Doc, after: Doc): { document: Doc; restored: string[] } {
+  const next = clone(after);
+  const shapeTypes = new Set(['shape', 'template-shape']);
+  const graphicIds = new Set(next.layers.graphics.map((graphic) => graphic.id));
+  const overlayIds = new Set(next.layers.overlays.map((overlay) => overlay.id));
+
+  const shapeChildren = new Map<string, { before: number; after: number }>();
+  for (const overlay of before.layers.overlays) {
+    if (!overlay.groupId || !graphicIds.has(overlay.groupId) || !shapeTypes.has(overlay.type)) continue;
+    const group = shapeChildren.get(overlay.groupId) || { before: 0, after: 0 };
+    group.before += 1;
+    shapeChildren.set(overlay.groupId, group);
+  }
+  if (!shapeChildren.size) return { document: next, restored: [] };
+  for (const overlay of next.layers.overlays) {
+    if (!overlay.groupId || !shapeTypes.has(overlay.type)) continue;
+    const group = shapeChildren.get(overlay.groupId);
+    if (group) group.after += 1;
+  }
+  // Any surviving shape child means the client serializer kept them and the
+  // missing ones were deleted on purpose.
+  if ([...shapeChildren.values()].some((group) => group.after > 0)) {
+    return { document: next, restored: [] };
+  }
+
+  const restored: string[] = [];
+  for (const overlay of before.layers.overlays) {
+    if (!overlay.groupId || !graphicIds.has(overlay.groupId) || !shapeTypes.has(overlay.type)) continue;
+    if (overlayIds.has(overlay.id)) continue;
+    next.layers.overlays.push(clone(overlay));
+    restored.push(overlay.id);
+  }
+  return { document: next, restored };
 }
 
 const sameArtwork = (a: Decal, b: Decal) =>

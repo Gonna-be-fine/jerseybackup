@@ -3,6 +3,7 @@ import { PlacementValidator } from '../boundary/placement-validator.service';
 import { SvgBoundaryParser } from '../boundary/svg-boundary.parser';
 import { JerseyBoundaryTools } from '../ai/tools/jersey-boundary.tools';
 import { GarmentSetService } from '../agent/garment-set/garment-set.service';
+import { GraphicSpecSchema } from '../agent/graphics/garment-graphics';
 import { GarmentGraphicsService } from '../agent/graphics/garment-graphics.service';
 import { JerseyDesignStateService } from '../agent/jersey-design-state.service';
 import type { JerseyDesignDocumentV2 } from '../agent/schemas/jersey-design-document-v2.schema';
@@ -178,6 +179,23 @@ async function pantDoc(color: string): Promise<JerseyDesignDocumentV2> {
   const empty = await state.createEmptyDocumentV2('basketball-pant');
   return state.parseDocumentV2({ ...empty, layers: { ...empty.layers, colorControls: { LEFT_PANT: color, RIGHT_PANT: color } } });
 }
+async function sashedJerseyDoc(color: string): Promise<JerseyDesignDocumentV2> {
+  const empty = await jerseyDoc(color);
+  const spec = GraphicSpecSchema.parse({
+    id: 'ref-1', primitive: 'sash', regionId: 'FRONT_BODY', color: '#1B4D8E', counterpart: 'same',
+  });
+  const withGraphic = state.upsertGraphicV2(empty, spec, (await graphics.render('basketball', spec)).overlays);
+  return state.parseDocumentV2({
+    ...withGraphic,
+    layers: {
+      ...withGraphic.layers,
+      texts: [{
+        id: 'dolphlns_text', text: 'DOLPHLNS', targetPathId: 'CUSTOM', targetRegion: 'FRONT_BODY',
+        x: 0.5, y: 0.16, fill: '#C5A059', fontSize: 60, isCurved: false, curveValue: 0,
+      }],
+    },
+  });
+}
 
 function makeChat(routeAs: string | ((message: string, system: string) => string)) {
   const store = new FakeStore();
@@ -318,6 +336,59 @@ describe('DesignChatService', () => {
     expect(Object.keys(store.versions[0].documents)).toEqual(['jersey']); // invalid pant document ignored
     expect(designEdit.runForUser.mock.calls[0][1].document.layers.colorControls.FRONT_BODY).toBe('#123456');
     expect(edited.version).toBe(2);
+  });
+
+  it('does not save a client round-trip that dropped the shape overlays of retained graphics', async () => {
+    const { send, store, designEdit } = makeChat('edit');
+    const first = await send('设计一款黑白球服');
+    const base = await sashedJerseyDoc('#123456');
+    const shapeIds = base.layers.overlays.filter((overlay) => overlay.groupId === 'ref-1').map((overlay) => overlay.id);
+    expect(shapeIds.length).toBeGreaterThan(0);
+    // The server already holds the full design (graphic + its child overlays).
+    store.versions[0].documents.jersey = base;
+
+    // The client only moved the text and its document lost the shape overlays.
+    const lossy = state.parseDocumentV2({
+      ...base,
+      layers: {
+        ...base.layers,
+        overlays: base.layers.overlays.filter((overlay) => overlay.groupId !== 'ref-1'),
+        texts: base.layers.texts.map((text) => ({ ...text, y: 0.33 })),
+      },
+    });
+    const edited = await send('上衣左右胸前放两个小logo', {
+      conversationId: first.conversationId,
+      clientDocuments: { jersey: lossy },
+    });
+    const clientVersion = store.versions.find((version) => version.source === 'client')!;
+    expect(clientVersion.changes).toEqual({ jersey: [{ op: 'update', kind: 'text', id: 'dolphlns_text' }] });
+    const stored = clientVersion.documents.jersey as JerseyDesignDocumentV2;
+    expect(stored.layers.overlays.filter((overlay) => overlay.groupId === 'ref-1').map((overlay) => overlay.id).sort()).toEqual([...shapeIds].sort());
+    expect(stored.layers.texts[0].y).toBe(0.33);
+    expect(designEdit.runForUser.mock.calls.at(-1)![1].document.layers.overlays).toHaveLength(base.layers.overlays.length);
+    expect(edited.version).toBe(3);
+  });
+
+  it('still accepts a client document that deletes a whole graphic and its child overlays', async () => {
+    const { send, store } = makeChat('edit');
+    const first = await send('设计一款黑白球服');
+    const base = await sashedJerseyDoc('#123456');
+    store.versions[0].documents.jersey = base;
+
+    const deleted = state.parseDocumentV2({
+      ...base,
+      layers: {
+        ...base.layers,
+        graphics: base.layers.graphics.filter((graphic) => graphic.id !== 'ref-1'),
+        overlays: base.layers.overlays.filter((overlay) => overlay.groupId !== 'ref-1'),
+      },
+    });
+    await send('删掉斜向图案', { conversationId: first.conversationId, clientDocuments: { jersey: deleted } });
+    const clientVersion = store.versions.find((version) => version.source === 'client')!;
+    const stored = clientVersion.documents.jersey as JerseyDesignDocumentV2;
+    expect(stored.layers.graphics.some((graphic) => graphic.id === 'ref-1')).toBe(false);
+    expect(stored.layers.overlays.some((overlay) => overlay.groupId === 'ref-1')).toBe(false);
+    expect(clientVersion.changes.jersey).toContainEqual({ op: 'remove', kind: 'graphic', id: 'ref-1' });
   });
 
   it('concept -> pick the second preview -> jersey document, pant untouched', async () => {

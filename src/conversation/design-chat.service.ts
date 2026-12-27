@@ -5,7 +5,7 @@ import { GarmentSetService } from '../agent/garment-set/garment-set.service';
 import { getTemplateGraphicsProfile } from '../agent/graphics/template-profiles';
 import { ZhipuChatModelProvider } from '../agent/providers/zhipu-chat-model.provider';
 import { JerseyDesignStateService } from '../agent/jersey-design-state.service';
-import { diffDesignDocuments, summarizeDesignDocument, type DesignChange } from '../agent/edit/design-summary';
+import { diffDesignDocuments, restoreGraphicChildOverlays, summarizeDesignDocument, type DesignChange } from '../agent/edit/design-summary';
 import type { JerseyDesignDocumentV2 } from '../agent/schemas/jersey-design-document-v2.schema';
 import { AiService } from '../ai/ai.service';
 import { persistGeneratedImage } from '../common/generated-image-storage';
@@ -797,12 +797,25 @@ export class DesignChatService {
     if (!Object.keys(incoming).length) return;
     const current = await this.currentDocs(conversation);
     const changes: Record<string, DesignChange[]> = {};
+    const merged: Docs = { ...current };
     for (const [pieceId, document] of Object.entries(incoming)) {
-      const diff = current[pieceId] ? this.safeDiff(current[pieceId], document) : [{ op: 'add', kind: 'visualSystem', id: 'document' } as DesignChange];
+      const next = current[pieceId]
+        ? restoreGraphicChildOverlays(current[pieceId], document)
+        : { document, restored: [] as string[] };
+      const reconciled = current[pieceId] ? this.state.parseDocumentV2(next.document) : next.document;
+      if (next.restored.length) {
+        this.logger.warn(
+          `[AI Chat][${conversation.id}] client document for ${pieceId} dropped ${next.restored.length} child overlay(s) of retained graphics; restored: ${next.restored.join(', ')}`,
+        );
+      }
+      merged[pieceId] = reconciled;
+      const diff = current[pieceId]
+        ? this.safeDiff(current[pieceId], reconciled)
+        : [{ op: 'add', kind: 'visualSystem', id: 'document' } as DesignChange];
       if (diff.length) changes[pieceId] = diff;
     }
     if (!Object.keys(changes).length) return;
-    await this.store.addVersion(conversation, { source: 'client', documents: { ...current, ...incoming }, changes });
+    await this.store.addVersion(conversation, { source: 'client', documents: merged, changes });
   }
 
   private async currentDocs(conversation: DesignConversation): Promise<Docs> {

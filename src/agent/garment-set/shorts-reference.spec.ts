@@ -36,10 +36,10 @@ describe('compileShortsReference', () => {
     expect(compiled.graphics.map((g) => g.primitive)).toEqual(['seam-stripes', 'waistband', 'hem-band', 'gradient-fade', 'leg-sash', 'seam-symbols']);
     const side = compiled.graphics[0];
     expect(side).toMatchObject({ regionId: 'LEFT_PANT', counterpart: 'mirror', count: 2, width: 0.008, y: 0.18, cut: 'angled', colors: ['#FFFFFF', '#C8102E'] });
-    expect(compiled.graphics.find((g) => g.primitive === 'hem-band')).toMatchObject({ count: 2, color: '#FFFFFF' });
+    expect(compiled.graphics.find((g) => g.primitive === 'hem-band')).toMatchObject({ count: 2, color: '#FFFFFF', colors: ['#FFFFFF', '#C8102E'] });
     expect(compiled.graphics.find((g) => g.primitive === 'leg-sash')).toMatchObject({ angle: 30, width: 0.16 });
     expect(compiled.graphics.find((g) => g.primitive === 'seam-symbols')).toMatchObject({ symbol: 'bolt', count: 3 });
-    expect(compiled.notes.some((n) => n.includes('alternate'))).toBe(true);
+    expect(compiled.notes.some((n) => n.includes('alternate'))).toBe(false);
     expect(compiled.hasLettering).toBe(true);
     expect(compiled.summary).toEqual(['底色 #0B1F4D', '侧边条', '腰头', '裤脚边', '渐变', '裤腿斜带', '裤侧符号', '其他图形 2 个（AI 手绘）']);
     // Nothing is dropped: shapes the library cannot express are kept for the Agent.

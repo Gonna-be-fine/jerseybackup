@@ -4,6 +4,7 @@ import { SvgBoundaryParser } from '../../boundary/svg-boundary.parser';
 import { JerseyBoundaryTools } from '../../ai/tools/jersey-boundary.tools';
 import { JerseyDesignStateService } from '../jersey-design-state.service';
 import {
+  buildGraphicOverlays,
   buildGraphicPolygons,
   clipToUnitSquare,
   coverageOfRect,
@@ -94,6 +95,18 @@ describe('garment graphics (basketball template)', () => {
     // An explicit offset still floats the stripe above the hem.
     const [floating] = buildGraphicPolygons(spec({ primitive: 'hem-band', offset: 0.05 }), shape);
     expect(Math.max(...floating.points.map((pt) => pt.y))).toBeLessThan(0.96);
+  });
+
+  it('cycles hem-band colors per band, bottom to top, on jerseys and pant legs', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const three = buildGraphicPolygons(spec({ primitive: 'hem-band', colors: ['#111111', '#FFFFFF', '#C8102E'] }), shape);
+    expect(three.map((p) => p.fill)).toEqual(['#111111', '#FFFFFF', '#C8102E']);
+    const cycled = buildGraphicPolygons(spec({ primitive: 'hem-band', count: 3, colors: ['#111111', '#C8102E'] }), shape);
+    expect(cycled.map((p) => p.fill)).toEqual(['#111111', '#C8102E', '#111111']);
+    const left = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
+    const cuffs = buildGraphicPolygons(spec({ primitive: 'hem-band', regionId: 'LEFT_PANT', counterpart: 'mirror', count: 3, colors: ['#111111', '#FFFFFF', '#C8102E'] }), left);
+    expect(cuffs.map((p) => p.fill)).toEqual(['#111111', '#FFFFFF', '#C8102E']);
+    expect(cuffs.every((p) => p.points.every((pt) => pt.y > 0.7))).toBe(true);
   });
 
   it('mirrors onto the counterpart panel and rejects disallowed regions', async () => {
@@ -536,5 +549,54 @@ describe('garment graphics (basketball template)', () => {
     // A plain panel pair stays as editable shapes.
     const plain = await graphics.render('basketball', spec({ primitive: 'side-panel', counterpart: 'same' }));
     expect(plain.overlays.every((o) => o.type === 'shape')).toBe(true);
+  });
+
+  it('builds painted brush bands with ragged edges, layered colors, splatter and packing', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const base = spec({
+      primitive: 'paint-band', y: 0.5, height: 0.12, curve: 0.03, amplitude: 0.02,
+      colors: ['#F2C94C', '#C8102E', '#1D4ED8'], count: 18, dotSize: 0.02, seed: 7,
+    });
+    const polys = buildGraphicPolygons(base, shape);
+    expect(polys.length).toBeGreaterThan(20);
+    polys.forEach((p) => {
+      expect(inUnit(p.points)).toBe(true);
+      expect(p.points.length).toBeLessThanOrEqual(32);
+    });
+    // One layered stroke: every paint color is present and the middle of the stroke is painted.
+    expect(new Set(polys.filter((p) => p.role === 'paint-band').map((p) => p.fill))).toEqual(new Set(['#F2C94C', '#C8102E', '#1D4ED8']));
+    expect(coverageOfRect(polys, { x: 0.3, y: 0.46, width: 0.4, height: 0.04 })).toBeGreaterThan(0.6);
+    // The ragged edges extend past the nominal stroke thickness but stay near the band.
+    const bandYs = polys.filter((p) => p.role === 'paint-band').flatMap((p) => p.points.map((q) => q.y));
+    expect(Math.min(...bandYs)).toBeLessThan(0.42);
+    expect(Math.max(...bandYs)).toBeGreaterThan(0.54);
+    expect(Math.min(...bandYs)).toBeGreaterThan(0.32);
+    expect(Math.max(...bandYs)).toBeLessThan(0.68);
+    expect(coverageOfRect(polys, { x: 0.2, y: 0.24, width: 0.6, height: 0.08 })).toBe(0);
+    const splatter = polys.filter((p) => p.role === 'paint-splatter');
+    // Most requested droplets survive; a tiny one can fall under the minimum polygon area.
+    expect(splatter.length).toBeGreaterThanOrEqual(14);
+    expect(splatter.length).toBeLessThanOrEqual(18);
+    expect(new Set(splatter.map((p) => p.fill)).size).toBeGreaterThan(1);
+    expect(polys.filter((p) => p.role === 'paint-wisp').length).toBeGreaterThanOrEqual(2);
+    // Deterministic for the same seed / id, different for another seed; count = 0 removes droplets.
+    expect(buildGraphicPolygons(base, shape)).toEqual(polys);
+    expect(buildGraphicPolygons({ ...base, seed: 99 }, shape)).not.toEqual(polys);
+    expect(buildGraphicPolygons({ ...base, count: 0 }, shape).some((p) => p.role === 'paint-splatter')).toBe(false);
+    const sparse = buildGraphicPolygons({ ...base, count: 6 }, shape).filter((p) => p.role === 'paint-splatter').length;
+    expect(sparse).toBeLessThanOrEqual(6);
+    const dense = buildGraphicPolygons({ ...base, count: 34 }, shape).filter((p) => p.role === 'paint-splatter').length;
+    expect(dense).toBeGreaterThan(splatter.length + 8);
+    // A painted band tilts with angle; the counterpart mirrors the tilt.
+    expect(buildGraphicPolygons({ ...base, angle: 12 }, shape)).not.toEqual(polys);
+    expect(mirrorGraphicSpec({ ...base, angle: 12 }).angle).toBe(-12);
+    // Always one packed SVG layer, above the base block and under the foreground trims.
+    const overlays = buildGraphicOverlays(base, shape);
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0].type).toBe('svg');
+    expect(overlays[0].zIndex).toBe(3);
+    const rendered = await graphics.render('basketball', spec({ primitive: 'paint-band', counterpart: 'mirror' }));
+    expect(rendered.overlays).toHaveLength(2);
+    expect(rendered.overlays.every((o) => o.type === 'svg')).toBe(true);
   });
 });

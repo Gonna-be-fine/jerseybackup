@@ -17,6 +17,12 @@ export interface BackgroundRemovalOptions {
   feather?: number;
   /** Transparent padding kept around the trimmed artwork, fraction of its size. */
   padding?: number;
+  /**
+   * Also clear background-colored pixels enclosed by the artwork (letter
+   * counters like A/B/O/8). Only safe when the background key color does not
+   * appear in the artwork itself.
+   */
+  removeEnclosed?: boolean;
 }
 
 const dist = (data: Buffer, i: number, bg: [number, number, number]) => {
@@ -96,6 +102,17 @@ export async function removeFlatBackground(input: Buffer, options: BackgroundRem
     if (x < width - 1) push(p + 1);
     if (p >= width) push(p - width);
     if (p < total - width) push(p + width);
+  }
+
+  // Optional keying of enclosed background islands (letter counters). Uses the
+  // same tolerance + feather as the edge flood fill.
+  if (options.removeEnclosed) {
+    for (let p = 0; p < total; p += 1) {
+      if (alpha[p] === 0) continue;
+      const d = dist(data, p * 4, bg);
+      if (d < tolerance) alpha[p] = 0;
+      else if (d < tolerance + feather) alpha[p] = Math.min(alpha[p], Math.round(255 * ((d - tolerance) / feather)));
+    }
   }
 
   let cleared = 0;

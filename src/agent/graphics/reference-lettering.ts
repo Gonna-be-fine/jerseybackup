@@ -21,6 +21,14 @@ export interface ReferenceLettering {
   fill: string;
   stroke?: string;
   style?: LetteringStyle;
+  /** Tilt from horizontal in degrees, positive rises to the right. */
+  angle?: number;
+  /** Letters follow an arc / curve instead of a straight baseline. */
+  curved?: boolean;
+  /** Text is split across stacked lines. */
+  stacked?: boolean;
+  /** Custom / distorted / artistic lettering a fixed font cannot reproduce. */
+  stylized?: boolean;
   /** [x0, y0, x1, y1], 0-1 of the whole image. */
   box?: [number, number, number, number];
 }
@@ -33,6 +41,40 @@ export interface JerseyTextCall {
   stroke?: string;
   strokeWidth?: number;
   style?: LetteringStyle;
+}
+
+/**
+ * Stylized / tilted reference lettering that the backend reproduces from the
+ * reference photo as an image overlay instead of a fixed add_text font.
+ */
+export interface JerseyLetteringImagePlan {
+  id: string;
+  /** Reference view whose photo crop is used. */
+  side: 'front' | 'back';
+  /** Panels that receive the same generated lettering image. */
+  regionIds: Array<'FRONT_BODY' | 'BACK_BODY'>;
+  /** Text layers replaced by the image overlay (front-only number also covers back). */
+  targetPathIds: Array<JerseyTextCall['targetPathId']>;
+  text: string;
+  fill: string;
+  stroke?: string;
+  style?: LetteringStyle;
+  role: LetteringRole;
+  /** Tight whole-image box around the lettering, 0-1. */
+  box: [number, number, number, number];
+  angle: number;
+  curved: boolean;
+  stacked: boolean;
+  stylized: boolean;
+}
+
+export interface JerseyLetteringPlan {
+  /** Every jersey lettering call in template order (used as add_text fallback). */
+  calls: JerseyTextCall[];
+  /** Calls that still need add_text (excludes image-covered lettering). */
+  textCalls: JerseyTextCall[];
+  /** Stylized lettering to reproduce as image overlays. */
+  imageCalls: JerseyLetteringImagePlan[];
 }
 
 export interface LegTextCall {
@@ -49,6 +91,8 @@ export interface LegTextCall {
 const ROLES: LetteringRole[] = ['team-name', 'player-name', 'number', 'other'];
 const STYLES: LetteringStyle[] = ['block', 'script', 'serif'];
 const OUTLINE_WIDTH = 3;
+/** Tilt above which block lettering no longer matches a plain horizontal text layer. */
+export const LETTERING_IMAGE_MIN_ANGLE = 8;
 
 function cleanText(value: unknown): string {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
@@ -67,6 +111,18 @@ function readBox(value: unknown): [number, number, number, number] | undefined {
   return box as [number, number, number, number];
 }
 
+/** Normalize a reported tilt into -90..90 (0 = horizontal, positive rises to the right). */
+function readAngle(value: unknown): number | undefined {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
+  const wrapped = ((((n + 90) % 180) + 180) % 180) - 90;
+  return Math.round(wrapped * 10) / 10;
+}
+
+function readFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === 'true';
+}
+
 /** Lettering the vision model read on one view (or the shorts); invalid entries are dropped. */
 export function readLettering(view: unknown): ReferenceLettering[] {
   const list = view && typeof view === 'object' ? (view as Record<string, unknown>).lettering : undefined;
@@ -83,16 +139,35 @@ export function readLettering(view: unknown): ReferenceLettering[] {
     if (role === 'number' && !/^\d{1,3}$/.test(text)) role = 'other';
     if (role !== 'number' && /^\d{1,3}$/.test(text)) role = 'number';
     const stroke = normalizeHexColor(raw.outlineColor ?? raw.stroke);
+    const angle = readAngle(raw.angle);
+    const curved = readFlag(raw.curved);
+    const stacked = readFlag(raw.stacked ?? raw.multiline);
+    const stylized = readFlag(raw.stylized ?? raw.stylizedLettering ?? raw.image);
     out.push({
       text,
       role,
       fill,
       stroke: stroke && stroke !== fill ? stroke : undefined,
       style: STYLES.find((s) => s === raw.style),
+      ...(angle !== undefined && Math.abs(angle) >= 0.1 ? { angle } : {}),
+      ...(curved ? { curved: true } : {}),
+      ...(stacked ? { stacked: true } : {}),
+      ...(stylized ? { stylized: true } : {}),
       box: readBox(raw.box),
     });
   }
   return out;
+}
+
+/**
+ * Whether this lettering should be reproduced from the reference photo as an
+ * image layer. Fixed add_text fonts cannot tilt, curve or match a custom
+ * wordmark; without a crop box we have to fall back to add_text.
+ */
+export function needsLetteringImage(l: ReferenceLettering): boolean {
+  if (!l.box) return false;
+  if (l.stylized || l.curved || l.stacked) return true;
+  return typeof l.angle === 'number' && Math.abs(l.angle) >= LETTERING_IMAGE_MIN_ANGLE;
 }
 
 const isWords = (l: ReferenceLettering) => l.role !== 'number' && /[A-Za-z\u00c0-\u024f\u4e00-\u9fff]/.test(l.text);
@@ -112,26 +187,86 @@ function toCall(
   };
 }
 
-/** Jersey lettering -> one add_text call per template text path (at most four). */
-export function compileJerseyLettering(analysis: unknown): JerseyTextCall[] {
+interface LetteringPick {
+  call: JerseyTextCall;
+  source: ReferenceLettering;
+  side: 'front' | 'back';
+  /** Copy of the front number onto the hidden back panel. */
+  copiedNumber?: boolean;
+}
+
+function jerseyLetteringPicks(analysis: unknown): LetteringPick[] {
   const a = (analysis && typeof analysis === 'object' ? analysis : {}) as AnyRecord;
   const front = readLettering(a.front);
   const back = a.backVisible === false ? [] : readLettering(a.back);
-  const calls: JerseyTextCall[] = [];
+  const picks: LetteringPick[] = [];
 
   const teamName = front.find((l) => l.role === 'team-name') || front.find(isWords);
-  if (teamName) calls.push(toCall(teamName, 'TEAM_NAME', 'FRONT_BODY'));
+  if (teamName) picks.push({ call: toCall(teamName, 'TEAM_NAME', 'FRONT_BODY'), source: teamName, side: 'front' });
   const frontNumber = front.find((l) => l.role === 'number');
-  if (frontNumber) calls.push(toCall(frontNumber, 'NUMBER_FRONT', 'FRONT_BODY'));
+  if (frontNumber) picks.push({ call: toCall(frontNumber, 'NUMBER_FRONT', 'FRONT_BODY'), source: frontNumber, side: 'front' });
 
   // The words above the back number are the player name, whatever the model called them.
   const playerName = back.find((l) => l.role === 'player-name') || back.find(isWords);
-  if (playerName) calls.push(toCall(playerName, 'PLAYER_NAME', 'BACK_BODY'));
+  if (playerName) picks.push({ call: toCall(playerName, 'PLAYER_NAME', 'BACK_BODY'), source: playerName, side: 'back' });
   const backNumber = back.find((l) => l.role === 'number');
-  if (backNumber) calls.push(toCall(backNumber, 'NUMBER_BACK', 'BACK_BODY'));
-  else if (a.backVisible === false && frontNumber) calls.push(toCall(frontNumber, 'NUMBER_BACK', 'BACK_BODY'));
+  if (backNumber) picks.push({ call: toCall(backNumber, 'NUMBER_BACK', 'BACK_BODY'), source: backNumber, side: 'back' });
+  else if (a.backVisible === false && frontNumber) {
+    picks.push({ call: toCall(frontNumber, 'NUMBER_BACK', 'BACK_BODY'), source: frontNumber, side: 'front', copiedNumber: true });
+  }
+  return picks;
+}
 
-  return calls;
+/**
+ * Split reference jersey lettering into plain add_text calls and stylized
+ * lettering that must be reproduced from the photo as an image overlay.
+ */
+export function planJerseyLettering(analysis: unknown): JerseyLetteringPlan {
+  const picks = jerseyLetteringPicks(analysis);
+  const calls = picks.map((p) => p.call);
+  const imageCalls: JerseyLetteringImagePlan[] = [];
+  const covered = new Set<string>();
+
+  for (const pick of picks) {
+    if (!needsLetteringImage(pick.source)) continue;
+    if (pick.copiedNumber) {
+      const existing = imageCalls.find((plan) => plan.side === 'front' && plan.targetPathIds.includes('NUMBER_FRONT'));
+      if (existing) {
+        if (!existing.regionIds.includes(pick.call.targetRegion)) existing.regionIds.push(pick.call.targetRegion);
+        if (!existing.targetPathIds.includes(pick.call.targetPathId)) existing.targetPathIds.push(pick.call.targetPathId);
+        covered.add(pick.call.targetPathId);
+        continue;
+      }
+    }
+    imageCalls.push({
+      id: `ref-letter-${pick.side}-${pick.call.targetPathId.toLowerCase().replace(/_/g, '-')}`,
+      side: pick.side,
+      regionIds: [pick.call.targetRegion],
+      targetPathIds: [pick.call.targetPathId],
+      text: pick.call.text,
+      fill: pick.call.fill,
+      ...(pick.call.stroke ? { stroke: pick.call.stroke } : {}),
+      ...(pick.call.style ? { style: pick.call.style } : {}),
+      role: pick.source.role,
+      box: pick.source.box!,
+      angle: pick.source.angle ?? 0,
+      curved: Boolean(pick.source.curved),
+      stacked: Boolean(pick.source.stacked),
+      stylized: Boolean(pick.source.stylized),
+    });
+    covered.add(pick.call.targetPathId);
+  }
+
+  return {
+    calls,
+    textCalls: calls.filter((call) => !covered.has(call.targetPathId)),
+    imageCalls,
+  };
+}
+
+/** Jersey lettering -> one add_text call per template text path (at most four). */
+export function compileJerseyLettering(analysis: unknown): JerseyTextCall[] {
+  return planJerseyLettering(analysis).calls;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { BoundaryService } from '../../boundary/boundary.service';
 import { PlacementValidator } from '../../boundary/placement-validator.service';
 import { SvgBoundaryParser } from '../../boundary/svg-boundary.parser';
-import { buildGraphicOverlays, buildGraphicPolygons, GraphicSpecSchema, mirrorGraphicSpec, type GraphicSpec } from './garment-graphics';
+import { buildGraphicOverlays, buildGraphicPolygons, GraphicSpecSchema, mirrorGraphicSpec, seamXAt, type GraphicSpec } from './garment-graphics';
 import { GarmentGraphicsService } from './garment-graphics.service';
 import { compileReferenceAnalysis } from './reference-compiler';
 
@@ -66,7 +66,7 @@ describe('samples/1216 graphics', () => {
 
   it('ornament-band: side borders follow both seams, rows cover the body, all motifs build', async () => {
     const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
-    for (const motif of ['diamond-chain', 'zigzag', 'triangles', 'stepped', 'greek-key', 'arrows'] as const) {
+    for (const motif of ['diamond-chain', 'zigzag', 'triangles', 'stepped', 'greek-key', 'arrows', 'flames', 'clover', 'houndstooth', 'slashes'] as const) {
       const sides = buildGraphicPolygons(spec({ primitive: 'ornament-band', motif, secondaryColor: '#111111' }), shape);
       expect(sides.length).toBeGreaterThan(10);
       const xs = sides.filter((p) => p.role === 'ornament').flatMap((p) => p.points.map((q) => q.x));
@@ -113,6 +113,79 @@ describe('samples/1216 graphics', () => {
     expect(Math.min(...lower.map(cy))).toBeGreaterThan(0.62);
     expect(Math.min(...mid.map(cy))).toBeGreaterThan(0.36);
     expect(Math.max(...mid.map(cy))).toBeLessThan(0.64);
+    // side fields can also be narrowed horizontally (mirrored on the other flank).
+    const ranged = buildGraphicPolygons(spec({ primitive: 'halftone', dotShape: 'square', solidEdge: 'left', sides: 'both', extent: 0.3, columns: 20, xStart: 0.1, xEnd: 0.3 }), shape);
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    expect(ranged.length).toBeGreaterThan(0);
+    expect(ranged.every((p) => cx(p) > 0.08 && cx(p) < 0.32 || cx(p) > 0.68 && cx(p) < 0.92)).toBe(true);
+  });
+
+  it('halftone seamCentered anchors a checkerboard patch on the unfolded leg side seam', async () => {
+    const leg = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
+    const patch = buildGraphicPolygons(spec({
+      primitive: 'halftone', regionId: 'LEFT_PANT', dotShape: 'checker', color: '#111111',
+      seamCentered: true, extent: 0.18, columns: 30, minDotScale: 0.65, yStart: 0.06, yEnd: 0.34, sizeJitter: 0.3,
+    }), leg);
+    expect(patch.length).toBeGreaterThan(30);
+    const seam = seamXAt(leg, 0.2);
+    const xs = patch.flatMap((p) => p.points.map((q) => q.x));
+    expect(Math.min(...xs)).toBeLessThan(seam - 0.08);
+    expect(Math.max(...xs)).toBeGreaterThan(seam + 0.08);
+    // Wraps both sides of the seam but stays a localized hip patch.
+    expect(Math.min(...xs)).toBeGreaterThan(seam - 0.22);
+    expect(Math.max(...xs)).toBeLessThan(seam + 0.22);
+    const ys = patch.flatMap((p) => p.points.map((q) => q.y));
+    expect(Math.min(...ys)).toBeGreaterThan(0.04);
+    expect(Math.max(...ys)).toBeLessThan(0.36);
+    // Needs a leg template with an outer side seam.
+    await expect(graphics.render('basketball', spec({ primitive: 'halftone', seamCentered: true }))).rejects.toThrow(/outer side seam/);
+  });
+
+  it('checker halftone keeps a dense core and breaks into smaller pixels toward its fade edges', async () => {
+    const shape = await graphics.getRegionShape('basketball', 'FRONT_BODY');
+    const g = spec({
+      primitive: 'halftone', dotShape: 'checker', color: '#121212', solidEdge: 'left', sides: 'both',
+      extent: 0.16, columns: 44, minDotScale: 1, sizeJitter: 0.3, yStart: 0.68,
+    });
+    const polys = buildGraphicPolygons(g, shape);
+    const cx = (p: { points: Array<{ x: number; y: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    const cy = (p: { points: Array<{ x: number; y: number }> }) => p.points.reduce((s, q) => s + q.y, 0) / p.points.length;
+    const area = (p: { points: Array<{ x: number; y: number }> }) => Math.abs(p.points.reduce((s, q, i) => {
+      const n = p.points[(i + 1) % p.points.length];
+      return s + q.x * n.y - n.x * q.y;
+    }, 0)) / 2;
+    const left = polys.filter((p) => cx(p) < 0.5);
+    const core = left.filter((p) => cx(p) < 0.06 && cy(p) > 0.75 && cy(p) < 1);
+    const fade = left.filter((p) => cx(p) > 0.1 && cx(p) < 0.16);
+    expect(core.length).toBeGreaterThan(15);
+    expect(fade.length).toBeGreaterThan(0);
+    const avg = (list: typeof left) => list.reduce((s, p) => s + area(p), 0) / list.length;
+    // Fade-zone cells that survive are smaller pixels than the full core squares.
+    expect(avg(fade)).toBeLessThan(avg(core) * 0.7);
+    // Top of the band dissolves instead of ending on a hard horizontal line.
+    const top = left.filter((p) => cy(p) >= 0.68 && cy(p) < 0.73);
+    const bottom = left.filter((p) => cy(p) > 0.88);
+    expect(top.length).toBeLessThan(bottom.length * 0.75);
+    // Mirrored on both flanks, nothing reaches the centre.
+    expect(polys.some((p) => cx(p) > 0.95)).toBe(true);
+    expect(Math.max(...left.map((p) => cx(p)))).toBeLessThan(0.17);
+  });
+
+  it('seamCentered checker hip patch is strongest at the waistband and dissolves downward', async () => {
+    const leg = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
+    const patch = buildGraphicPolygons(spec({
+      primitive: 'halftone', regionId: 'LEFT_PANT', dotShape: 'checker', color: '#121212',
+      seamCentered: true, extent: 0.16, columns: 44, minDotScale: 1, yStart: 0.04, yEnd: 0.3, sizeJitter: 0.3,
+    }), leg);
+    const cy = (p: { points: Array<{ y: number }> }) => p.points.reduce((s, q) => s + q.y, 0) / p.points.length;
+    const cx = (p: { points: Array<{ x: number }> }) => p.points.reduce((s, q) => s + q.x, 0) / p.points.length;
+    const seam = seamXAt(leg, 0.15);
+    const upper = patch.filter((p) => cy(p) < 0.15);
+    const lower = patch.filter((p) => cy(p) > 0.22);
+    expect(upper.length).toBeGreaterThan(lower.length * 1.5);
+    // Core hugs the seam; the pattern also crosses to the back (other side of seam).
+    expect(patch.filter((p) => cx(p) < seam).length).toBeGreaterThan(10);
+    expect(patch.filter((p) => cx(p) > seam).length).toBeGreaterThan(10);
   });
 
   it('renders through the service on front + back', async () => {
@@ -128,6 +201,31 @@ describe('samples/1216 graphics', () => {
       expect(r.overlays.length).toBeGreaterThan(0);
     }
   });
+
+  it('sunburst, slash-strokes and ornament-band also work on a pant leg', async () => {
+    const leg = await graphics.getRegionShape('basketball-pant', 'LEFT_PANT');
+    const legSpec = (input: Partial<GraphicSpec> & Pick<GraphicSpec, 'primitive'>): GraphicSpec =>
+      GraphicSpecSchema.parse({ id: 'g1', regionId: 'LEFT_PANT', color: '#2F6FE0', ...input });
+
+    // sunburst: no seam needed, fans from the leg's own hem anchors.
+    const rays = buildGraphicPolygons(legSpec({ primitive: 'sunburst', sides: 'both', count: 10 }), leg);
+    expect(rays.length).toBeGreaterThanOrEqual(6);
+    rays.forEach((p) => expect(p.points.every((q) => q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1)).toBe(true));
+
+    // slash-strokes: free-floating by x/y, works unchanged on a leg.
+    const claws = buildGraphicPolygons(legSpec({ primitive: 'slash-strokes', count: 3, x: 0.3, y: 0.6, angle: 50, length: 0.2 }), leg);
+    expect(claws.length).toBe(3);
+
+    // ornament-band rows: horizontal, no seam needed.
+    const rows = buildGraphicPolygons(legSpec({ primitive: 'ornament-band', layout: 'rows', motif: 'stepped', height: 0.05 }), leg);
+    expect(rows.length).toBeGreaterThan(5);
+
+    // ornament-band side-bands: now anchored to the leg's outer seam, not the outline.
+    const seamMid = seamXAt(leg, 0.5);
+    const sideBands = buildGraphicPolygons(legSpec({ primitive: 'ornament-band', motif: 'stepped', secondaryColor: '#111111' }), leg);
+    const ornamentXs = sideBands.filter((p) => p.role === 'ornament').flatMap((p) => p.points.map((q) => q.x));
+    expect(Math.min(...ornamentXs.map((x) => Math.abs(x - seamMid)))).toBeLessThan(0.15);
+  });
 });
 
 describe('reference compiler: samples/1216 element types', () => {
@@ -139,6 +237,22 @@ describe('reference compiler: samples/1216 element types', () => {
     expect(g).toMatchObject({ primitive: 'stripe-fade', orientation: 'across', solidEdge: 'bottom', count: 14, minDotScale: 0.15 });
     const [v] = compile([{ type: 'pinstripes', color: '#2F6FE0', description: 'thin vertical pinstripes', hints: { angle: 0, count: 9 } }]);
     expect(v.primitive).toBe('pinstripes');
+  });
+
+  it('a halftone with a specific dot shape but no explicit coverage defaults to full, all-over coverage', () => {
+    // Regression: an all-over hexagon/honeycomb texture (no "coverage"/"fade" wording)
+    // used to silently collapse to a 0.45 partial field because the fallback checked
+    // the wrong "motif" variable (one only set for reinterpreted custom-shape elements).
+    const [hex] = compile([{ type: 'halftone', color: '#1B2040', description: 'yellow honeycomb hex pattern all over the body', hints: {} }]);
+    expect(hex).toMatchObject({ primitive: 'halftone', dotShape: 'hexagon', extent: 1, columns: 11 });
+    const [checker] = compile([{ type: 'halftone', color: '#111111', description: 'black and white checkerboard squares', hints: { motif: 'checker' } }]);
+    expect(checker).toMatchObject({ dotShape: 'checker', extent: 1 });
+    // A generic halftone with no identifiable shape keeps the sparser partial default.
+    const [plain] = compile([{ type: 'halftone', color: '#111111', description: 'some dots', hints: {} }]);
+    expect(plain).toMatchObject({ dotShape: 'circle', extent: 0.45, columns: 8 });
+    // An explicit coverage hint always wins regardless of dot shape.
+    const [explicitPartial] = compile([{ type: 'halftone', color: '#1B2040', description: 'hexagon pattern', hints: { coverage: 'partial' } }]);
+    expect(explicitPartial).toMatchObject({ dotShape: 'hexagon', extent: 0.3 });
   });
 
   it('compiles stripe-fade, wave-lines, scale-pattern, sunburst and ornament-band elements', () => {

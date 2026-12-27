@@ -60,6 +60,23 @@ function looksLikeSideSymbol(element: AnyRecord): boolean {
   return /(star|bolt|lightning|星|闪电)/.test(text) && /(side|flank|seam|rib|panel|侧)/.test(text);
 }
 
+/**
+ * A layered side-seam graphic of nested jagged lightning / crystal shards in
+ * several colors (side-shards), as opposed to one solid side panel with a
+ * zigzag edge or one big bolt (side-symbols).
+ */
+function looksLikeSideShards(element: AnyRecord): boolean {
+  const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
+  if (!/(side|flank|seam|侧)/.test(text)) return false;
+  if (!/(shard|crystal|splinter|shatter|fragment|blade|jagged|zig-?zag|sawtooth|lightning|bolt|spike|碎|晶|闪电|锯齿|尖刺)/.test(text)) return false;
+  const layered = /(layer|nested|multi[- ]?layer|multi[- ]?colou?r|multi[- ]?tone|two[- ]?tone|three[- ]?colou?r|colou?r[- ]?blocked|colou?red layers|stacked colou?rs|多层|嵌套|叠层|叠色|多色)/.test(text);
+  if (layered) return true;
+  const colors = hexList(element?.hints?.colors, 6);
+  return colors.length >= 3
+    && /(shard|crystal|splinter|shatter|fragment|碎|晶)/.test(text)
+    && !/(single|one |outlined|outline|border|单|描边|包边)/.test(text);
+}
+
 function looksLikeCurvedFlank(element: AnyRecord): boolean {
   const text = `${element.description || ''}`.toLowerCase();
   return /(curv|arc|swoosh|sweep|弧|曲)/.test(text) && /(flank|side|seam|armpit to|侧)/.test(text);
@@ -74,8 +91,42 @@ function looksLikeCurvedSash(element: AnyRecord): boolean {
     && /(band|stripe|ribbon|sash|swoosh|条|带)/.test(text)
     && (crossesSides || /(across the body|diagonal|穿过|斜)/.test(text));
 }
+
+/** A diagonal band sweeping from the side seam inward down to the hem (flank-sweep). */
+function looksLikeFlankSweep(element: AnyRecord): boolean {
+  const text = `${element.description || ''} ${JSON.stringify(element.hints || {})}`.toLowerCase();
+  if (/(flank[- ]sweep|side[- ]sweep|diagonal[- ]flank|diagonal[- ]side|slash[- ]?panel|斜跨)/.test(text)) return true;
+  if (!/(diagonal|slant(ed|ing)?|sweep(ing)?|oblique|angled band|斜)/.test(text)) return false;
+  if (!/(band|stripe|ribbon|panel|sash|strip|带|片)/.test(text)) return false;
+  const side = /(flank|side|seam|armpit|chest|waist|侧|腋|胸|腰)/.test(text);
+  const down = /(hem|lower|bottom|down to|toward the hem|下摆|斜下|往下)/.test(text);
+  return side && down;
+}
+
+/** A side panel that runs diagonally/sweeps from the armpit/chest down to the hem. */
+function panelLooksLikeFlankSweepBase(element: AnyRecord): boolean {
+  const text = `${element?.description || ''}`.toLowerCase();
+  const shape = String(element?.hints?.shape || element?.hints?.panelShape || '').toLowerCase();
+  const anchored = /(armpit|chest|waist|腋|胸|腰)/.test(text) && /(hem|lower|bottom|下摆)/.test(text);
+  const shapeCue = /(curv|arc|sweep|diagonal|slant|angled|crescent|斜|弧|曲)/.test(text)
+    || ['crescent', 'bow', 'flare'].includes(shape);
+  return /(side|flank|seam|侧)/.test(text) && anchored && shapeCue;
+}
+
+/** White radial rays filling the outer lower-side corner next to such a panel. */
+function sunburstLooksLikeFlankWedge(element: AnyRecord): boolean {
+  const text = `${element?.description || ''} ${JSON.stringify(element?.hints || {})}`.toLowerCase();
+  return /(ray|fan|sunburst|radial|burst|射线|放射|扇形)/.test(text)
+    && /(lower|bottom|hem)[^.;]*(corner|side|flank|hem)|((corner|side|flank)[^.;]*(lower|bottom|hem))|下角|下摆两侧|侧下角/.test(text);
+}
+
+function flankSweepWidth(value: unknown): number | undefined {
+  const key = String(value ?? '').toLowerCase();
+  return key === 'narrow' ? 0.065 : key === 'medium' ? 0.095 : key === 'wide' ? 0.13 : undefined;
+}
 const SLASH_WIDTH: Record<string, number> = { thin: 0.018, medium: 0.03, thick: 0.05 };
 const BAND_HEIGHT: Record<string, number> = { thin: 0.03, narrow: 0.03, medium: 0.045, wide: 0.07 };
+const PAINT_BAND_HEIGHT: Record<string, number> = { thin: 0.045, narrow: 0.045, medium: 0.07, wide: 0.11 };
 const MOSAIC_COLUMNS = { large: 5, medium: 7, small: 10 } as const;
 const MOSAIC_ASPECT = { tall: 1.7, regular: 1, wide: 0.7 } as const;
 const MOSAIC_OVERLAP = { none: 0, slight: 0.15, heavy: 0.45 } as const;
@@ -83,6 +134,9 @@ const MOSAIC_JITTER = { uniform: 0, varied: 0.25, random: 0.5 } as const;
 const MOSAIC_OPACITY = { opaque: 1, translucent: 0.4, 'very-translucent': 0.2 } as const;
 /** Side panels are much narrower than sashes (fraction of the body width). */
 const SIDE_PANEL_WIDTH = { narrow: 0.05, medium: 0.08, wide: 0.13 } as const;
+/** Layered shard graphics reach further into the body than plain side panels. */
+const SIDE_SHARD_WIDTH = { narrow: 0.09, medium: 0.14, wide: 0.22 } as const;
+const SIDE_SHARD_AMPLITUDE = { small: 0.04, medium: 0.075, large: 0.115 } as const;
 /** shoulder-yoke lower edge, fraction of region height. */
 const YOKE_DEPTH = { shoulder: 0.12, 'upper-chest': 0.22, chest: 0.32, armpit: 0.4 } as const;
 /** sash bow, fraction of region width at mid-curve. */
@@ -106,12 +160,18 @@ const ORNAMENT_BAND_WIDTH: Record<string, number> = { narrow: 0.06, medium: 0.09
 const ORNAMENT_ROW_HEIGHT: Record<string, number> = { small: 0.035, medium: 0.05, large: 0.075 };
 const DISSOLVE: Record<string, number> = { none: 0, some: 0.3, strong: 0.55 };
 const ORNAMENT_MOTIF_WORDS: Array<[RegExp, (typeof ORNAMENT_MOTIFS)[number]]> = [
+  [/(flame|fire|blaze|\bclaw|火焰|火苗|爪)/, 'flames'],
+  [/(clover|four[- ]?leaf|shamrock|quatrefoil|四叶草|三叶草)/, 'clover'],
+  [/(houndstooth|hound'?s[- ]?tooth|pied[- ]?de[- ]?poule|千鸟格)/, 'houndstooth'],
+  [/(slash|hatch|diagonal (bars|stripes|lines|dashes)|斜杠|斜纹|斜线)/, 'slashes'],
   [/(step|pyramid|阶梯|金字塔)/, 'stepped'],
   [/(greek|meander|key pattern|回纹)/, 'greek-key'],
   [/(zig-?zag|chevron line|锯齿|折线)/, 'zigzag'],
   [/(arrow|chevron|箭头)/, 'arrows'],
   [/(triang|sawtooth|三角)/, 'triangles'],
 ];
+/** Words for a painted brush-stroke band (paint-band) instead of a plain torn band. */
+const PAINT_BAND_WORDS = /(brush|paint(ed|ing)?|dry[- ]?brush|splatter|splash|smear|swipe|grunge|笔刷|手绘|颜料|泼墨|墨迹|飞溅|喷溅)/;
 /** Words the vision model uses for an edge profile -> library edge shape. */
 const EDGE_ALIASES: Record<string, EdgeShape> = {
   straight: 'flat', flat: 'flat', angled: 'flat', diagonal: 'flat',
@@ -230,6 +290,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
   if (motif) type = 'halftone';
   if (type === 'custom-shape' && looksLikeSymbolRow(element)) type = 'symbol-row';
   if (type === 'custom-shape' && looksLikeChestBand(element)) type = 'chest-band';
+  if ((type === 'custom-shape' || type === 'side-panel') && looksLikeSideShards(element)) type = 'side-shards';
   const sideSymbol = looksLikeSideSymbol(element);
   if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
   // A curved band crossing the body (shoulder/armpit to hem) is a curved sash;
@@ -238,8 +299,20 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
   if (curvedSash) type = 'sash';
   const curvedFlank = !curvedSash && ['chevron', 'custom-shape'].includes(type) && looksLikeCurvedFlank(element);
   if (curvedFlank) type = 'side-panel';
+  // A diagonal band sweeping from the side seam (armpit/chest) inward to the
+  // hem, optionally with a filled outer wedge of fine fan rays: flank-sweep.
+  const flankSweep = ['side-panel', 'custom-shape', 'flank-sweep'].includes(type)
+    && (type === 'flank-sweep' || looksLikeFlankSweep(element) || panelLooksLikeFlankSweepBase(element));
+  if (flankSweep) type = 'flank-sweep';
   const text = `${element.description || ''}`.toLowerCase();
   const rel = relativeBox(element, view);
+  // A painted brush-stroke band (frayed edges, dry-brush streaks, layered colors,
+  // splatter) compiles to paint-band; a plain torn-edge band stays chest-band.
+  const bandHints = `${text} ${JSON.stringify(hints)}`;
+  if (type === 'paint-band' || type === 'brush-band' || type === 'painted-band') type = 'paint-band';
+  else if (type === 'chest-band' && PAINT_BAND_WORDS.test(bandHints)) type = 'paint-band';
+  else if (type === 'custom-shape' && PAINT_BAND_WORDS.test(bandHints)
+    && /(stroke|band|across the (chest|body)|horizontal|横|带)/.test(text)) type = 'paint-band';
   // Horizontal "pinstripes" (angle beyond 45 degrees or described as horizontal) are fade/plain stripes across.
   if (type === 'pinstripes') {
     const a = num(hints.angle, -90, 90);
@@ -280,6 +353,39 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
     case 'pinstripes':
       raw = { ...base, primitive: 'pinstripes', count: num(hints.count, 1, 16) ?? 9, angle: num(hints.angle, -40, 40) ?? 0 };
       break;
+    case 'flank-sweep': {
+      const width = num(hints.width, 0.02, 0.4) ?? flankSweepWidth(hints.width)
+        ?? (/(wide|broad|thick|宽|粗)/.test(text) ? 0.13 : /(narrow|thin|细)/.test(text) ? 0.065 : 0.095);
+      const reach = num(hints.reach, 0.08, 0.95) ?? (/past the cent|beyond the cent|过中/.test(text) ? 0.64 : 0.55);
+      const startAt = ['armpit', 'chest', 'waist'].includes(hints.startAt)
+        ? hints.startAt
+        : /(waist|腰)/.test(text) && !/(armpit|chest|腋|胸)/.test(text) ? 'waist'
+          : /(chest|胸)/.test(text) ? 'chest'
+            : /(armpit|腋)/.test(text) ? 'armpit' : 'chest';
+      const sides = ['left', 'right', 'both'].includes(hints.sides) ? hints.sides : 'both';
+      const wedgeColor = normalizeHexColor(hints.secondaryColor ?? hints.wedgeColor)
+        || (secondaryColor && secondaryColor !== color ? secondaryColor : undefined);
+      const fanCount = num(hints.fanCount ?? hints.rays, 1, 40)
+        ?? (panelEdgeFrom(hints.edge, text) ? undefined : num(hints.count, 1, 40))
+        ?? 12;
+      raw = {
+        ...base,
+        primitive: 'flank-sweep',
+        width,
+        reach,
+        startAt,
+        sides,
+        cut: hints.cut === 'straight' ? 'straight' : 'angled',
+        count: Math.round(fanCount),
+      };
+      if (hints.curve !== undefined && num(hints.curve, -0.3, 0.3) !== undefined) raw.curve = num(hints.curve, -0.3, 0.3);
+      const taper = num(hints.taper, -0.6, 0.6);
+      if (taper !== undefined) raw.taper = taper;
+      if (wedgeColor) raw.secondaryColor = wedgeColor;
+      const piping = num(hints.accentLines ?? hints.pipingCount, 0, 2);
+      if (piping) raw.accentLines = Math.round(piping);
+      break;
+    }
     case 'side-panel': {
       const panelColors = hexList(hints.colors, 5);
       raw = { ...base, primitive: 'side-panel', width: pick(SIDE_PANEL_WIDTH, hints.width, curvedFlank ? SIDE_PANEL_WIDTH.narrow : SIDE_PANEL_WIDTH.medium), cut: hints.cut === 'angled' ? 'angled' : 'straight', sides: ['left', 'right'].includes(hints.sides) ? hints.sides : 'both' };
@@ -333,6 +439,31 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       }
       break;
     }
+    case 'side-shards': {
+      const shardColors = hexList(hints.colors, 6);
+      const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
+      raw = {
+        ...base,
+        primitive: 'side-shards',
+        width: num(hints.width, 0.03, 0.42) ?? pick(SIDE_SHARD_WIDTH, hints.width, SIDE_SHARD_WIDTH.medium),
+        count: Math.round(num(hints.count, 2, 6) ?? 4),
+        cut: hints.cut === 'angled' ? 'angled' : 'straight',
+        sides: ['left', 'right', 'both'].includes(hints.sides) ? hints.sides : 'both',
+      };
+      if (['armpit', 'chest', 'waist'].includes(hints.startAt)) raw.startAt = hints.startAt;
+      const amplitude = num(hints.amplitude, 0.01, 0.2);
+      const amplitudeWord = String(hints.amplitude || '').toLowerCase();
+      if (amplitude !== undefined) raw.amplitude = amplitude;
+      else if (amplitudeWord in SIDE_SHARD_AMPLITUDE) raw.amplitude = SIDE_SHARD_AMPLITUDE[amplitudeWord];
+      const taper = num(hints.taper, -0.6, 0.6);
+      if (taper !== undefined) raw.taper = taper;
+      else if (/(flare|widen|wider at|toward(s)? the hem|下摆变宽)/.test(desc)) raw.taper = 0.15;
+      const seed = num(hints.seed, 0, 99999);
+      if (seed !== undefined) raw.seed = Math.round(seed);
+      if (shardColors.length >= 2) raw.colors = shardColors;
+      if (secondaryColor && secondaryColor !== color) raw.secondaryColor = secondaryColor;
+      break;
+    }
     case 'geometric-mosaic': {
       const stops = hexList(hints.colors, 5);
       const shapeHint = String(hints.shape || hints.tileShape || '').toLowerCase();
@@ -355,6 +486,38 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
         raw.solidEdge = fadeFrom;
         raw.extent = pick(COVERAGE_EXTENT, hints.coverage, 1);
       }
+      break;
+    }
+    case 'paint-band': {
+      const desc = `${text} ${JSON.stringify(hints)}`.toLowerCase();
+      const palette = hexList(hints.colors, 4);
+      const y = num(hints.position ?? hints.y, 0.05, 0.95) ?? pick(CHEST_BAND_Y, hints.position, CHEST_BAND_Y.chest);
+      const heightHint = hints.thickness ?? hints.height ?? hints.width;
+      const height = /(broad|wide|thick|bold|宽|粗)/.test(text)
+        ? PAINT_BAND_HEIGHT.wide
+        : num(heightHint, 0.03, 0.2) ?? pick(PAINT_BAND_HEIGHT, heightHint, PAINT_BAND_HEIGHT.medium);
+      const arch = /(arched|arch(es|ing)? up|\barc\b|curved?|拱)/.test(`${hints.shape || ''} ${desc}`)
+        && !/(straight|flat|直)/.test(`${hints.shape || ''} ${text}`);
+      raw = {
+        ...base,
+        primitive: 'paint-band',
+        y,
+        height,
+        curve: arch ? 0.05 : 0,
+        amplitude: num(hints.amplitude, 0.005, 0.1) ?? pick(EDGE_AMPLITUDE, hints.amplitude, 0.022),
+      };
+      const tilt = num(hints.angle, -40, 40);
+      if (tilt !== undefined && tilt !== 0) raw.angle = tilt;
+      else if (/(diagonal|slanted|tilted|斜)/.test(text)) raw.angle = 8;
+      if (palette.length >= 2) raw.colors = palette;
+      const drops = num(hints.droplets ?? hints.splatter ?? hints.count, 0, 40);
+      if (drops !== undefined) raw.count = Math.round(drops);
+      else if (/(splatter|splash|spray|droplet|飞溅|喷溅|泼墨)/.test(text)) raw.count = 24;
+      const size = num(hints.dotSize, 0.01, 0.1);
+      if (size !== undefined) raw.dotSize = size;
+      else if (/(big splatter|large droplets|飞溅)/.test(text)) raw.dotSize = 0.022;
+      const seed = num(hints.seed, 0, 99999);
+      if (seed !== undefined) raw.seed = Math.round(seed);
       break;
     }
     case 'chest-band': {
@@ -387,9 +550,16 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       if (secondaryColor && secondaryColor !== color && /(line|stripe|edge|trim|细线|描边)/.test(text)) raw.secondaryColor = secondaryColor;
       break;
     }
-    case 'hem-band':
-      raw = { ...base, primitive: 'hem-band', count: num(hints.count, 1, 3) ?? 1 };
+    case 'hem-band': {
+      const bandColors = hexList(hints.colors, 3);
+      raw = {
+        ...base,
+        primitive: 'hem-band',
+        count: num(hints.count, 1, 3) ?? (bandColors.length >= 2 ? bandColors.length : 1),
+      };
+      if (bandColors.length >= 2) raw.colors = bandColors;
       break;
+    }
     case 'chevron':
       raw = { ...base, primitive: 'chevron', y: pick(CHEVRON_Y, hints.position, CHEVRON_Y.mid), direction: hints.direction === 'up' ? 'up' : 'down', count: num(hints.count, 1, 3) ?? 1 };
       break;
@@ -578,23 +748,77 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       const motifHint = String(hints.motif || '').toLowerCase();
       const extraShape = (['star', 'triangle', 'cross', 'checker'] as const).find((s) => s === motifHint)
         || (/(checker|chequer|棋盘)/.test(text) ? 'checker' : /(\bstars?\b|星)/.test(text) ? 'star' : /(\bcross(es)?\b|plus sign|十字)/.test(text) ? 'cross' : undefined);
+      const resolvedDotShape = extraShape || (['circle', 'diamond', 'square', 'hexagon'].includes(motifHint) ? motifHint : motif || (hexDots ? 'hexagon' : 'circle'));
+      // A specific textured dot shape (hexagon, checker, star, diamond...) almost
+      // always means an all-over fabric texture, not a partial edge-fade field;
+      // only the plain default 'circle' (no shape was actually identified) keeps
+      // the sparser partial-coverage fallback.
+      const specificShape = resolvedDotShape !== 'circle';
       raw = {
         ...base,
         primitive: 'halftone',
-        dotShape: extraShape || (['circle', 'diamond', 'square', 'hexagon'].includes(motifHint) ? motifHint : motif || (hexDots ? 'hexagon' : 'circle')),
+        dotShape: resolvedDotShape,
         solidEdge: largestAt === 'sides' ? 'left' : edge(largestAt, 'top'),
-        extent: typeof hints.coverage === 'number' ? num(hints.coverage, 0.1, 1) : pick(COVERAGE_EXTENT, hints.coverage, motif ? 1 : 0.45),
-        columns: pick(DENSITY_COLUMNS, hints.density, motif ? DENSITY_COLUMNS.medium : DENSITY_COLUMNS.sparse),
+        extent: typeof hints.coverage === 'number' ? num(hints.coverage, 0.1, 1) : pick(COVERAGE_EXTENT, hints.coverage, specificShape ? 1 : 0.45),
+        columns: pick(DENSITY_COLUMNS, hints.density, specificShape ? DENSITY_COLUMNS.medium : DENSITY_COLUMNS.sparse),
         minDotScale: uniform ? 1 : 0.25,
       };
-      const dissolve = pick(DISSOLVE, hints.dissolve, /(pixel|dissolv|disintegrat|scatter|破碎|像素|消散)/.test(text) ? DISSOLVE.some : 0);
+      const dissolveWords = /(pixel|dissolv|disintegrat|scatter|break|broken|fade|fading|gradual|pixelat|像素|消散|碎|渐隐|渐散|渐变)/.test(text);
+      const dissolve = pick(DISSOLVE, hints.dissolve, dissolveWords ? DISSOLVE.some : 0);
       if (dissolve) raw.sizeJitter = dissolve;
-      if (raw.dotShape === 'checker') raw.minDotScale = Math.max(raw.minDotScale, 0.35);
+      if (raw.dotShape === 'checker') raw.minDotScale = Math.max(raw.minDotScale, 0.65);
+      const extentHint = num(hints.extent, 0.1, 1);
+      if (extentHint !== undefined) raw.extent = extentHint;
       // Dots biggest along both side seams: two mirrored fields that meet in the middle.
-      if (largestAt === 'sides') {
+      const sideWords = /(both side seams?|side[ -]seams?|flanks?|lower sides?|sides? of the (body|jersey|shirt)|侧缝|两侧|侧边|侧身)/.test(text);
+      const sideField = largestAt === 'sides' || (raw.dotShape === 'checker' && sideWords);
+      if (sideField) {
         raw.sides = 'both';
-        raw.extent = Math.min(0.5, raw.extent ?? 0.45);
-        raw.columns = Math.max(raw.columns, 16);
+        if (raw.solidEdge !== 'left' && raw.solidEdge !== 'right') raw.solidEdge = 'left';
+        // A checkerboard needs enough cells across the body to read as a fine grid.
+        raw.columns = Math.max(raw.columns, raw.dotShape === 'checker' ? 44 : 16);
+        if (extentHint !== undefined) {
+          raw.extent = extentHint;
+        } else if (typeof hints.coverage === 'number') {
+          raw.extent = num(hints.coverage, 0.1, 1)!;
+        } else {
+          let sideExtent: number | undefined;
+          if (rel) {
+            const wide = rel.x1 - rel.x0 >= 0.55;
+            const nearLeft = rel.x0 <= 0.15;
+            const nearRight = rel.x1 >= 0.85;
+            if (!wide && (nearLeft || nearRight)) {
+              // The photo shows the front half of the flank patch; reach from
+              // the outer edge inward gives the half-width on each side of the seam.
+              const reach = nearLeft ? rel.x1 : 1 - rel.x0;
+              sideExtent = Math.min(0.34, Math.max(0.12, reach + 0.02));
+            }
+          }
+          // A checker field on the flanks is a narrow band (coverage words are
+          // about the whole body, so they would make it far too wide).
+          raw.extent = sideExtent ?? (raw.dotShape === 'checker' ? 0.16 : Math.min(0.5, raw.extent ?? 0.45));
+        }
+      }
+      // Vertical span: explicit hints, then the element bbox (e.g. a checker
+      // field that only covers the lower flanks), then "lower side" wording.
+      const yStartHint = num(hints.yStart, 0, 1);
+      const yEndHint = num(hints.yEnd, 0, 1);
+      if (yStartHint !== undefined) raw.yStart = yStartHint;
+      if (yEndHint !== undefined) raw.yEnd = yEndHint;
+      if (sideField && raw.yStart === undefined && raw.yEnd === undefined) {
+        if (rel && rel.y1 - rel.y0 < 0.85) {
+          if (rel.y0 > 0.12) raw.yStart = Math.round(Math.max(0, rel.y0 - 0.015) * 100) / 100;
+          if (rel.y1 < 0.92) raw.yEnd = Math.round(Math.min(1, rel.y1 + 0.015) * 100) / 100;
+        } else if (/(lower|bottom|hem|waist|下半|下摆|下侧|底部)/.test(text) && !/(full|entire|all[- ]?over|whole|整件|满)/.test(text)) {
+          raw.yStart = 0.68;
+        }
+      }
+      // A localized checker field reads closer to the reference when its
+      // squares break up at the edges instead of ending on a hard line. The
+      // vision model often marks dissolve "none" for a checkerboard whose
+      // description still says fade / pixel, so trust those words too.
+      if (raw.dotShape === 'checker' && raw.sizeJitter === undefined && (raw.yStart !== undefined || raw.yEnd !== undefined || sideField) && (dissolveWords || hints.dissolve !== 'none')) {
+        raw.sizeJitter = 0.3;
       }
       break;
     }
@@ -709,7 +933,7 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
 }
 
 /** Surface textures the shorts describe with the same hints as the jersey. */
-const SHARED_TEXTURE_TYPES = ['pinstripes', 'geometric-mosaic', 'halftone', 'stripe-fade', 'wave-lines', 'scale-pattern'];
+const SHARED_TEXTURE_TYPES = ['pinstripes', 'geometric-mosaic', 'halftone', 'stripe-fade', 'wave-lines', 'scale-pattern', 'paint-band'];
 
 /**
  * A shorts texture element -> graphic spec, with the jersey compiler's own
@@ -734,7 +958,47 @@ function sameMotif(a: GraphicSpec, b: GraphicSpec) {
 }
 
 /** Side-seam graphics whose left/right copies the model may list separately. */
-const PAIRED_TYPES = new Set(['side-panel', 'side-symbols', 'slash-strokes', 'side-stripes', 'ornament-band']);
+const PAIRED_TYPES = new Set(['side-panel', 'side-shards', 'flank-sweep', 'side-symbols', 'slash-strokes', 'side-stripes', 'ornament-band']);
+
+/** Whether an element describes a diagonal flank sweep (needs no explicit type). */
+export function isFlankSweepBase(element: AnyRecord): boolean {
+  const type = String(element?.type || '').toLowerCase();
+  return type === 'flank-sweep'
+    || (['side-panel', 'custom-shape'].includes(type) && (looksLikeFlankSweep(element) || panelLooksLikeFlankSweepBase(element)));
+}
+
+/**
+ * A separate sunburst element ("white radial rays fanning from the lower side
+ * corners") next to a diagonal flank-sweep is really the fine fan lines of the
+ * sweep's outer wedge (filled with that ray color). Fold the ray element into
+ * the sweep's hints and remove it from the element list; a standalone sunburst
+ * (rays around a logo, from the hem centre...) is left untouched.
+ */
+export function attachFlankWedges(elements: AnyRecord[]): AnyRecord[] {
+  const bases = elements.map((e, i) => (isFlankSweepBase(e) ? i : -1)).filter((i) => i >= 0);
+  if (!bases.length) return elements;
+  const out = elements.slice();
+  const pending = [...bases];
+  const used = new Set<number>();
+  elements.forEach((e, i) => {
+    if (!pending.length || used.has(i) || bases.includes(i)) return;
+    const type = String(e?.type || '').toLowerCase();
+    if (!['sunburst', 'custom-shape'].includes(type) || !sunburstLooksLikeFlankWedge(e)) return;
+    const baseIdx = pending.shift()!;
+    const base = elements[baseIdx];
+    const hints: AnyRecord = { ...(base.hints && typeof base.hints === 'object' ? base.hints : {}) };
+    const rayColor = normalizeHexColor(e?.color)
+      || (Array.isArray(e?.hints?.colors) ? normalizeHexColor(e.hints.colors[0]) : undefined);
+    if (rayColor && rayColor !== normalizeHexColor(base?.color) && !normalizeHexColor(hints.secondaryColor)) {
+      hints.secondaryColor = rayColor;
+    }
+    const count = num(e?.hints?.count ?? e?.count, 1, 40);
+    if (hints.fanCount === undefined) hints.fanCount = count !== undefined ? Math.round(count) : 12;
+    out[baseIdx] = { ...base, hints };
+    used.add(i);
+  });
+  return out.filter((_, i) => !used.has(i));
+}
 
 /** Logos, crests, wordmarks and numbers are added by the user, never rebuilt as artwork. */
 const LOGO_LIKE = /(logo|crest|emblem|badge|wordmark|lettering|typography|team name|sponsor|number|徽标|队徽|标志|文字|号码)/i;
@@ -791,20 +1055,24 @@ export function normalizeSideElements(elements: AnyRecord[], view: AnyRecord): A
   withColor.forEach((e, i) => {
     if (used.has(i)) return;
     const type = String(e?.type || '').toLowerCase();
-    if (!PAIRED_TYPES.has(type) || e?.hints?.sides) {
+    const paired = PAIRED_TYPES.has(type) || isFlankSweepBase(e);
+    if (!paired || e?.hints?.sides) {
       out.push(e);
       return;
     }
     const side = sideOf(e);
     if (!side) { out.push(e); return; }
     const twin = withColor.findIndex((o, j) => j > i && !used.has(j)
-      && String(o?.type || '').toLowerCase() === type
+      && (String(o?.type || '').toLowerCase() === type || (isFlankSweepBase(e) && isFlankSweepBase(o)))
       && normalizeHexColor(o?.color) === normalizeHexColor(e?.color)
       && sideOf(o) && sideOf(o) !== side);
     if (twin >= 0) used.add(twin);
     // Jerseys are symmetric by default: a single listed copy means both sides,
-    // unless the model said otherwise with hints.sides.
-    out.push({ ...e, hints: { ...(e.hints || {}), sides: 'both' } });
+    // unless the model said otherwise with hints.sides. A diagonal flank sweep
+    // may genuinely sit on only one flank: its bbox side is trusted.
+    const flank = isFlankSweepBase(e);
+    const sides = twin >= 0 || !flank ? 'both' : side;
+    out.push({ ...e, hints: { ...(e.hints || {}), sides } });
   });
   return out;
 }
@@ -850,7 +1118,7 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
   const build = (side: 'front' | 'back', regionId: string) => {
     const specs: GraphicSpec[] = [];
     const view: AnyRecord = side === 'front' ? front : back;
-    const elements: AnyRecord[] = normalizeSideElements(Array.isArray(view.elements) ? view.elements : [], view);
+    const elements: AnyRecord[] = normalizeSideElements(attachFlankWedges(Array.isArray(view.elements) ? view.elements : []), view);
     elements.forEach((element, index) => {
       const spec = elementToSpec(element, `ref-${side}-${index + 1}`, regionId, view);
       if (spec) specs.push(spec);
@@ -924,14 +1192,14 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
         const sameDir = backSpec.from === spec.from && backSpec.to === spec.to;
         const mirrorDir = backSpec.from === flipped.from && backSpec.to === flipped.to;
         counterpart = sameDir ? 'same' : mirrorDir ? 'mirror' : 'mirror';
-      } else if (backSpec && (spec.primitive === 'side-panel' || spec.primitive === 'side-stripes') && spec.sides !== 'both') {
+      } else if (backSpec && (spec.primitive === 'side-panel' || spec.primitive === 'side-shards' || spec.primitive === 'side-stripes' || spec.primitive === 'flank-sweep') && spec.sides !== 'both') {
         counterpart = backSpec.sides === spec.sides ? 'same' : 'mirror';
       } else if (backSpec && spec.primitive === 'color-split' && (spec.solidEdge === 'left' || spec.solidEdge === 'right')) {
         // Half-and-half bodies: trust which half the back view colors.
         counterpart = backSpec.solidEdge === spec.solidEdge ? 'same' : 'mirror';
       } else {
         const asymmetric = spec.primitive === 'sash'
-          || ((spec.primitive === 'side-panel' || spec.primitive === 'side-stripes') && spec.sides !== 'both')
+          || ((spec.primitive === 'side-panel' || spec.primitive === 'side-shards' || spec.primitive === 'side-stripes' || spec.primitive === 'flank-sweep') && spec.sides !== 'both')
           || (spec.primitive === 'color-split' && (spec.solidEdge === 'left' || spec.solidEdge === 'right'));
         counterpart = asymmetric ? 'mirror' : 'same';
       }

@@ -69,8 +69,16 @@ export const JerseyTextToolSchema = TextElementSchema.extend({
   targetPathId: z.enum(JERSEY_TEXT_PATH_IDS),
   targetRegion: z.enum(['FRONT_BODY', 'BACK_BODY']).optional(),
 });
-export const JerseyDecalToolSchema = DecalSchema.omit({ targetRegion: true, x: true, y: true }).extend({
-  targetSlotId: z.enum(JERSEY_LOGO_SLOT_IDS),
+/**
+ * Decal placement on a template that has real image slots (jersey). A slot
+ * is still the preferred, pre-vetted spot; targetRegion + x/y stays
+ * available as a fallback free position for when none of the slots fit
+ * (e.g. a corner no slot covers), without needing a new SVG slot added.
+ * Exactly one placement method is enforced in the tool handler, not here,
+ * so this schema stays extendable with .extend() at the call site.
+ */
+export const JerseyDecalToolSchema = DecalSchema.extend({
+  targetSlotId: z.enum(JERSEY_LOGO_SLOT_IDS).optional(),
 });
 /** Free text on any template region that allows text. */
 export const RegionTextToolSchema = TextElementSchema.omit({ targetPathId: true }).extend({

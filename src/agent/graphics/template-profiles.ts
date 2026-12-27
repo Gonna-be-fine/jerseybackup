@@ -55,6 +55,8 @@ export interface TemplateGraphicsProfile {
 const CORE_BODY_PRIMITIVES: GraphicPrimitive[] = ['sash', 'pinstripes', 'side-panel', 'hem-band'];
 const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
   ...CORE_BODY_PRIMITIVES,
+  'side-shards',
+  'flank-sweep',
   'chevron',
   'shoulder-yoke',
   'gradient-fade',
@@ -71,6 +73,7 @@ const ALL_BODY_PRIMITIVES: GraphicPrimitive[] = [
   'scale-pattern',
   'sunburst',
   'ornament-band',
+  'paint-band',
 ];
 
 const BODY_PAIRS = {
@@ -85,6 +88,12 @@ const BODY_PAIRS = {
  * Shoulder, armpit and side-seam primitives (sash, side-panel, side-stripes,
  * shoulder-yoke, chest-band...) assume an upper-body outline and are not
  * meaningful on an unfolded leg piece; legs use the seam primitives instead.
+ * flank-sweep, side-shards and ornament-band's side-bands layout are
+ * exceptions: on a leg region they anchor to the template's seamLine (the
+ * real outer side seam, inside the piece) instead of the outline edges, the
+ * same way the halftone seamCentered patch does. slash-strokes and sunburst
+ * need no adaptation at all — they are already positioned by free x/y or by
+ * generic region anchors (hem corners), not by any shoulder/armpit anatomy.
  */
 export const PANT_LEG_PRIMITIVES: GraphicPrimitive[] = [
   'seam-stripes',
@@ -103,6 +112,12 @@ export const PANT_LEG_PRIMITIVES: GraphicPrimitive[] = [
   'stripe-fade',
   'wave-lines',
   'scale-pattern',
+  'paint-band',
+  'flank-sweep',
+  'side-shards',
+  'slash-strokes',
+  'sunburst',
+  'ornament-band',
 ];
 
 export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile> = {
@@ -172,6 +187,8 @@ export const TEMPLATE_GRAPHICS_PROFILES: Record<string, TemplateGraphicsProfile>
     designNotes: [
       'Each leg region is one unfolded leg: front and back halves joined at the outer side seam, which runs down the middle of the piece (about 60% across the left leg). The left/right edges are the crotch curves, not side seams.',
       'Side details are built with seam-stripes (thin side stripes / piping), seam-panel (wide side insert) or seam-symbols (a column of stars / bolts / teeth down the seam); a leg-sash or leg-chevron can cross the seam; waist and leg-opening trims with waistband and hem-band. Nothing is fixed by the template: choose the style.',
+      'flank-sweep, side-shards and ornament-band (side-bands layout) also work here: they anchor to the outer side seam instead of the outline, so sides "left"/"right" pick which half of the leg (front or back) the graphic sweeps across; "both" draws one on each half from the same seam. Preview in 3D and flip the side if it lands on the wrong half.',
+      'slash-strokes and sunburst need no seam at all: slash-strokes is a free-floating claw mark placed by x/y, and sunburst fans out from a hem corner or hem centre (both work the same as on the jersey).',
       'Always build leg graphics on LEFT_PANT with counterpart "mirror" so both legs match.',
     ],
   },
