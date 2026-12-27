@@ -54,4 +54,19 @@ describe('removeFlatBackground', () => {
     }).png().toBuffer();
     expect((await removeFlatBackground(transparent)).reason).toBe('already transparent');
   });
+
+  it('can also clear background-colored islands enclosed by the artwork (letter counters)', async () => {
+    const png = await ringOnWhite();
+    const stillFilled = await removeFlatBackground(png);
+    const stillMeta = await sharp(stillFilled.buffer).metadata();
+    expect(await alphaAt(stillFilled.buffer, Math.round(stillMeta.width! / 2), Math.round(stillMeta.height! / 2))).toBe(255);
+
+    const keyed = await removeFlatBackground(png, { removeEnclosed: true });
+    expect(keyed.removed).toBe(true);
+    const meta = await sharp(keyed.buffer).metadata();
+    const centerX = Math.round(meta.width! / 2);
+    const centerY = Math.round(meta.height! / 2);
+    expect(await alphaAt(keyed.buffer, centerX, centerY)).toBe(0);
+    expect(await alphaAt(keyed.buffer, centerX, Math.round(centerY - 45))).toBe(255);
+  });
 });

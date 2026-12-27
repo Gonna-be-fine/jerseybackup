@@ -98,6 +98,101 @@ describe('reference compiler', () => {
     expect(black.curve).toBeUndefined();
   });
 
+  it('defaults a front-only sash to mirrored on the back when the back view shows no matching band', () => {
+    // Regression: the vision model repeatedly reports a diagonal sash on the
+    // front of a set that clearly carries the same band on the back too, but
+    // misses it on the back view. Rather than silently dropping it from the
+    // back, mirror it by default and flag the guess in notes.
+    const compiled = compileReferenceAnalysis({
+      backVisible: true,
+      front: {
+        baseColor: '#2A363F',
+        elements: [{ type: 'sash', color: '#C4A96B', description: 'Gold diagonal sash framing the team name.', hints: { from: 'left-armpit', to: 'center-hem', width: 'wide', accentLines: 1 } }],
+      },
+      back: { baseColor: '#2A363F', elements: [] },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics).toHaveLength(1);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'sash', counterpart: 'mirror' });
+    expect(compiled.notes.some((n) => n.includes('mirrored it onto the back'))).toBe(true);
+  });
+
+  it('maps a sash that widens or narrows along its run to the right taper sign', () => {
+    // Regression: the sash case dropped any taper hint entirely, so a band
+    // that is narrow at the shoulder/armpit and flares wider toward the hem
+    // (a common real look) always rendered at a constant width.
+    const explicit = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1A1A1A', elements: [
+        { type: 'sash', color: '#C4A96B', description: 'Gold band', hints: { from: 'left-armpit', to: 'center-hem', taper: -0.4 } },
+      ] },
+    });
+    expect(explicit.graphics[0]).toMatchObject({ primitive: 'sash', taper: -0.4 });
+
+    const wordedWide = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1A1A1A', elements: [
+        { type: 'sash', color: '#C4A96B', description: 'Gold sash, narrow near the shoulder and widening toward the hem', hints: { from: 'left-armpit', to: 'center-hem' } },
+      ] },
+    });
+    expect(wordedWide.graphics[0].taper).toBeLessThan(0);
+
+    const wordedBlade = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1A1A1A', elements: [
+        { type: 'sash', color: '#C4A96B', description: 'Gold sash tapering to a pointed blade tip at the hem', hints: { from: 'left-armpit', to: 'center-hem' } },
+      ] },
+    });
+    expect(wordedBlade.graphics[0].taper).toBeGreaterThan(0);
+
+    const plain = compileReferenceAnalysis({
+      backVisible: false,
+      front: { baseColor: '#1A1A1A', elements: [
+        { type: 'sash', color: '#C4A96B', description: 'Plain gold band', hints: { from: 'left-armpit', to: 'center-hem' } },
+      ] },
+    });
+    expect(plain.graphics[0].taper).toBeUndefined();
+  });
+
+  it('a "chevron" whose box spans most of the body is really one long diagonal sash, not a V', () => {
+    // Regression: a vision model sometimes labels one long diagonal band
+    // "chevron" without any curve/sweep/diagonal wording (e.g. it reads as a
+    // V-ish shape near where it starts). Text-only detection would miss this;
+    // the box geometry (tall AND wide) is a reliable tell regardless of wording.
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        garmentBox: [0.1, 0.08, 0.5, 0.62], baseColor: '#2B2F38',
+        elements: [
+          {
+            type: 'chevron', color: '#D4AF6A', description: 'Gold V-shaped band with team name lettering',
+            bbox: [0.12, 0.1, 0.46, 0.58], hints: { position: 'mid', direction: 'down', count: 1 },
+          },
+        ],
+      },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics).toHaveLength(1);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'sash', color: '#D4AF6A' });
+  });
+
+  it('keeps a genuinely compact chevron as chevron even without curve wording', () => {
+    const compiled = compileReferenceAnalysis({
+      backVisible: false,
+      front: {
+        garmentBox: [0.1, 0.08, 0.5, 0.62], baseColor: '#2B2F38',
+        elements: [
+          {
+            type: 'chevron', color: '#D4AF6A', description: 'Gold V-shaped band on the lower chest',
+            bbox: [0.15, 0.4, 0.45, 0.48], hints: { position: 'mid', direction: 'down', count: 1 },
+          },
+        ],
+      },
+    });
+    expect(compiled.unresolved).toHaveLength(0);
+    expect(compiled.graphics[0]).toMatchObject({ primitive: 'chevron' });
+  });
+
   it('compiles a front-only halftone photo into colors + one mirrored graphic', () => {
     const compiled = compileReferenceAnalysis({
       backVisible: false,

@@ -295,7 +295,14 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
   if ((type === 'custom-shape' || type === 'complex-artwork') && sideSymbol) type = 'side-symbols';
   // A curved band crossing the body (shoulder/armpit to hem) is a curved sash;
   // curved stripes/swooshes running down the flanks are curved side panels.
-  const curvedSash = ['custom-shape', 'chevron', 'chest-band'].includes(type) && looksLikeCurvedSash(element);
+  // Vision models sometimes mislabel a single long diagonal sash as a
+  // "chevron" (the start near one edge and the long run can look V-ish in
+  // isolation). A real chevron is a short, roughly symmetric V sitting at one
+  // height; a box spanning most of the body's height AND a decent width is
+  // actually one long diagonal band, regardless of which words described it.
+  const rel = relativeBox(element, view);
+  const chevronSpansBody = type === 'chevron' && Boolean(rel) && (rel!.y1 - rel!.y0) > 0.4 && (rel!.x1 - rel!.x0) > 0.25;
+  const curvedSash = ['custom-shape', 'chevron', 'chest-band'].includes(type) && (looksLikeCurvedSash(element) || chevronSpansBody);
   if (curvedSash) type = 'sash';
   const curvedFlank = !curvedSash && ['chevron', 'custom-shape'].includes(type) && looksLikeCurvedFlank(element);
   if (curvedFlank) type = 'side-panel';
@@ -305,7 +312,6 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
     && (type === 'flank-sweep' || looksLikeFlankSweep(element) || panelLooksLikeFlankSweepBase(element));
   if (flankSweep) type = 'flank-sweep';
   const text = `${element.description || ''}`.toLowerCase();
-  const rel = relativeBox(element, view);
   // A painted brush-stroke band (frayed edges, dry-brush streaks, layered colors,
   // splatter) compiles to paint-band; a plain torn-edge band stays chest-band.
   const bandHints = `${text} ${JSON.stringify(hints)}`;
@@ -348,6 +354,14 @@ function elementToSpec(element: AnyRecord, id: string, regionId: string, view?: 
       }
       const accent = num(hints.accentLines, 0, 2);
       if (accent) raw.accentLines = Math.round(accent);
+      // Band width is not always constant along its run: a sash that is
+      // narrow near the shoulder/armpit (`from`) and flares wider toward the
+      // hem (`to`) needs a NEGATIVE taper here (sign is the opposite of
+      // side-shards/flank-sweep, where positive widens toward the hem).
+      const sashTaper = num(hints.taper, -0.6, 0.6);
+      if (sashTaper !== undefined) raw.taper = sashTaper;
+      else if (/(widen(s|ing)? toward|wider (at|toward) the hem|flares? (out|wider)|narrow(er)? (at|near) the (top|shoulder|armpit)|narrow.{0,6}wide|上窄下宽|越往下越宽|下摆.{0,4}变宽|逐渐变宽)/.test(text)) raw.taper = -0.35;
+      else if (/(narrows? toward|tapers? to a point|blade|point at the hem|wider (at|near) the (top|shoulder|armpit)|下摆.{0,4}变窄|逐渐变窄|收窄)/.test(text)) raw.taper = 0.4;
       break;
     }
     case 'pinstripes':
@@ -1204,6 +1218,15 @@ export function compileReferenceAnalysis(analysis: AnyRecord): CompiledReference
         counterpart = asymmetric ? 'mirror' : 'same';
       }
       graphics.push({ ...spec, id: spec.id.replace('ref-front', 'ref'), counterpart });
+    } else if (backVisible && ['sash', 'chest-band'].includes(spec.primitive)) {
+      // The vision model often reports a large diagonal/cross-body element
+      // (sash, chest-band) on only the front, even on sets that clearly carry
+      // the same band on the back too — this has repeatedly cost the back its
+      // sash in practice. Default to mirroring it rather than silently
+      // dropping it from the back; flag the guess so it is easy to spot and
+      // remove if this particular design genuinely is front-only.
+      notes.push(`${spec.primitive} "${spec.id}" was only found on the front; mirrored it onto the back as a default guess since the back did not show a matching element — verify against the reference and remove it from the back if the design is genuinely front-only.`);
+      graphics.push({ ...spec, id: spec.id.replace('ref-front', 'ref'), counterpart: 'mirror' });
     } else {
       graphics.push(spec);
     }
